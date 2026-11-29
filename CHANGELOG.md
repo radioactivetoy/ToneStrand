@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.9 - 2026-11-29
 
 ### New
 - **HXtra snapshots 4-6, read only (issue #2).** For HX Stomps running the community [HXtra](https://github.com/wisemandenny/hxtra)
