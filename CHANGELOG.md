@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Fixed (issue #1; thanks to the user who reported it on a Helix LT)
+- **The DSP estimate matches the pedal.** A path holds 75 of HX Edit's "load" units, not 80: an effect that looked like it fit
+  (Poly Sustain over a Glitch Delay on a nearly full path) was refused by the pedal. Percentages now read higher, and the DSP meter
+  and the effect picker agree with what the pedal accepts much more closely. It is still an estimate.
+- **IR blocks cost what they cost on current firmware** (2.5 units instead of 7 or 13), from HX Edit's own figure for firmware 3.20 and
+  later; presets with an IR no longer look fuller than they are.
+- **Each effect is listed once in the effect picker.** Older versions HX Edit hides (a second Poly Sustain, Glitch Delay,
+  Vintage Digital...) are no longer offered; presets that use them still show their names and knobs.
+
+### Changed
+- **The effect picker warns before you pick.** An effect that would take the path over 100% is greyed out with "not enough DSP"
+  (a replacement counts what the old effect frees); one that would bring it to 95-100% is shown in orange with "may not fit". A second
+  Poly effect on a path is greyed out with "one Poly effect per path" (the pedal runs one per path).
+- **When the pedal refuses a change, you see it.** A red message over the block panel says what was refused and why (for example
+  "The pedal refused Poly Sustain on path 1: not enough DSP left. The previous effect was put back."); it goes after 8 seconds or a
+  click or tap. The Activity log and the status line still have it.
+
 ## 1.0.0-beta.7 - 2026-11-24
 
 ### New

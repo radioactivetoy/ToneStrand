@@ -104,8 +104,9 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
   `docs/COMMAND_CENTER.md` has every type's field order and the live requests.
 - Device-preset lower lanes are drawn packed; `.hlx` lower lanes are still drawn by stored
   position.
-- The DSP estimate is calibrated so 126 real HX Stomp presets all read ≤ 97%; it is an
-  estimate, not the pedal's own figure.
+- The DSP estimate uses a 75-unit path (see "The DSP estimate" in docs/ARCHITECTURE.md); the owner's 126 HX Stomp
+  presets all read at most 99.9%. It is an estimate, not the pedal's own figure (checked against refusals in HX Edit, not
+  measured on every unit).
 - `.hlx` → pedal conversion uses the loaded preset as the template; units other than the
   HX Stomp haven't been tried.
 

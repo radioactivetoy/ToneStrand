@@ -150,7 +150,8 @@ HX Effects; firmware 3.80). The block takes the place of the mono Xenomorph Fuzz
   (±12 dB, 150 Hz shelf), OscTone → Mid (±12 dB), MinFreq → Capture (User IR slot 1..128,
   otherwise empty), MaxFreq → Mid Freq (150..3000 Hz), WaveShape → Q (0.7 / 1.4 / 2.8),
   Sensitivity → High Cut (1.0 = off).
-- At most 3 NAM blocks per preset; about 23% of an HX Stomp's DSP each.
+- At most 3 NAM blocks per preset; about 23% of an HX Stomp's DSP each (its README). ToneStrand counts a NAM block as
+  18.4 load units (`nam::DSP_LOAD`), about 25% of the 75-unit path.
 - Converter output: a 2,048-sample, 48 kHz mono float32 `.wav`: header `0.5, -0.5, 3, 2^e,
   1871/1024, level, loudness, 0`; then the capture's 1,871 weights in the block's load order;
   then 72 words of its silence state (each / 16); everything divided by `2^e` so every sample

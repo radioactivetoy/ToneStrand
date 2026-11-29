@@ -156,3 +156,20 @@ confirmations. New fields need `#[serde(default)]` so older files still load.
   snapshots, conversion, NAM converter against reference files, icons).
 - Hardware: the hidden Tests page (Ctrl+Shift+T) runs the self-test against a real pedal.
 - UI: `--screenshot` (see BUILDING.md).
+
+## The DSP estimate
+
+The DSP meter and the effect picker add up HX Edit's own `load` figures for the blocks of a path (`Catalog::dsp_cost`; a cab
+riding with an amp counts too, split and merge do not) and divide by `catalog::DSP_BUDGET`, 75 units per path on every unit.
+75 is the real ceiling: a user found HX Edit refusing presets above it, Ben Vesco's published Helix DSP allocation tables are HX
+Edit's load divided by 75, and the owner's 126 HX Stomp presets all stay at or below 74.90. (It used to be 80, from one preset whose
+IR block was counted at its old cost.)
+
+IR blocks (`HD2_ImpulseResponse1024`, `HD2_ImpulseResponse2048`) carry a second figure in HX Edit's `fixed.models`, `load_320`
+(2.50, against `load` 7 or 13): their cost on firmware 3.20 and later. `ModelInfo::load_320` keeps it and `dsp_cost` uses it when
+present. This is read from HX Edit's file, not measured on a pedal.
+
+The picker (`editors::pick_fit`) greys out a choice that would take the path over 100% (a replacement counts what the old block
+frees), shows 95-100% in orange as "may not fit", and allows one Poly effect per path (`Catalog::is_poly`, by HX Edit's name
+"Poly ...", since its files carry no flag). When the pedal still refuses, `Session` remembers the code, the device thread sends
+`Event::Refused` with what was asked (`device::RefusedAction`), and the window shows `device::refusal_message` over the block panel.

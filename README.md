@@ -173,6 +173,10 @@ Used daily on an HX Stomp, over USB and through a ToneStrand Box (live editing, 
 preset writes have been exercised with the self-test). Things not yet tried on real hardware
 are listed in [AGENTS.md](AGENTS.md#known-gaps-and-unverified-areas).
 
+**Helix LT (a user report, not tried by the author):** a user reported a Helix LT working over USB: connecting, presets,
+paths, swapping effects, switching blocks on and off and editing parameters. The unit menu showed "Helix Floor" for it
+(ToneStrand names the unit from the USB product name); pick Helix LT in the Unit menu.
+
 ## Third-party material and trademarks
 
 ToneStrand is a free, non-commercial project. It is not affiliated with, endorsed by or
