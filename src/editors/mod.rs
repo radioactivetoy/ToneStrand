@@ -249,6 +249,70 @@ fn dsp_percent(cat: &Catalog, model: i64) -> f64 {
     cat.dsp_cost(model) / DSP_BUDGET * 100.0
 }
 
+/// How a choice in the effect picker fits its path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Fits,
+    /// The path would end up between `CLOSE_TO_FULL` and 100%: offered, in orange (the estimate is close, not exact).
+    Close,
+    /// The path would go over 100%.
+    TooMuch,
+    /// A Poly effect where the path already has one (Line 6: one per path).
+    PolyTaken,
+}
+
+/// From this share of a path (after the change) on, a choice may not fit.
+pub const CLOSE_TO_FULL: f64 = 95.0;
+
+/// How a choice fits: `cost` is its share of the path, `free` what is free once the block it replaces is gone (so a
+/// replacement counts what the old block gives back), `poly` whether it is a Poly effect and `poly_taken` whether the path
+/// already has one (not counting the block it replaces).
+pub fn pick_fit(cost: f64, free: f64, poly: bool, poly_taken: bool) -> Fit {
+    if poly && poly_taken {
+        return Fit::PolyTaken;
+    }
+    let total = 100.0 - free + cost;
+    if total > 100.0 + 0.01 {
+        Fit::TooMuch
+    } else if total >= CLOSE_TO_FULL {
+        Fit::Close
+    } else {
+        Fit::Fits
+    }
+}
+
+impl Fit {
+    /// Whether the choice can be picked.
+    pub fn usable(self) -> bool {
+        matches!(self, Fit::Fits | Fit::Close)
+    }
+
+    /// The few words shown on the choice's row (none when it fits).
+    pub fn reason(self) -> &'static str {
+        match self {
+            Fit::Fits => "",
+            Fit::Close => "may not fit",
+            Fit::TooMuch => "not enough DSP",
+            Fit::PolyTaken => "one Poly effect per path",
+        }
+    }
+
+    /// The pointer's tip for the choice.
+    pub fn tip(self) -> &'static str {
+        match self {
+            Fit::Fits => "Click to use this effect",
+            Fit::Close => "Click to use this effect. It may not fit: the path would be nearly full, and the DSP figures are an estimate.",
+            Fit::TooMuch => "Not enough DSP left in this path",
+            Fit::PolyTaken => "This path already has a Poly effect, and the pedal runs one per path",
+        }
+    }
+}
+
+/// Whether a path already has a Poly effect, from the models on it (leave out the block being replaced).
+pub fn poly_taken(cat: &Catalog, models: impl IntoIterator<Item = i64>) -> bool {
+    models.into_iter().any(|m| cat.is_poly(m))
+}
+
 /// The effect chooser for one of the pedal preset's slots: what it costs now comes back if replaced.
 fn change_picker(c: &Catalog, slots: &[SlotView], s: &SlotView) -> PickerState {
     let own = s.model.map(|m| dsp_percent(c, m)).unwrap_or(0.0) + s.paired.map(|m| dsp_percent(c, m)).unwrap_or(0.0);
@@ -268,6 +332,12 @@ fn change_picker(c: &Catalog, slots: &[SlotView], s: &SlotView) -> PickerState {
         category: cname,
         ..Default::default()
     }
+}
+
+/// The effect chooser for slot `index` of a pedal preset (`DevicePreset::slots()`), as "Change effect..." opens it.
+pub fn change_picker_for(c: &Catalog, preset: &DevicePreset, index: usize) -> Option<PickerState> {
+    let slots = preset.slots();
+    slots.get(index).map(|s| change_picker(c, &slots, s))
 }
 
 /// The estimated DSP use of each path of a .hlx preset, in percent (cabs riding with an amp included).
@@ -312,6 +382,8 @@ pub struct PickerState {
     pub focused: bool,
     /// For a .hlx file: how many FX loops its own unit has (else the connected unit's count).
     pub fx_loops: Option<i64>,
+    /// The path already has a Poly effect, not counting the block being replaced (worked out by the window each frame).
+    pub poly_taken: bool,
 }
 
 /// The "Add a block" window: categories on the left, variants as tabs,
@@ -450,7 +522,8 @@ pub fn picker_window(ctx: &egui::Context, state: &mut Option<PickerState>, cat: 
                                     None
                                 };
                                 let cost = dsp_percent(cat, m.number) + paired.map(|p| dsp_percent(cat, p)).unwrap_or(0.0);
-                                let fits = cost <= st.free + 0.01;
+                                let fit = pick_fit(cost, st.free, cat.is_poly(m.number), st.poly_taken);
+                                let fits = fit.usable();
                                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), egui::Sense::click());
                                 crate::theme::focus_ring(ui, &resp, 6);
                                 resp.widget_info(|| {
@@ -505,16 +578,27 @@ pub fn picker_window(ctx: &egui::Context, state: &mut Option<PickerState>, cat: 
                                     egui::FontId::proportional(14.0),
                                     tc,
                                 );
+                                let warn = match fit {
+                                    Fit::Fits => muted(),
+                                    Fit::Close => orange(),
+                                    Fit::TooMuch | Fit::PolyTaken => bad(),
+                                };
+                                // The cost, and why a choice may not fit or is greyed out.
+                                let mut right = rect.right_center() - Vec2::new(10.0, 0.0);
                                 if cost > 0.0 {
-                                    p.text(
-                                        rect.right_center() - Vec2::new(10.0, 0.0),
+                                    let r = p.text(
+                                        right,
                                         egui::Align2::RIGHT_CENTER,
                                         format!("{cost:.0}%"),
                                         egui::FontId::monospace(12.0),
-                                        if fits { muted() } else { bad() },
+                                        warn,
                                     );
+                                    right.x = r.left() - 10.0;
                                 }
-                                let tip = if fits { "Click to use this effect" } else { "Not enough DSP left in this path" };
+                                if fit != Fit::Fits {
+                                    p.text(right, egui::Align2::RIGHT_CENTER, fit.reason(), egui::FontId::proportional(12.0), warn);
+                                }
+                                let tip = fit.tip();
                                 let other = crate::realnames::other(&m.name);
                                 let sym = cat.symbol(m.number).map(str::to_owned);
                                 let resp = resp.on_hover_ui(|ui| {
@@ -1562,4 +1646,47 @@ pub fn focus_set_default(on: bool) {
 
 pub fn focus_take_changed_choices() -> Option<std::collections::BTreeMap<String, bool>> {
     focus_pad::take_changed_choices()
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::*;
+
+    #[test]
+    fn issue_1_poly_sustain_over_glitch_delay_does_not_fit() {
+        // A path at 48% with a Glitch Delay (6.5 of 75): 52% plus what the delay gives back is free; Poly Sustain is 40 of 75.
+        let free = 52.0;
+        let cost = 40.0 / DSP_BUDGET * 100.0;
+        assert_eq!(pick_fit(cost, free, true, false), Fit::TooMuch);
+        assert!(!Fit::TooMuch.usable());
+    }
+
+    #[test]
+    fn near_full_may_not_fit_and_over_full_does_not() {
+        assert_eq!(pick_fit(10.0, 50.0, false, false), Fit::Fits);
+        assert_eq!(pick_fit(45.0, 50.0, false, false), Fit::Close, "95%");
+        assert_eq!(pick_fit(50.0, 50.0, false, false), Fit::Close, "exactly full");
+        assert_eq!(pick_fit(50.5, 50.0, false, false), Fit::TooMuch);
+        assert!(Fit::Close.usable() && Fit::Fits.usable());
+        assert_eq!(Fit::Close.reason(), "may not fit");
+    }
+
+    #[test]
+    fn one_poly_effect_per_path() {
+        assert_eq!(pick_fit(10.0, 80.0, true, true), Fit::PolyTaken);
+        assert_eq!(pick_fit(10.0, 80.0, true, false), Fit::Fits);
+        assert_eq!(pick_fit(10.0, 80.0, false, true), Fit::Fits, "other effects are not held back");
+        assert!(!Fit::PolyTaken.usable());
+        assert_eq!(Fit::PolyTaken.reason(), "one Poly effect per path");
+    }
+
+    #[test]
+    fn poly_taken_looks_at_the_path() {
+        let cat = Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+        let poly = cat.number_of_symbol("TS_PolyThing").unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        assert!(poly_taken(&cat, [amp, poly]));
+        assert!(!poly_taken(&cat, [amp]));
+        assert!(!poly_taken(&cat, []));
+    }
 }

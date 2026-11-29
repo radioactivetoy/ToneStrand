@@ -88,12 +88,19 @@ pub struct Session {
     browse_open: bool,
     /// Things worth telling the person that didn't stop an operation.
     warnings: Vec<String>,
+    /// The code of the last request the pedal refused (see `take_refused`).
+    refused: Option<i64>,
 }
 
 impl Session {
     /// Warnings gathered since the last call.
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
+    }
+
+    /// The code of the last request the pedal refused since the last call (the window shows a refusal plainly).
+    pub fn take_refused(&mut self) -> Option<i64> {
+        self.refused.take()
     }
 
     /// Announce a flash write (op BEGIN). A refusal is passed on as a warning and the write
@@ -119,6 +126,7 @@ impl Session {
             broken: None,
             browse_open: false,
             warnings: Vec::new(),
+            refused: None,
         };
         s.drain();
         // The order the pedal expects: control (service 5, then closed),
@@ -372,6 +380,7 @@ impl Session {
                     Message::Response { txn: t, status, result } if t == txn => {
                         if status == 255 {
                             let code = result.get(key::ERROR_CODE).and_then(Value::as_i64).unwrap_or(0);
+                            self.refused = Some(code);
                             return Err(SessionError::Refused(code));
                         }
                         return Ok((status, result));

@@ -32,6 +32,11 @@ mod restore_all;
 mod settings;
 mod tests_page;
 
+/// How long a refusal from the pedal stays over the block panel.
+const REFUSAL_SHOWN: Duration = Duration::from_secs(8);
+/// Where the block panel was drawn this frame (egui temp data), for the refusal banner.
+const BLOCK_PANEL_RECT: &str = "block-panel-rect";
+
 // ----------------------------------------------------------------- documents ---
 
 #[derive(Clone)]
@@ -186,6 +191,10 @@ pub struct App {
     /// Why the built-in list is in use (worked out when the list is loaded, not every frame).
     catalog_why: Option<BuiltinWhy>,
     picker: Option<editors::PickerState>,
+    /// For a picture (`TONESTRAND_PICK`): open the effect picker on the selected block, searching for this, once the list is loaded.
+    picture_pick: Option<String>,
+    /// A refusal from the pedal shown over the block panel, and since when (it goes after `REFUSAL_SHOWN` or a click).
+    refusal: Option<(String, Instant)>,
     view: View,
     lib: Library,
     pending_delete: Option<PathBuf>,
@@ -366,6 +375,12 @@ impl App {
             catalog: None,
             catalog_why: None,
             picker: None,
+            picture_pick: std::env::var("TONESTRAND_PICK").ok(),
+            // TONESTRAND_REFUSAL=1 shows a made-up refusal, for a picture.
+            refusal: std::env::var_os("TONESTRAND_REFUSAL").map(|_| {
+                let action = device::RefusedAction::Change { block: 3, model: 0 };
+                (device::refusal_message(-306, &action, |_| "Poly Sustain".into()), Instant::now())
+            }),
             view: View::Editor,
             lib: Library::new(PathBuf::new()),
             pending_delete: None,
@@ -1362,6 +1377,83 @@ impl App {
 
     /// Put the effect picked in the "Add a block" window into the open preset.
     /// On a live preset it also goes to the pedal at once.
+    /// Whether the path the effect picker fills already has a Poly effect, not counting the block it replaces.
+    fn picker_poly_taken(&self, cat: &Catalog, st: &editors::PickerState) -> bool {
+        let Some(doc) = self.docs.get(self.active.min(self.docs.len().saturating_sub(1))) else { return false };
+        match &doc.kind {
+            DocKind::Device { preset, .. } => editors::poly_taken(
+                cat,
+                preset
+                    .slots()
+                    .into_iter()
+                    .filter(|s| s.path == st.path && s.kind == crate::devpreset::Kind::Block)
+                    .filter(|s| !(st.replacing && s.position == st.position))
+                    .flat_map(|s| s.model.into_iter().chain(s.paired)),
+            ),
+            DocKind::Hlx { json } => {
+                let Some(dsp) = st.hlx_dsp.as_deref() else { return false };
+                editors::poly_taken(
+                    cat,
+                    hlx::blocks(json)
+                        .into_iter()
+                        .filter(|b| b.dsp == dsp && st.hlx_key.as_deref() != Some(b.key.as_str()))
+                        .filter_map(|b| cat.number_for_hlx(&b.model, false)),
+                )
+            }
+        }
+    }
+
+    /// The pedal's refusal, over the top of the block panel: accent-red, until `REFUSAL_SHOWN` has passed or it is clicked
+    /// (or tapped). The Activity log and the status line keep it too.
+    fn refusal_banner(&mut self, ctx: &egui::Context) {
+        let Some((text, since)) = self.refusal.clone() else { return };
+        let left = REFUSAL_SHOWN.saturating_sub(since.elapsed());
+        if left.is_zero() {
+            self.refusal = None;
+            return;
+        }
+        ctx.request_repaint_after(left);
+        // Over the block panel when it was drawn this frame, else near the top of the window.
+        let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(BLOCK_PANEL_RECT))).unwrap_or_else(|| ctx.screen_rect());
+        let width = (panel.width() - 32.0).clamp(240.0, 720.0);
+        let at = egui::pos2(panel.center().x - width / 2.0, panel.top() + 12.0);
+        let shown = egui::Area::new(egui::Id::new("refusal-banner"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at)
+            .sense(egui::Sense::click())
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(bad())
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(16, 12))
+                    .shadow(egui::epaint::Shadow { offset: [0, 4], blur: 16, spread: 0, color: Color32::from_black_alpha(90) })
+                    .show(ui, |ui| {
+                        ui.set_width(width - 32.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(text.as_str()).size(15.0).strong().color(Color32::WHITE));
+                        });
+                        ui.label(RichText::new("Click or tap to close").small().color(Color32::from_white_alpha(200)));
+                    });
+            });
+        if shown.response.clicked() {
+            self.refusal = None;
+        }
+    }
+
+    /// For a picture (`TONESTRAND_PICK`): once the effects list is there, open the picker on the selected block of the
+    /// open pedal preset, searching for the given text.
+    fn open_picture_pick(&mut self) {
+        let (Some(cat), Some(search)) = (self.catalog.clone(), self.picture_pick.clone()) else { return };
+        let Some(doc) = self.docs.get(self.active.min(self.docs.len().saturating_sub(1))) else { return };
+        if let (DocKind::Device { preset, .. }, Some(sel)) = (&doc.kind, doc.selected) {
+            self.picker = editors::change_picker_for(&cat, preset, sel).map(|mut st| {
+                st.search = search;
+                st
+            });
+        }
+        self.picture_pick = None;
+    }
+
     fn apply_pick(&mut self, cat: &Catalog, st: editors::PickerState, model: i64, cab: Option<i64>) {
         let connected = self.connected.is_some();
         let i = self.active.min(self.docs.len().saturating_sub(1));
@@ -1681,6 +1773,7 @@ Drag an effect to move it; right-click for more.",
             egui::CentralPanel::default().frame(egui::Frame::new().fill(panel()).inner_margin(egui::Margin::symmetric(14, 8))).show_inside(
                 ui,
                 |ui| {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(BLOCK_PANEL_RECT), ui.max_rect()));
                     let tab_id = egui::Id::new("studio-dock-tab");
                     // TONESTRAND_DOCK_TAB=1 starts on Controllers (for pictures).
                     let mut tab: usize = ui
@@ -2335,13 +2428,22 @@ impl eframe::App for App {
         self.studio_top_bar(ctx);
         self.status_bar(ctx);
         self.left_panel(ctx);
+        ctx.data_mut(|d| d.remove::<egui::Rect>(egui::Id::new(BLOCK_PANEL_RECT)));
         self.central(ctx);
         self.dialogs(ctx);
         self.close_dialog(ctx);
         self.slot_drop_dialog(ctx);
         self.shortcuts_window(ctx);
         self.unit_notice_window(ctx);
+        self.refusal_banner(ctx);
+        self.open_picture_pick();
         if let Some(cat) = self.catalog.clone() {
+            if let Some(st) = self.picker.as_ref() {
+                let taken = self.picker_poly_taken(&cat, st);
+                if let Some(st) = self.picker.as_mut() {
+                    st.poly_taken = taken;
+                }
+            }
             if let Some((st, model, cab)) = editors::picker_window(ctx, &mut self.picker, &cat) {
                 self.apply_pick(&cat, st, model, cab);
             }

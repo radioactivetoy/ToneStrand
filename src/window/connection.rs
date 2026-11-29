@@ -209,6 +209,12 @@ impl App {
             }
             Event::Busy(m) => self.busy = Some(m),
             Event::Info(m) => self.note(LogLevel::Info, m),
+            Event::Refused { code, action } => {
+                // The Error that follows keeps it in the Activity log and the status line.
+                let cat = self.catalog.clone();
+                let name = |n: i64| cat.as_ref().map(|c| c.model_name(n)).unwrap_or_else(|| format!("Model {n}"));
+                self.refusal = Some((device::refusal_message(code, &action, name), Instant::now()));
+            }
             Event::Error(m) => {
                 self.refresh.failed();
                 self.busy = None;

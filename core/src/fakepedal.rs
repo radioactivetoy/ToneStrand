@@ -456,3 +456,32 @@ fn an_edit_buffer_write_sends_the_document_with_op_21_and_nothing_else_is_saved(
     assert!(s.write_edit_buffer(b"nonsense".to_vec()).is_err());
     assert_eq!(shared.lock().unwrap().requests.iter().filter(|(o, _)| *o == op::WRITE_EDIT_BUFFER).count(), 1);
 }
+
+#[test]
+fn a_refused_effect_change_is_reported_plainly() {
+    use crate::device::{Cmd, Event, RefusedAction};
+    let (mut s, _) = open(|op, args| if op == op::SET_MODEL { Reply::Refuse(-306) } else { friendly(op, args) });
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Cmd::SetModel { block: 3, model: 77, paired: None }).unwrap();
+    tx.send(Cmd::Disconnect).unwrap();
+    let events = Mutex::new(Vec::new());
+    crate::device::run(&mut s, &rx, &|e| events.lock().unwrap().push(e));
+    let events = events.into_inner().unwrap();
+    let refused: Vec<(i64, RefusedAction)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Refused { code, action } => Some((*code, action.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refused, vec![(-306, RefusedAction::Change { block: 3, model: 77 })]);
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("DSP"))), "the Activity log still gets it");
+}
+
+#[test]
+fn the_last_refusal_is_kept_until_taken() {
+    let (mut s, _) = open(|op, args| if op == op::SET_PARAM { Reply::Refuse(-3) } else { friendly(op, args) });
+    assert!(s.set_param(3, 0, 1, Value::F64(0.5)).is_err());
+    assert_eq!(s.take_refused(), Some(-3));
+    assert_eq!(s.take_refused(), None, "taken once");
+}
