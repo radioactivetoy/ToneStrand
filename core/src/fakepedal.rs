@@ -236,6 +236,21 @@ fn a_slot_write_arrives_whole_after_begin() {
     assert_eq!(args.get(key::PRESET_INDEX).and_then(Value::as_i64), Some(7));
 }
 
+/// HXtra's snapshots 4-6 (tone key 0x64) reach the pedal unchanged when a backup is written back to a slot.
+#[test]
+fn a_slot_write_keeps_hxtras_snapshots_4_to_6() {
+    let (mut s, shared) = open(friendly);
+    let doc = crate::hxtra::tests::document(Value::Bin(crate::hxtra::tests::sample_blob(), 0xc5)).encode();
+    let sent = s.write_slot(0, 7, "Bank B", doc.clone()).unwrap();
+    assert_eq!(sent, doc);
+    let reqs = &shared.lock().unwrap().requests;
+    let write = reqs.iter().find(|(o, _)| *o == op::WRITE_SLOT_NAMED).expect("write sent");
+    let arrived = write.1.get(key::DOCUMENT).and_then(Value::as_bin).expect("a document");
+    assert_eq!(arrived, &doc[..], "the document arrives byte for byte");
+    let back = crate::devpreset::DevicePreset::parse(arrived).unwrap();
+    assert!(crate::hxtra::bank_b(&back).is_some());
+}
+
 #[test]
 fn a_refused_begin_is_a_warning_but_silence_stops_the_write() {
     let (mut s, _) = open(|op, args| if op == op::BEGIN { Reply::Refuse(-1) } else { friendly(op, args) });

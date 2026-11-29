@@ -165,3 +165,65 @@ pub fn studio_strip_device(ui: &mut egui::Ui, preset: &mut DevicePreset, dirty: 
         });
     });
 }
+
+/// HXtra's snapshots 4-6 of a pedal preset (HX Stomp), beside the snapshot chips: read only, greyed,
+/// with the name, tempo and which blocks are on in the tip. Nothing here edits or sends anything.
+pub fn studio_strip_hxtra(ui: &mut egui::Ui, preset: &DevicePreset, bank: &crate::hxtra::BankB, cat: Option<&Catalog>) {
+    // The blocks of the (only) path, by wire number: the record's on/off bytes are read by that number.
+    let blocks: Vec<(usize, String)> = preset
+        .slots()
+        .into_iter()
+        .filter(|s| s.kind == Kind::Block && s.path == 0)
+        .map(|s| {
+            let name = match (s.model, cat) {
+                (Some(m), Some(c)) => c.model_name(m),
+                (Some(m), None) => format!("Model {m}"),
+                (None, _) => format!("Block {}", s.position),
+            };
+            (s.wire_block().max(0) as usize, name)
+        })
+        .collect();
+    egui::Frame::new().stroke(Stroke::new(1.0_f32, line())).corner_radius(CornerRadius::same(7)).inner_margin(egui::Margin::same(2)).show(
+        ui,
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                ui.label(RichText::new("HXtra").small().color(muted()));
+                for (i, snap) in bank.snapshots.iter().enumerate() {
+                    let n = i + 4;
+                    let label = if snap.name.is_empty() { format!("{n}") } else { format!("{n}  {}", snap.name) };
+                    let mut tip = vec![format!("HXtra snapshot {n}: read-only in this version; switch to it on the pedal.")];
+                    if !snap.valid {
+                        tip.push("Not used yet: the pedal fills it from the current sound the first time it is picked.".into());
+                    }
+                    if let Some(bpm) = snap.tempo {
+                        tip.push(format!("Tempo {bpm:.0} BPM"));
+                    }
+                    if snap.valid && !blocks.is_empty() {
+                        let pick = |want: bool| {
+                            blocks
+                                .iter()
+                                .filter(|(w, _)| snap.block_on(*w) == Some(want))
+                                .map(|(_, n)| n.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        let (on, off) = (pick(true), pick(false));
+                        if !on.is_empty() {
+                            tip.push(format!("On: {on}"));
+                        }
+                        if !off.is_empty() {
+                            tip.push(format!("Off: {off}"));
+                        }
+                    }
+                    let text = RichText::new(label).monospace().size(12.5).color(muted());
+                    ui.add_enabled(
+                        false,
+                        egui::Button::new(text).fill(Color32::TRANSPARENT).stroke(Stroke::NONE).min_size(Vec2::new(0.0, 24.0)),
+                    )
+                    .on_disabled_hover_text(tip.join("\n"));
+                }
+            });
+        },
+    );
+}

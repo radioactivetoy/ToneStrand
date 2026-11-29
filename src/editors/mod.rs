@@ -24,7 +24,7 @@ pub use device::{device_controllers, device_editor};
 use doc::slots_dsp;
 pub use doc::PresetDoc;
 pub use hlx_file::hlx_editor;
-pub use studio::{studio_strip_device, studio_strip_hlx};
+pub use studio::{studio_strip_device, studio_strip_hlx, studio_strip_hxtra};
 
 /// Names and ranges of the input's and output's knobs, in the pedal's order
 /// (input: noise gate, threshold, decay; output: level, pan).

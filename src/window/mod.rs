@@ -514,6 +514,12 @@ impl App {
         app
     }
 
+    /// HXtra's snapshots 4-6 are shown (Settings, or `TONESTRAND_HXTRA=1` for pictures).
+    pub(super) fn hxtra_on(&self) -> bool {
+        static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.settings.hxtra || *ENV.get_or_init(|| std::env::var("TONESTRAND_HXTRA").is_ok_and(|v| v == "1"))
+    }
+
     fn note(&mut self, level: LogLevel, text: impl Into<String>) {
         if level == LogLevel::Bad {
             self.errors_unseen += 1;

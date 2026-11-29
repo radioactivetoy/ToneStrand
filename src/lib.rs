@@ -14,6 +14,6 @@ pub mod touch_text;
 pub mod window;
 
 pub use tonestrand_core::{
-    backup, boxes, catalog, cmdslots, cmdtool, compare, device, devpreset, files, hlx, irs, msgpack, nam, proto, realnames, routes,
+    backup, boxes, catalog, cmdslots, cmdtool, compare, device, devpreset, files, hlx, hxtra, irs, msgpack, nam, proto, realnames, routes,
     selftest, session, snapshots, support, units, wire,
 };

@@ -82,6 +82,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   remove; IRs and NAM captures are told apart.
 - **NAM A2 Lite** (optional community firmware for HX Stomp / XL / HX Effects): the block's
   knobs and capture picker, and a converter from `.nam` captures to the `.wav` the block loads.
+- **HXtra** (optional community firmware for HX Stomp): its snapshots 4-6 shown read only ([docs/HXTRA.md](docs/HXTRA.md)).
 - Effect photos and descriptions, real-gear names (optional), effect-type icons, DSP estimate
   per path, a dark or light look (or follow the computer), and a choice of accent colour in Settings.
 - **Problem report** (Activity menu): a folder in Downloads with the log, version, unit and what has been checked on it,
@@ -162,6 +163,7 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 | [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md) | Preset documents, `.hlx`, `.hxb`/`.hls`, IR `.wav`, NAM conversion |
 | [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
 | [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
+| [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
 | [AGENTS.md](AGENTS.md) | Working rules and checklists for coding agents (Claude, Antigravity, ...) |
 
 ## Status

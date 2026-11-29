@@ -13,7 +13,7 @@ impl App {
                     ui.label(RichText::new("Changes are saved right away.").color(muted()));
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new("Jump to").small().color(muted()));
-                        for name in ["Libraries", "Effects", "Unit", "NAM", "Boxes", "Behaviour", "Display"] {
+                        for name in ["Libraries", "Effects", "Unit", "NAM", "HXtra", "Boxes", "Behaviour", "Display"] {
                             if ui.small_button(name).clicked() {
                                 ui.data_mut(|d| d.insert_temp(egui::Id::new("settings-jump"), name.to_owned()));
                             }
@@ -218,6 +218,27 @@ impl App {
                     if convert {
                         self.convert_nam_files();
                     }
+                    ui.add_space(10.0);
+
+                    // ---- HXtra (optional community firmware, HX Stomp).
+                    settings_anchor(ui, "HXtra");
+                    theme::card(ui, |ui| {
+                        theme::section_help(
+                            ui,
+                            "HXtra (optional firmware)",
+                            "For HX Stomps running the community \"HXtra\" firmware, which adds snapshots 4-6. \
+                             It is unofficial: install it only if you accept the risk. This app doesn't install firmware.",
+                        );
+                        ui.horizontal(|ui| {
+                            changed |= ui.checkbox(&mut self.settings.hxtra, "HXtra firmware (HX Stomp)").changed();
+                            theme::help(
+                                ui,
+                                "Shows the snapshots 4-6 that HXtra keeps in a preset, next to snapshots 1-3, and marks presets that have them \
+                                 in the library. Read-only for now: switch to them and edit them on the pedal. \
+                                 Pedal backups (.hxpreset) keep them; .hlx files don't.",
+                            );
+                        });
+                    });
                     ui.add_space(10.0);
 
                     // ---- Boxes.

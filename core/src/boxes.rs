@@ -62,6 +62,8 @@ pub struct Settings {
     pub real_names: bool,
     /// The pedal runs the community NAM A2 Lite firmware (HX Stomp, XL, HX Effects).
     pub nam_lite: bool,
+    /// The pedal runs the community HXtra firmware (HX Stomp): show its snapshots 4-6, read only.
+    pub hxtra: bool,
     /// Focus mode per effect (its symbol): the person's own choice, true for Focus and false for Knobs.
     pub focus_models: BTreeMap<String, bool>,
     /// Open effects in Focus mode when they have it and the person has not chosen for that effect.
@@ -113,6 +115,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             real_names: false,
             nam_lite: false,
+            hxtra: false,
             focus_models: BTreeMap::new(),
             focus_default: false,
             nam_use_level: true,

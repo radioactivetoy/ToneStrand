@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### New
+- **HXtra snapshots 4-6, read only (issue #2).** For HX Stomps running the community [HXtra](https://github.com/wisemandenny/hxtra)
+  firmware, which adds a second bank of snapshots: turn on Settings > HXtra, and a preset that has snapshots 4-6 shows them after
+  1-3 in the top bar, greyed (name, tempo and which blocks are on when you hover), and is marked "4-6" in the library. They can't
+  be picked or edited yet: switch to them on the pedal. Pedal backups (`.hxpreset`) keep them byte for byte. Built from HXtra's own
+  research notes (thanks to its author) and not yet tried on a pedal running HXtra. See `docs/HXTRA.md`.
+
 ## 1.0.0-beta.8 - 2026-11-29
 
 ### Fixed (issue #1; thanks to the user who reported it on a Helix LT)

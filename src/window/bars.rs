@@ -284,6 +284,8 @@ impl App {
     /// The top bar's snapshot chips for the open preset.
     pub(super) fn studio_strip(&mut self, ui: &mut egui::Ui, i: usize) {
         let connected = self.connected.is_some();
+        let hxtra = self.hxtra_on();
+        let cat = self.catalog.clone();
         let Some(doc) = self.docs.get_mut(i) else { return };
         let before = doc.kind.clone();
         let mut cmds = Vec::new();
@@ -292,6 +294,12 @@ impl App {
             DocKind::Device { preset, origin } => {
                 let live = matches!(origin, Origin::Live { .. }) && connected;
                 editors::studio_strip_device(ui, preset, &mut doc.dirty, live, &mut cmds);
+                // HXtra's snapshots 4-6: read only, and only for an HX Stomp document that has them.
+                if hxtra && preset.guess_device() == 2162694 {
+                    if let Some(bank) = crate::hxtra::bank_b(preset) {
+                        editors::studio_strip_hxtra(ui, preset, &bank, cat.as_deref());
+                    }
+                }
             }
         }
         for c in cmds {

@@ -25,6 +25,8 @@ pub struct Entry {
     pub snapshots: Vec<String>,
     /// Tags the person gave it (kept in a small file in the library folder, by file name).
     pub tags: Vec<String>,
+    /// A pedal file with HXtra's snapshots 4-6 (marked only when that setting is on).
+    pub hxtra: bool,
 }
 
 #[derive(Default)]
@@ -41,6 +43,8 @@ pub struct Library {
     pub folders_pane: crate::folders::FolderPane,
     /// Folders inside the library that hold other things (the IR / NAM library, self-test backups): left out.
     pub skip: Vec<PathBuf>,
+    /// Mark presets with HXtra's snapshots 4-6 (the setting; the window sets it each frame).
+    pub show_hxtra: bool,
 }
 
 pub enum Action {
@@ -60,13 +64,14 @@ fn is_preset(p: &Path) -> bool {
 }
 
 /// The effects in a preset file, with their colours, for the cards and the search.
-/// What a preset file shows in the library: its name (for a .hlx), its effects and its snapshot names.
-type Scanned = (Option<String>, Vec<(String, Color32)>, Vec<String>);
+/// What a preset file shows in the library: its name (for a .hlx), its effects, its snapshot names and whether it
+/// has HXtra's snapshots 4-6.
+type Scanned = (Option<String>, Vec<(String, Color32)>, Vec<String>, bool);
 
 fn blocks_of(path: &Path, pedal_file: bool, cat: Option<&Catalog>) -> Scanned {
     if pedal_file {
         let Ok(doc) = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)) else {
-            return (None, Vec::new(), Vec::new());
+            return (None, Vec::new(), Vec::new(), false);
         };
         let blocks = doc
             .slots()
@@ -78,10 +83,10 @@ fn blocks_of(path: &Path, pedal_file: bool, cat: Option<&Catalog>) -> Scanned {
                 None => (format!("Model {m}"), theme::number_colour(m)),
             })
             .collect();
-        (None, blocks, doc.snapshot_names())
+        (None, blocks, doc.snapshot_names(), crate::hxtra::has_bank_b(&doc))
     } else {
         let Some(json) = std::fs::read_to_string(path).ok().and_then(|t| crate::hlx::parse_text(&t).ok()) else {
-            return (None, Vec::new(), Vec::new());
+            return (None, Vec::new(), Vec::new(), false);
         };
         let blocks = hlx::blocks(&json)
             .into_iter()
@@ -94,7 +99,7 @@ fn blocks_of(path: &Path, pedal_file: bool, cat: Option<&Catalog>) -> Scanned {
             })
             .collect();
         let snaps = crate::snapshots::list(&json).into_iter().map(|(_, n)| n).collect();
-        (Some(hlx::name(&json)), blocks, snaps)
+        (Some(hlx::name(&json)), blocks, snaps, false)
     }
 }
 
@@ -172,7 +177,7 @@ impl Library {
                     continue;
                 }
                 let pedal_file = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("hxpreset"));
-                let (name, blocks, snapshots) = blocks_of(&p, pedal_file, cat);
+                let (name, blocks, snapshots, hxtra) = blocks_of(&p, pedal_file, cat);
                 let tags = tag_map.get(&tag_key(&p)).cloned().unwrap_or_default();
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset").to_owned();
                 entries.push(Entry {
@@ -182,6 +187,7 @@ impl Library {
                     blocks,
                     snapshots,
                     tags,
+                    hxtra,
                     modified: e.metadata().ok().and_then(|m| m.modified().ok()),
                     path: p,
                 });
@@ -434,6 +440,7 @@ impl Library {
                             } else {
                                 theme::pill(ui, "HLX", blue());
                             }
+                            self.hxtra_mark(ui, e);
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                                 ui.add(egui::Label::new(RichText::new(&e.name).size(15.0).strong()).truncate());
                             });
@@ -484,6 +491,15 @@ impl Library {
         theme::row_menu(&resp, |ui| self.menu(ui, e, can_send, actions));
     }
 
+    /// A small "4-6" mark on a preset that has HXtra's snapshots 4-6, when that setting is on.
+    fn hxtra_mark(&self, ui: &mut egui::Ui, e: &Entry) {
+        if self.show_hxtra && e.hxtra {
+            ui.scope(|ui| theme::pill(ui, "4-6", accent()))
+                .response
+                .on_hover_text("Has HXtra snapshots 4-6 (kept in pedal backups, not in .hlx files)");
+        }
+    }
+
     fn row(&self, ui: &mut egui::Ui, e: &Entry, can_send: bool, actions: &mut Vec<Action>) {
         let r = ui.horizontal(|ui| {
             if e.pedal_file {
@@ -491,6 +507,7 @@ impl Library {
             } else {
                 theme::pill(ui, "HLX", blue());
             }
+            self.hxtra_mark(ui, e);
             ui.label(RichText::new(&e.name).strong());
             if !e.setlist.is_empty() {
                 ui.label(RichText::new(&e.setlist).small().color(accent()));
@@ -534,6 +551,7 @@ mod tests {
             modified: None,
             snapshots: snapshots.iter().map(|s| s.to_string()).collect(),
             tags: Vec::new(),
+            hxtra: false,
         }
     }
 

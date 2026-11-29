@@ -11,6 +11,7 @@ mod fakepedal;
 pub mod files;
 pub mod focus;
 pub mod hlx;
+pub mod hxtra;
 pub mod irs;
 pub mod msgpack;
 pub mod nam;

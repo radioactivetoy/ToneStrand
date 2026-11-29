@@ -28,6 +28,7 @@ tone                    one MessagePack map
 | `7` | meta |
 | `10` | snapshot section (`6` = current snapshot, `10` = snapshot list) |
 | `35` | firmware |
+| `100` (`0x64`) | HXtra firmware only: snapshots 4-6 as raw records (a bin16 starting `HX6B`); see [HXTRA.md](HXTRA.md) |
 
 ### Slots (`path[22]`)
 

@@ -103,6 +103,7 @@ impl App {
 
     pub(super) fn library_page(&mut self, ctx: &egui::Context) {
         let can_send = self.connected.is_some() && self.chosen.is_some();
+        self.lib.show_hxtra = self.hxtra_on();
         let actions = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| self.lib.ui(ui, can_send))
