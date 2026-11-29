@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.8 - 2026-11-29
 
 ### Fixed (issue #1; thanks to the user who reported it on a Helix LT)
 - **The DSP estimate matches the pedal.** A path holds 75 of HX Edit's "load" units, not 80: an effect that looked like it fit
