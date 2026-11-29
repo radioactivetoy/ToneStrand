@@ -300,6 +300,25 @@ impl DevicePreset {
         self.sync_split_active(path);
     }
 
+    /// What a live "add block" (op 39) needs to put this slot's effect back: `{19: kind, 20: body}` with the model,
+    /// kind and on/off only, the shape `block_slot(.., with_values: false)` builds. None when the slot holds no effect.
+    pub fn live_add_slot(&self, path: i64, position: usize) -> Option<Value> {
+        let Value::Array(items, _) = self.tone.at(&[path, key::SLOTS])? else { return None };
+        let raw = items.get(position)?;
+        let kind = raw.get(key::KIND).and_then(Value::as_i64)?;
+        let keep: &[i64] = match kind {
+            6 => &[key::MODEL_REF, 9, key::ENABLED],
+            7 => &[key::INLINE_MODEL, 9, key::ENABLED],
+            _ => return None,
+        };
+        let body = raw.get(key::BODY)?;
+        let fields: Vec<(i64, Value)> = keep.iter().filter_map(|k| body.get(*k).map(|v| (*k, v.clone()))).collect();
+        if fields.len() != keep.len() {
+            return None;
+        }
+        Some(Value::map(vec![(key::KIND, Value::int(kind)), (key::BODY, Value::map(fields))]))
+    }
+
     /// Change the second model of a paired block (an amp's cab, or a dual cab's second cab),
     /// keeping the first model and its knobs; the new cab starts at its default knobs.
     pub fn set_paired_model(&mut self, cat: &Catalog, path: i64, position: usize, cab: i64) {
@@ -1906,6 +1925,48 @@ impl DevicePreset {
             tone: Value::Map(pairs, 0x80),
             rest: Vec::new(),
         }
+    }
+
+    /// A made-up document whose first path (key 0) holds `slots`, with every section the offset table needs (it can be sent).
+    #[cfg(test)]
+    pub(crate) fn path_for_tests(slots: Vec<Value>) -> DevicePreset {
+        let pairs = TABLE_ORDER
+            .iter()
+            .map(|k| {
+                let section = if *k == key::PATH0 {
+                    Value::map(vec![(1, Value::int(0)), (key::SLOTS, Value::Array(slots.clone(), crate::msgpack::AUTO))])
+                } else {
+                    Value::map(vec![(1, Value::int(*k))])
+                };
+                (Value::int(*k), section)
+            })
+            .collect();
+        let doc = DevicePreset {
+            magic: Value::str("l6-helix\0"),
+            table_fmt: 0xc4,
+            table: vec![0; 48],
+            tone: Value::Map(pairs, 0x80),
+            rest: Vec::new(),
+        };
+        DevicePreset::parse(&doc.encode_checked().expect("a test document that can be sent")).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod live_slot_tests {
+    use super::*;
+
+    #[test]
+    fn a_slots_effect_comes_back_in_the_shape_a_live_add_sends() {
+        let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let empty = Value::map(vec![(key::KIND, Value::int(8)), (key::BODY, Value::Nil)]);
+        let doc = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, false, true), empty]);
+        let back = doc.live_add_slot(0, 0).expect("an effect");
+        let sent = block_slot(&cat, amp, None, false, false);
+        assert_eq!(back.encode(), sent.encode(), "model, kind and on/off; no knob values");
+        assert!(doc.live_add_slot(0, 1).is_none(), "an empty place has nothing to put back");
+        assert!(doc.live_add_slot(0, 5).is_none(), "no such place");
     }
 }
 

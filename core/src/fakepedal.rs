@@ -485,3 +485,124 @@ fn the_last_refusal_is_kept_until_taken() {
     assert_eq!(s.take_refused(), Some(-3));
     assert_eq!(s.take_refused(), None, "taken once");
 }
+
+/// A pedal holding a loaded preset: a read gives it, "clear block" empties a place, "add block" puts the slot sent
+/// there unless `refuse_add` says no (not enough DSP), and op 21 replaces it.
+fn holding(
+    doc: crate::devpreset::DevicePreset,
+    refuse_add: impl Fn(&Value) -> bool + Send + 'static,
+) -> (Session, Arc<Mutex<Shared>>, Arc<Mutex<crate::devpreset::DevicePreset>>) {
+    use crate::devpreset::{key as dkey, DevicePreset};
+    let pedal = Arc::new(Mutex::new(doc));
+    let held = pedal.clone();
+    let place = |args: &Value| args.get(key::BLOCK).and_then(Value::as_i64).map(|b| (b / 20, (b % 20) as usize)).unwrap();
+    let (s, shared) = open(move |opcode, args| match opcode {
+        op::READ_PRESET => Reply::Ok(Value::Bin(held.lock().unwrap().encode_checked().unwrap(), 0xc4)),
+        op::CLEAR_BLOCK => {
+            let (path, position) = place(args);
+            held.lock().unwrap().clear_slot(path, position);
+            Reply::Ok(Value::Nil)
+        }
+        op::ADD_BLOCK => {
+            let slot = args.get(99).cloned().unwrap();
+            if refuse_add(&slot) {
+                return Reply::Refuse(-306);
+            }
+            let (path, position) = place(args);
+            if let Some(Value::Array(items, _)) = held.lock().unwrap().tone.at_mut(&[path, dkey::SLOTS]) {
+                items[position] = slot;
+            }
+            Reply::Ok(Value::Nil)
+        }
+        op::WRITE_EDIT_BUFFER => {
+            *held.lock().unwrap() = DevicePreset::parse(args.get(key::DOCUMENT).and_then(Value::as_bin).unwrap()).unwrap();
+            Reply::Ok(Value::Nil)
+        }
+        _ => friendly(opcode, args),
+    });
+    (s, shared, pedal)
+}
+
+/// Run one live command through the pedal thread's loop; the events it sent.
+fn run_one(s: &mut Session, cmd: crate::device::Cmd) -> Vec<Event> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(cmd).unwrap();
+    tx.send(crate::device::Cmd::Disconnect).unwrap();
+    let events = Mutex::new(Vec::new());
+    crate::device::run(s, &rx, &|e| events.lock().unwrap().push(e));
+    events.into_inner().unwrap()
+}
+
+/// A replacement the pedal refuses: (the slot's old amp, the delay sent instead, the pedal and its requests, the events).
+fn refused_replacement(refuse_twice: bool) -> (i64, i64, crate::devpreset::DevicePreset, Vec<(i64, Value)>, Vec<Event>) {
+    use crate::devpreset::{block_slot, key as dkey, DevicePreset};
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+    let empty = Value::map(vec![(dkey::KIND, Value::int(8)), (dkey::BODY, Value::Nil)]);
+    let doc = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true), empty]);
+    let model = |slot: &Value| slot.at(&[dkey::BODY, dkey::MODEL_REF, dkey::MODEL]).and_then(Value::as_i64);
+    let (mut s, shared, pedal) = holding(doc, move |slot| refuse_twice || model(slot) == Some(delay));
+    let events = run_one(&mut s, crate::device::Cmd::ReplaceBlock { block: 0, slot: block_slot(&cat, delay, None, true, false) });
+    let requests = shared.lock().unwrap().requests.clone();
+    let held = pedal.lock().unwrap().clone();
+    (amp, delay, held, requests, events)
+}
+
+fn refusals(events: &[Event]) -> Vec<(i64, crate::device::RefusedAction)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Refused { code, action } => Some((*code, action.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_refused_replacement_puts_the_old_effect_back() {
+    use crate::device::RefusedAction;
+    use crate::devpreset::key as dkey;
+    let (amp, delay, held, requests, events) = refused_replacement(false);
+    let slot = held.slots().into_iter().find(|s| s.path == 0 && s.position == 0).unwrap();
+    assert_eq!(slot.model, Some(amp), "the pedal has the old amp in its place again");
+    assert!(!slot.values.is_empty(), "with its knobs");
+    let adds: Vec<Option<i64>> = requests
+        .iter()
+        .filter(|(o, _)| *o == op::ADD_BLOCK)
+        .map(|(_, a)| a.at(&[99, dkey::BODY, dkey::MODEL_REF, dkey::MODEL]).and_then(Value::as_i64))
+        .collect();
+    assert_eq!(adds, vec![Some(delay), Some(amp)], "the new effect, refused, then the old one added back");
+    let refused = refusals(&events);
+    assert_eq!(refused, vec![(-306, RefusedAction::Replace { block: 0, model: Some(delay), restored: true })]);
+    assert!(crate::device::refusal_message(-306, &refused[0].1, |_| "Delay".into()).ends_with("The previous effect was put back."));
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("DSP"))), "the Activity log still gets it");
+    assert!(events.iter().any(|e| matches!(e, Event::Document { live: true, .. })), "the live preset is read again");
+}
+
+#[test]
+fn a_replacement_whose_old_effect_is_refused_too_says_the_place_is_empty() {
+    use crate::device::RefusedAction;
+    use crate::devpreset::Kind;
+    let (_, delay, held, requests, events) = refused_replacement(true);
+    let slot = held.slots().into_iter().find(|s| s.path == 0 && s.position == 0).unwrap();
+    assert_eq!(slot.kind, Kind::Empty);
+    assert_eq!(requests.iter().filter(|(o, _)| *o == op::ADD_BLOCK).count(), 2, "the old effect was tried");
+    assert!(!requests.iter().any(|(o, _)| *o == op::WRITE_EDIT_BUFFER), "nothing to bring knobs back to");
+    let refused = refusals(&events);
+    assert_eq!(refused, vec![(-306, RefusedAction::Replace { block: 0, model: Some(delay), restored: false })]);
+    assert!(crate::device::refusal_message(-306, &refused[0].1, |_| "Delay".into()).contains("now empty on the pedal"));
+}
+
+#[test]
+fn an_accepted_replacement_leaves_the_new_effect() {
+    use crate::devpreset::{block_slot, key as dkey, DevicePreset};
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let (amp, delay) = (cat.number_of_symbol("TS_TestAmp").unwrap(), cat.number_of_symbol("TS_TestDelayStereo").unwrap());
+    let empty = Value::map(vec![(dkey::KIND, Value::int(8)), (dkey::BODY, Value::Nil)]);
+    let (mut s, shared, pedal) = holding(DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true), empty]), |_| false);
+    let events = run_one(&mut s, crate::device::Cmd::ReplaceBlock { block: 0, slot: block_slot(&cat, delay, None, true, false) });
+    assert_eq!(pedal.lock().unwrap().slots()[0].model, Some(delay));
+    assert!(refusals(&events).is_empty() && events.iter().any(|e| matches!(e, Event::Done(m) if m == "Effect replaced")));
+    assert_eq!(shared.lock().unwrap().requests.iter().filter(|(o, _)| *o == op::ADD_BLOCK).count(), 1);
+}

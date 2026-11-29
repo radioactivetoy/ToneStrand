@@ -10,6 +10,8 @@
   later; presets with an IR no longer look fuller than they are.
 - **Each effect is listed once in the effect picker.** Older versions HX Edit hides (a second Poly Sustain, Glitch Delay,
   Vintage Digital...) are no longer offered; presets that use them still show their names and knobs.
+- **A replacement the pedal refuses no longer empties the place.** The old effect, with its knobs, is put back; if the pedal refuses
+  that too, the message says the place is now empty and that loading the preset again brings back the saved version.
 
 ### Changed
 - **The effect picker warns before you pick.** An effect that would take the path over 100% is greyed out with "not enough DSP"
