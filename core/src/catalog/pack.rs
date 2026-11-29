@@ -93,7 +93,7 @@ mod tests {
     fn pack_round_trip_synthetic() {
         let dir = mini_hx_edit_dir();
         let a = Catalog::load(&dir).unwrap();
-        assert_eq!(a.sym.len(), 3);
+        assert_eq!(a.sym.len(), 6);
         assert!(!a.groups.is_empty());
         let b = Catalog::from_pack(&a.to_pack().unwrap()).unwrap();
         assert_eq!(a.sym, b.sym);

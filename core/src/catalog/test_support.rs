@@ -15,7 +15,10 @@ pub fn mini_hx_edit_dir() -> PathBuf {
         r#"[
   {"symbol": "TS_TestAmp", "parameters": ["TS_Drive", "TS_Mode"]},
   {"symbol": "TS_TestCab", "parameters": ["TS_Size"]},
-  {"symbol": "TS_TestDelayStereo", "parameters": ["TS_Time", "TS_Mix"]}
+  {"symbol": "TS_TestDelayStereo", "parameters": ["TS_Time", "TS_Mix"]},
+  {"symbol": "TS_OldDelay", "parameters": ["TS_Time"]},
+  {"symbol": "TS_TestIR", "parameters": ["TS_Index"]},
+  {"symbol": "TS_PolyThing", "parameters": ["TS_Mix"]}
 ]"#,
     );
     w(
@@ -33,7 +36,13 @@ pub fn mini_hx_edit_dir() -> PathBuf {
    "params": [
      {"symbolicID": "TS_Time", "name": "Time", "valueType": 1, "displayType": "ts_time", "min": 0, "max": 2, "default": 0.5, "max_stereo": 4},
      {"symbolicID": "TS_Mix", "name": "Mix", "valueType": 1, "displayType": "ts_percent", "min": 0, "max": 1, "default": 0.3}
-   ]}
+   ]},
+  {"symbolicID": "TS_OldDelay", "name": "Old Delay", "load": 5,
+   "params": [{"symbolicID": "TS_Time", "name": "Time", "valueType": 1, "displayType": "ts_time", "min": 0, "max": 2, "default": 0.5}]},
+  {"symbolicID": "TS_TestIR", "name": "Test IR", "load": 7.00, "load_320": 2.50,
+   "params": [{"symbolicID": "TS_Index", "name": "IR", "valueType": 0, "min": 0, "max": 127, "default": 0}]},
+  {"symbolicID": "TS_PolyThing", "name": "Poly Thing", "load": 40,
+   "params": [{"symbolicID": "TS_Mix", "name": "Mix", "valueType": 1, "displayType": "ts_percent", "min": 0, "max": 1, "default": 0.5}]}
 ]}"#,
     );
     w(
@@ -51,7 +60,9 @@ pub fn mini_hx_edit_dir() -> PathBuf {
   {"name": "None", "color": "0x000000", "models": []},
   {"name": "Amp", "color": "0xaa5522", "models": [{"id": "TS_TestAmp", "name": "Test Amp"}]},
   {"name": "Cab", "color": "0x2255aa", "subcategories": [{"name": "Single", "models": [{"id": "TS_TestCab"}]}]},
-  {"name": "Delay", "color": "0x22aa55", "subcategories": [{"name": "Stereo", "models": [{"id": "TS_TestDelay"}]}]}
+  {"name": "Delay", "color": "0x22aa55", "subcategories": [{"name": "Stereo", "models": [{"id": "TS_TestDelay"}, {"id": "TS_OldDelay", "name": "Old Delay", "hidden": true}]},
+                                                {"name": "Mono", "models": [{"id": "TS_PolyThing", "name": "Poly Thing"}]}]},
+  {"name": "Impulse Response", "color": "0x8855aa", "models": [{"id": "TS_TestIR", "name": "Test IR"}]}
 ]}"#,
     );
     dir

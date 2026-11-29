@@ -28,8 +28,9 @@ pub const NAME: &str = "NAM A2 Lite";
 /// The units the firmware exists for: HX Stomp, HX Stomp XL, HX Effects.
 pub const UNITS: [i64; 3] = [2162694, 2162699, 2162693];
 const HX_EFFECTS: i64 = 2162693;
-/// About how much of the DSP one block uses on an HX Stomp (README: ~23%).
-pub const DSP_SHARE: f64 = 0.23;
+/// What one block costs, in the catalog's load units (its README says about 23% of an HX Stomp; this figure was 23% of the
+/// earlier 80-unit budget and is kept as it was when the budget became 75, so it reads about 25% now).
+pub const DSP_LOAD: f64 = 18.4;
 /// Most NAM blocks a preset can run at once.
 #[allow(dead_code)] // documented limit; not enforced by the editor yet
 pub const MAX_BLOCKS: usize = 3;

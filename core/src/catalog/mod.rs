@@ -113,6 +113,10 @@ pub struct ModelInfo {
     /// DSP cost of the mono (or only) version, and of the stereo one.
     pub load: f64,
     pub load_stereo: f64,
+    /// The cost on firmware 3.20 and later, for the models HX Edit gives one (the IR blocks: `load_320` in `fixed.models`,
+    /// 2.50 where `load` says 7 or 13). Read from HX Edit's own file, not measured on a pedal. Absent in older packs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load_320: Option<f64>,
     pub params: Vec<Param>,
     pub cablink: Option<String>,
     /// Units the model is limited to (empty: every unit).
@@ -294,15 +298,29 @@ pub fn load_best(custom_hx_edit: Option<&str>) -> Option<Catalog> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
-/// How much of one DSP the catalog's load figures add up to (an estimate).
-/// Calibrated on the person's 126 HX Stomp presets (all of which run on the pedal):
-/// without split/merge, the fullest adds up to 77.6, which reads 97% at 80.
-pub const DSP_BUDGET: f64 = 80.0;
+/// How much of one path's DSP the catalog's load figures (HX Edit's own "load" values) add up to, on every unit.
+///
+/// 75 load units is the real ceiling of a path:
+/// - a user calibrated it in HX Edit: a preset above 75 was refused, one just below opened;
+/// - Ben Vesco's published Helix DSP allocation tables (<https://benvesco.com/store/helix-dsp-allocations/>) are HX Edit's
+///   load divided by 75 exactly (Poly Sustain 40 is 53.33%, Glitch Delay 6.5 is 8.67%); they are only corroboration:
+///   ToneStrand uses HX Edit's own figures;
+/// - the owner's 126 HX Stomp presets (all running on the pedal) stay at or below 74.90 once IR blocks are counted at their
+///   current-firmware cost (`ModelInfo::load_320`). An earlier budget of 80 came from one preset that summed 77.65 only
+///   because its IR block was counted at its old cost.
+///
+/// It stays an estimate: split and merge are not counted, and the pedal has its own exact figure.
+pub const DSP_BUDGET: f64 = 75.0;
 
 fn colour_from(text: &str) -> Rgb {
     let hex = text.trim_start_matches("0x").trim_start_matches('#');
     let n = u32::from_str_radix(hex, 16).unwrap_or(0x8899aa);
     Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+
+/// An entry of `HX_ModelCatalog.json` marked `"hidden": true` (HX Edit also writes it once as the text `"true"`).
+fn is_hidden(entry: &Json) -> bool {
+    matches!(entry.get("hidden"), Some(Json::Bool(true))) || entry.get("hidden").and_then(Json::as_str) == Some("true")
 }
 
 /// Strip the variant ending the pedal's numbering adds to a model id.
@@ -684,6 +702,7 @@ fn collect_models(v: &Json, controls: &Json, out: &mut HashMap<String, ModelInfo
                     name: o.get("name").and_then(Json::as_str).unwrap_or(id).to_owned(),
                     load: num(o.get("load"), 0.0),
                     load_stereo: num(o.get("load_stereo"), num(o.get("load"), 0.0)),
+                    load_320: o.get("load_320").and_then(Json::as_f64),
                     params: mono_params,
                     cablink: o.get("cablink").and_then(Json::as_str).map(str::to_owned),
                     devices: o
@@ -765,8 +784,9 @@ impl Catalog {
         let sym_index = sym.iter().enumerate().map(|(i, s)| (s.symbol.clone(), i)).collect();
         let nam_info = models.get(crate::nam::BASE_SYMBOL).map(|x| ModelInfo {
             name: crate::nam::NAME.to_owned(),
-            load: DSP_BUDGET * crate::nam::DSP_SHARE,
-            load_stereo: DSP_BUDGET * crate::nam::DSP_SHARE,
+            load: crate::nam::DSP_LOAD,
+            load_stereo: crate::nam::DSP_LOAD,
+            load_320: None,
             params: x.params.iter().map(nam_param).collect(),
             cablink: None,
             devices: crate::nam::UNITS.to_vec(),
@@ -803,7 +823,9 @@ impl Catalog {
                     let Some(id) = m.get("id").and_then(Json::as_str) else { continue };
                     self.category.entry(id.to_owned()).or_insert_with(|| (cname.clone(), colour));
                     // Entries that only point back at another group are not repeated.
-                    if m.get("use_subcategory").is_some() {
+                    // Models HX Edit hides (older versions of an effect it lists again under the same name) are not
+                    // offered; they stay in the catalog, so presets that use them still show their names and knobs.
+                    if m.get("use_subcategory").is_some() || is_hidden(m) {
                         continue;
                     }
                     let Some(number) = self.number_for(id, &sub) else { continue };
@@ -827,7 +849,7 @@ impl Catalog {
         self.models.len()
     }
 
-    #[cfg(test)]
+    /// The pedal's number for an exact symbol (with its Mono or Stereo ending).
     pub fn number_of_symbol(&self, symbol: &str) -> Option<i64> {
         self.sym_index.get(symbol).map(|i| *i as i64)
     }
@@ -1373,10 +1395,19 @@ impl Catalog {
             return 0.0;
         }
         match self.info_for_symbol(sym) {
+            // Current firmware (3.20 and later) runs these models (the IR blocks) at their newer cost.
+            Some(ModelInfo { load_320: Some(l), .. }) => *l,
             Some(i) if sym.ends_with("Stereo") => i.load_stereo,
             Some(i) => i.load,
             None => 0.0,
         }
+    }
+
+    /// Whether a model is one of Line 6's "Poly" effects, of which a path runs at most one (Line 6's manual). HX Edit's
+    /// files carry no flag for it, so this goes by HX Edit's own name: Poly Pitch, Poly Wham, Poly Bass Wham, Poly Capo,
+    /// Poly Detune and Poly Sustain (both versions).
+    pub fn is_poly(&self, number: i64) -> bool {
+        self.symbol(number).and_then(|s| self.info_for_symbol(s)).is_some_and(|i| i.name.starts_with("Poly "))
     }
 
     /// Whether a .hlx model can run on a unit: effects limited to some units,
@@ -1751,5 +1782,95 @@ mod parse_shown_tests {
             eprintln!("  {b}");
         }
         assert!(bad.is_empty(), "{} of {n} params do not round-trip", bad.len());
+    }
+}
+
+#[cfg(test)]
+mod issue1_tests {
+    use super::test_support::mini_hx_edit_dir;
+    use super::*;
+
+    fn mini() -> Catalog {
+        Catalog::load(&mini_hx_edit_dir()).unwrap()
+    }
+
+    #[test]
+    fn an_ir_block_costs_its_current_firmware_load() {
+        let cat = mini();
+        let ir = cat.number_of_symbol("TS_TestIR").unwrap();
+        assert_eq!(cat.info_for_symbol("TS_TestIR").unwrap().load, 7.0, "the old figure is kept");
+        assert_eq!(cat.dsp_cost(ir), 2.5);
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        assert_eq!(cat.dsp_cost(amp), 12.5, "models without load_320 keep their load");
+    }
+
+    #[test]
+    fn the_real_ir_blocks_cost_2_50() {
+        for cat in [load_builtin(), find_dir(None).and_then(|d| Catalog::load(&d).ok())].into_iter().flatten() {
+            for sym in ["HD2_ImpulseResponse1024Mono", "HD2_ImpulseResponse2048Mono"] {
+                let n = cat.number_of_symbol(sym).expect(sym);
+                assert_eq!(cat.dsp_cost(n), 2.5, "{sym}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pack_keeps_load_320() {
+        let a = mini();
+        let b = Catalog::from_pack(&a.to_pack().unwrap()).unwrap();
+        assert_eq!(b.info_for_symbol("TS_TestIR").unwrap().load_320, Some(2.5));
+        assert_eq!(b.info_for_symbol("TS_TestAmp").unwrap().load_320, None);
+        assert_eq!(a.models, b.models);
+    }
+
+    #[test]
+    fn a_model_without_load_320_reads_from_an_older_pack() {
+        let json = r#"{"name":"X","load":3.0,"load_stereo":4.0,"params":[],"cablink":null,"devices":[]}"#;
+        let m: ModelInfo = serde_json::from_str(json).unwrap();
+        assert_eq!(m.load_320, None);
+        assert!(!serde_json::to_string(&m).unwrap().contains("load_320"), "not written when absent");
+    }
+
+    #[test]
+    fn hidden_models_are_not_offered_but_still_known() {
+        let cat = mini();
+        let old = cat.number_of_symbol("TS_OldDelay").unwrap();
+        assert!(cat.groups.iter().all(|g| g.models.iter().all(|m| m.number != old)), "not in the picker");
+        assert!(cat.groups.iter().any(|g| g.models.iter().any(|m| m.name.starts_with("Test Delay"))), "its neighbours still are");
+        assert_eq!(cat.model_name(old), "Old Delay", "a preset using it still shows its name");
+        assert_eq!(cat.param(old, 0).0, "Time", "and its knobs");
+        assert_eq!(cat.category(old).map(|c| c.0), Some("Delay".to_owned()));
+        assert!(is_hidden(&serde_json::json!({"hidden": "true"})));
+        assert!(!is_hidden(&serde_json::json!({"hidden": false})));
+        assert!(!is_hidden(&serde_json::json!({})));
+    }
+
+    #[test]
+    fn hx_edits_hidden_duplicates_are_listed_once() {
+        let Some(cat) = find_dir(None).and_then(|d| Catalog::load(&d).ok()).or_else(load_builtin) else { return };
+        for name in ["Poly Sustain", "Glitch Delay"] {
+            let n = cat.groups.iter().flat_map(|g| &g.models).filter(|m| m.name == name).count();
+            assert_eq!(n, 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn poly_effects_go_by_name() {
+        let cat = mini();
+        assert!(cat.is_poly(cat.number_of_symbol("TS_PolyThing").unwrap()));
+        assert!(!cat.is_poly(cat.number_of_symbol("TS_TestDelayStereo").unwrap()));
+        assert!(!cat.is_poly(999));
+    }
+
+    #[test]
+    fn the_real_poly_effects() {
+        let Some(cat) = load_builtin() else { return };
+        let mut names: Vec<String> = (0..cat.sym.len() as i64)
+            .filter(|n| cat.is_poly(*n))
+            .filter_map(|n| cat.symbol(n).and_then(|s| cat.info_for_symbol(s)).map(|i| i.name.clone()))
+            .collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names, ["Poly Bass Wham", "Poly Capo", "Poly Detune", "Poly Pitch", "Poly Sustain", "Poly Wham"]);
     }
 }
