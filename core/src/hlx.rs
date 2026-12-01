@@ -493,6 +493,44 @@ pub fn split_active(doc: &Value, dsp: &str) -> bool {
     doc.pointer(&format!("/data/tone/global/@topology{}", dsp_index(dsp))).and_then(Value::as_str).unwrap_or("A") != "A"
 }
 
+/// Whether a split path's two lanes merge again, or each lane ends in its own Output block.
+///
+/// Routing rules (Line 6's manuals; issue #3): a split that is not merged always ends in two
+/// Output blocks, `outputA` for lane A and `outputB` for lane B, each with its own route. So "no
+/// merge" and "lane B has its own output" are one case. HX Edit gets there when the merge is dragged
+/// past the end (or down onto lane B). Read from the file:
+/// - no `join` section: not merged;
+/// - `outputB` routed somewhere (`@output` != 0): not merged (every merged file seen keeps it at 0);
+/// - `@topologyN` naming a split ("S..."): merged only when it names the join ("SABJ", not "SAB");
+/// - otherwise merged.
+///
+/// Known: merged files carry `"SABJ"` and an `outputB` at 0. Assumed (no such file seen yet): an
+/// unmerged one carries `"SAB"` and/or a routed `outputB`.
+pub fn lanes_merge(doc: &Value, dsp: &str) -> bool {
+    let Some(section) = doc.pointer(&format!("/data/tone/{dsp}")) else { return true };
+    if section.get("join").is_none() {
+        return false;
+    }
+    if output_route(doc, dsp, true).is_some_and(|r| r != 0) {
+        return false;
+    }
+    match doc.pointer(&format!("/data/tone/global/@topology{}", dsp_index(dsp))).and_then(Value::as_str) {
+        Some(t) if t.starts_with('S') => t.contains('J'),
+        _ => true,
+    }
+}
+
+/// Where a path's output sends its sound (`outputA`, or `outputB` for lane B's own output).
+pub fn output_route(doc: &Value, dsp: &str, lane_b: bool) -> Option<i64> {
+    let name = if lane_b { "outputB" } else { "outputA" };
+    doc.pointer(&format!("/data/tone/{dsp}/{name}/@output")).and_then(Value::as_i64)
+}
+
+/// Where a path's input takes its sound from (`inputA`).
+pub fn input_route(doc: &Value, dsp: &str) -> Option<i64> {
+    doc.pointer(&format!("/data/tone/{dsp}/inputA/@input")).and_then(Value::as_i64)
+}
+
 /// Split the path before position `at` (the first free place when None), merging one place later.
 pub fn add_split_at(doc: &mut Value, dsp: &str, at: Option<i64>, defaults: &dyn Fn(&str) -> Vec<ParamValue>) {
     // A split and merge left in the file from a single-lane path start over where they're needed.
@@ -596,7 +634,17 @@ pub fn split_mut<'a>(doc: &'a mut Value, dsp: &str, merge: bool) -> Option<&'a m
 
 /// The input or output section of a DSP (`inputA`, `outputA`).
 pub fn io_mut<'a>(doc: &'a mut Value, dsp: &str, input: bool) -> Option<&'a mut Map<String, Value>> {
-    let name = if input { "inputA" } else { "outputA" };
+    io_lane_mut(doc, dsp, input, false)
+}
+
+/// The input or output section of either lane (`inputA`/`inputB`, `outputA`/`outputB`).
+pub fn io_lane_mut<'a>(doc: &'a mut Value, dsp: &str, input: bool, lane_b: bool) -> Option<&'a mut Map<String, Value>> {
+    let name = match (input, lane_b) {
+        (true, false) => "inputA",
+        (true, true) => "inputB",
+        (false, false) => "outputA",
+        (false, true) => "outputB",
+    };
     doc.pointer_mut(&format!("/data/tone/{dsp}/{name}")).and_then(Value::as_object_mut)
 }
 
@@ -759,4 +807,50 @@ pub fn clear_split(doc: &mut Value) {
 /// Read a .hlx file's text as JSON, tolerating the byte-order mark some editors add.
 pub fn parse_text(text: &str) -> Result<Value, String> {
     serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::*;
+
+    /// The issue #3 shape: a Helix LT, path 1 into path 2, path 2 split with lane B to its own output.
+    fn two_outputs() -> Value {
+        let mut doc = sample();
+        doc["data"]["device"] = json!(2162692);
+        doc["data"]["tone"]["dsp0"]["outputB"] = json!({ "@model": "HD2_AppDSPFlowOutput", "@output": 1, "gain": 0.0, "pan": 0.8 });
+        doc["data"]["tone"]["global"]["@topology0"] = json!("SAB");
+        doc
+    }
+
+    #[test]
+    fn a_merged_split_merges() {
+        // The sample: "SABJ", a join, no outputB (merged files keep it at 0 when they have one).
+        let mut doc = sample();
+        assert!(split_active(&doc, "dsp0") && lanes_merge(&doc, "dsp0"));
+        doc["data"]["tone"]["dsp0"]["outputB"] = json!({ "@output": 0 });
+        assert!(lanes_merge(&doc, "dsp0"));
+        // No topology at all: still merged while the join is there.
+        doc["data"]["tone"]["global"].as_object_mut().unwrap().remove("@topology0");
+        assert!(lanes_merge(&doc, "dsp0"));
+    }
+
+    #[test]
+    fn a_split_without_a_merge_ends_in_two_outputs() {
+        let doc = two_outputs();
+        assert!(!lanes_merge(&doc, "dsp0"));
+        assert_eq!(output_route(&doc, "dsp0", true), Some(1));
+        assert_eq!(output_route(&doc, "dsp0", false), Some(1));
+        // Each signal alone is enough: the topology without a join...
+        let mut d = sample();
+        d["data"]["tone"]["global"]["@topology0"] = json!("SAB");
+        assert!(!lanes_merge(&d, "dsp0"));
+        // ...a routed outputB even under "SABJ"...
+        let mut d = sample();
+        d["data"]["tone"]["dsp0"]["outputB"] = json!({ "@output": 1 });
+        assert!(!lanes_merge(&d, "dsp0"));
+        // ...or no join section at all (lane B's output then routed to None is still its own OUT).
+        let mut d = sample();
+        d["data"]["tone"]["dsp0"].as_object_mut().unwrap().remove("join");
+        assert!(!lanes_merge(&d, "dsp0"));
+    }
 }

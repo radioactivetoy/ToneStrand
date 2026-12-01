@@ -220,17 +220,45 @@ pub fn hlx_editor(
     let mut move_marker: Option<(String, bool, i64)> = None;
     let mut gap_split: Option<(String, i64, usize)> = None;
     if chain_part() {
+        // Path 1 flowing into path 2: where path 1's terminals were drawn, and the routes of its
+        // Output blocks that send into path 2 (lane A's and, with no merge, lane B's; each decides alone).
+        let mut feeding: Option<(chain::Ends, bool, bool)> = None;
+        let mut fed_by: Vec<i64> = Vec::new();
         for (di, dsp) in dsps.iter().enumerate() {
             let used: f64 = blocks.iter().enumerate().filter(|(_, b)| &b.dsp == dsp).map(|(i, _)| cost_of(i)).sum();
             let count = hlx::block_count(json, dsp);
             let full = count >= unit.max_blocks;
             let main_cols = hlx::main_cols_for(json, dsp, unit.positions, unit.max_blocks, unit.shared_slots);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("PATH {}", di + 1)).small().strong().color(muted()));
-            });
             // The path as a diagram: main line, and when it splits the lower lane
             // starting at the split dot.
             let split = splits.get(di).cloned().flatten().filter(|_| unit.lanes);
+            // The routes at both ends, and lane B's own output when the lanes don't merge again
+            // (see `hlx::lanes_merge` for the rules).
+            let separate = split.is_some() && !hlx::lanes_merge(json, dsp);
+            let is_fed = di == 1 && !fed_by.is_empty();
+            let ends = crate::routes::path_ends(
+                unit,
+                di,
+                hlx::input_route(json, dsp),
+                hlx::output_route(json, dsp, false),
+                separate.then(|| hlx::output_route(json, dsp, true)),
+                if di == 1 { &fed_by } else { &[] },
+            );
+            if di == 0 && dsps.len() >= 2 {
+                if ends.feeds.0 {
+                    fed_by.extend(hlx::output_route(json, dsp, false));
+                }
+                if ends.feeds.1 {
+                    fed_by.extend(hlx::output_route(json, dsp, true));
+                }
+            }
+            let terminal = |(label, tip): &(String, String)| chain::Terminal { label: label.clone(), tip: tip.clone() };
+            ui.horizontal(|ui| {
+                if is_fed {
+                    ui.add_space(chain::FED_TITLE_INDENT);
+                }
+                ui.label(RichText::new(format!("PATH {}", di + 1)).small().strong().color(muted()));
+            });
             let cell_of = |lane: i64, col: i64| -> chain::Cell {
                 match blocks.iter().find(|b| &b.dsp == dsp && b.path == lane && b.position == col && b.key.starts_with("block")) {
                     Some(b) => {
@@ -257,6 +285,7 @@ pub fn hlx_editor(
             let sel_now = match *selected {
                 Some(c) if c == 10_000 + di => chain::Selected::Input,
                 Some(c) if c == 20_000 + di => chain::Selected::Output,
+                Some(c) if c == 30_000 + di => chain::Selected::LowerOutput,
                 Some(c) if c == 40_000 + di => chain::Selected::Split,
                 Some(c) if c == 50_000 + di => chain::Selected::Merge,
                 Some(i) if i < blocks.len() && blocks[i].dsp == *dsp => {
@@ -286,8 +315,16 @@ pub fn hlx_editor(
                 width: ui.available_width(),
                 can_split: !full,
                 unit: unit.name,
+                input: terminal(&ends.input),
+                output: terminal(&ends.output),
+                lower_output: ends.lower_output.as_ref().map(terminal),
             };
-            let hits = egui::ScrollArea::horizontal().id_salt(format!("chain-{dsp}")).show(ui, |ui| diagram.show(ui)).inner;
+            let (hits, drawn) = egui::ScrollArea::horizontal().id_salt(format!("chain-{dsp}")).show(ui, |ui| diagram.show_ends(ui)).inner;
+            if di == 0 {
+                feeding = Some((drawn, ends.feeds.0, ends.feeds.1));
+            } else if let Some((from, a, b)) = feeding.filter(|_| is_fed) {
+                super::draw_feeds(ui, from, (a, b), drawn);
+            }
             for hit in hits {
                 let index_at = |lane: usize, col: usize| {
                     blocks
@@ -376,6 +413,7 @@ pub fn hlx_editor(
                     }
                     chain::Hit::Input => *selected = Some(10_000 + di),
                     chain::Hit::Output => *selected = Some(20_000 + di),
+                    chain::Hit::LowerOutput => *selected = Some(30_000 + di),
                     chain::Hit::Split => *selected = Some(40_000 + di),
                     chain::Hit::Merge => *selected = Some(50_000 + di),
                 }
@@ -557,13 +595,20 @@ pub fn hlx_editor(
         return;
     }
     // Input or output settings.
-    if let Some(code) = selected.filter(|s| (10_000..30_000).contains(s)) {
+    // (30_000 + path: lane B's own output, when the lanes don't merge again.)
+    if let Some(code) = selected.filter(|s| (10_000..40_000).contains(s)) {
         let input = code < 20_000;
+        let lane_b = code >= 30_000;
         let di = code % 10_000;
         let Some(dsp) = dsps.get(di).cloned() else { return };
         let fam = snapshots::family(json);
         theme::card(ui, |ui| {
-            ui.horizontal(|ui| block_header(ui, line(), if input { "Input" } else { "Output" }, ""));
+            let title = match (input, lane_b) {
+                (true, _) => "Input",
+                (false, false) => "Output",
+                (false, true) => "Output B",
+            };
+            ui.horizontal(|ui| block_header(ui, line(), title, ""));
             ui.add_space(6.0);
             // Guitar input impedance and pad live with the preset's global settings.
             if input {
@@ -591,7 +636,7 @@ pub fn hlx_editor(
                     ui.add_space(4.0);
                 }
             }
-            let Some(obj) = hlx::io_mut(json, &dsp, input) else {
+            let Some(obj) = hlx::io_lane_mut(json, &dsp, input, lane_b) else {
                 ui.label(RichText::new("This preset has no settings here.").color(muted()));
                 return;
             };
@@ -599,7 +644,7 @@ pub fn hlx_editor(
             let mut route = obj.get(route_key).and_then(|v| v.as_i64()).unwrap_or(1);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(if input { "Source" } else { "Destination" }).color(muted()));
-                if choice_combo(ui, &format!("route-{dsp}-{input}"), &mut route, &crate::routes::route_names(fam, input, di > 0)) {
+                if choice_combo(ui, &format!("route-{dsp}-{input}-{lane_b}"), &mut route, &crate::routes::route_names(fam, input, di > 0)) {
                     obj.insert(route_key.into(), serde_json::json!(route));
                     *dirty = true;
                 }

@@ -1128,6 +1128,19 @@ static PART: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 pub fn set_part(p: u8) {
     PART.store(p, std::sync::atomic::Ordering::Relaxed);
 }
+
+/// Path 1 flowing into path 2: a line from each of path 1's Output blocks that sends into path 2
+/// (lane A's, and lane B's when the lanes don't merge; `feeds`) down into path 2's IN.
+fn draw_feeds(ui: &egui::Ui, from: chain::Ends, feeds: (bool, bool), to: chain::Ends) {
+    let p = ui.painter();
+    if feeds.0 {
+        chain::draw_feed(p, from.output, from.bottom, to.input);
+    }
+    if let Some(o) = from.lower_output.filter(|_| feeds.1) {
+        chain::draw_feed(p, o, from.bottom, to.input);
+    }
+}
+
 fn chain_part() -> bool {
     let p = PART.load(std::sync::atomic::Ordering::Relaxed);
     p != 2 && p != 4

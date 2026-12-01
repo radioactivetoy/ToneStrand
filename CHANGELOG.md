@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed (issue #3; thanks to the user who reported it on a Helix LT)
+- **A split that doesn't merge again ends in two outputs.** When the merge is dragged past the end in HX Edit, so each lane
+  has its own output (panned apart, say, to sound like two guitars), lane B is now drawn running to its own OUT instead of looping
+  back to the split. Every OUT shows where it goes ("Multi", "Path 2A", "None"...) under it and in full when you hover; in a `.hlx`,
+  clicking lane B's OUT shows its own destination and knobs.
+- **Path 1 feeding path 2 is drawn as one signal.** When path 1's output (or either lane's, with no merge) goes to "Path 2A",
+  "Path 2B" or "Path 2A+B", a line runs from that OUT down into path 2's IN, which reads "Path 1". Only the drawing changed:
+  presets are written as before. Lane B's own output on a pedal preset is read from the merge (worked out from the file formats, not
+  yet checked against such a preset).
+
 ## 1.0.0-beta.9 - 2026-11-29
 
 ### New

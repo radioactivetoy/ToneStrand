@@ -779,6 +779,38 @@ impl DevicePreset {
         }
     }
 
+    /// Lane B's own Output block, kept inside the merge slot: body key 16, shaped like an Output
+    /// slot's body (route at key 6, knob values at key 7). Its route, when the path has a merge slot.
+    /// (Likewise the split slot carries lane B's own input at body key 14, route at key 5.)
+    pub fn lane_b_output(&self, path: i64) -> Option<i64> {
+        let Value::Array(items, _) = self.tone.at(&[path, key::SLOTS])? else { return None };
+        let raw = items.iter().find(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == Kind::Join)?;
+        raw.get(key::BODY)?.get(16)?.get(6).and_then(Value::as_i64)
+    }
+
+    /// Whether a split path's two lanes merge again, or each lane ends in its own Output block.
+    ///
+    /// Routing rules (Line 6's manuals; issue #3): a split that is not merged always ends in two
+    /// Output blocks, lane A's (the Output slot) and lane B's (inside the merge slot, see
+    /// `lane_b_output`), each with its own route. So "no merge" and "lane B has its own output" are
+    /// one case.
+    ///
+    /// Known (every pedal document seen, HX Stomp and Helix Floor, all merged): the merge slot's
+    /// lane-B output is routed to 0 (None) with no knob values, and the merge attaches at or before
+    /// the Output slot. Assumed (no unmerged document seen yet): dragging the merge past the end
+    /// routes lane B's output somewhere (Multi by default) or attaches the merge past the Output slot.
+    /// A path with no merge slot at all is not merged.
+    pub fn lanes_merge(&self, path: i64) -> bool {
+        let Some(Value::Array(items, _)) = self.tone.at(&[path, key::SLOTS]) else { return true };
+        let kind_of = |r: &Value| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1));
+        let Some(join) = items.iter().position(|r| kind_of(r) == Kind::Join) else { return false };
+        if self.lane_b_output(path).is_some_and(|r| r != 0) {
+            return false;
+        }
+        let out = items.iter().position(|r| kind_of(r) == Kind::Output);
+        !matches!((self.attach(path, join), out), (Some(a), Some(o)) if a > o as i64)
+    }
+
     /// Whether a path is split (the split's own "active" flag, set when it's placed).
     pub fn split_active(&self, path: i64) -> bool {
         let Some(Value::Array(items, _)) = self.tone.at(&[path, key::SLOTS]) else { return false };
@@ -1930,11 +1962,18 @@ impl DevicePreset {
     /// A made-up document whose first path (key 0) holds `slots`, with every section the offset table needs (it can be sent).
     #[cfg(test)]
     pub(crate) fn path_for_tests(slots: Vec<Value>) -> DevicePreset {
+        DevicePreset::paths_for_tests(vec![slots])
+    }
+
+    /// The same with one path per entry of `paths` (keys 0, 1, ...).
+    #[cfg(test)]
+    pub(crate) fn paths_for_tests(paths: Vec<Vec<Value>>) -> DevicePreset {
         let pairs = TABLE_ORDER
             .iter()
             .map(|k| {
-                let section = if *k == key::PATH0 {
-                    Value::map(vec![(1, Value::int(0)), (key::SLOTS, Value::Array(slots.clone(), crate::msgpack::AUTO))])
+                let path = (*k - key::PATH0) as usize;
+                let section = if *k >= key::PATH0 && path < paths.len() {
+                    Value::map(vec![(1, Value::int(*k)), (key::SLOTS, Value::Array(paths[path].clone(), crate::msgpack::AUTO))])
                 } else {
                     Value::map(vec![(1, Value::int(*k))])
                 };
@@ -2303,5 +2342,88 @@ mod snapshot_command_tests {
         }
         assert!(seen > 0);
         println!("{seen} presets unchanged; {with_records} of them have per-snapshot records");
+    }
+}
+
+#[cfg(test)]
+mod lane_output_tests {
+    use super::*;
+
+    fn io(kind: i64, route_key: i64, route: i64) -> Value {
+        let values = Value::map(vec![(2, Value::int(0)), (3, Value::int(0)), (4, Value::Array(Vec::new(), crate::msgpack::AUTO))]);
+        Value::map(vec![(key::KIND, Value::int(kind)), (key::BODY, Value::map(vec![(route_key, Value::int(route)), (7, values)]))])
+    }
+    fn empty() -> Value {
+        Value::map(vec![(key::KIND, Value::int(8)), (key::BODY, Value::Nil)])
+    }
+    /// A split or merge slot as a Helix Floor keeps it: lane B's own input (14) or output (16), then
+    /// its own record (15 / 17) with the attach point at key 13, and the active flag (18).
+    fn marker(merge: bool, attach: i64, lane_b_route: i64) -> Value {
+        let values = || Value::map(vec![(2, Value::int(0)), (3, Value::int(0)), (4, Value::Array(Vec::new(), crate::msgpack::AUTO))]);
+        let lane_b = Value::map(vec![(if merge { 6 } else { 5 }, Value::int(lane_b_route)), (7, values())]);
+        let record = Value::map(vec![
+            (8, Value::int(if merge { 151 } else { 257 })),
+            (13, Value::int(attach)),
+            (10, Value::Bool(true)),
+            (7, values()),
+        ]);
+        let body = Value::map(vec![(if merge { 16 } else { 14 }, lane_b), (if merge { 17 } else { 15 }, record), (18, Value::Bool(true))]);
+        Value::map(vec![(key::KIND, Value::int(if merge { 3 } else { 2 })), (key::BODY, body)])
+    }
+    /// One Helix path of 8 columns: input, 8 places, output (route `out`), split, 8 places, merge.
+    fn path(input: i64, out: i64, join_attach: i64, lane_b_out: i64) -> Vec<Value> {
+        let mut s = vec![io(0, 5, input)];
+        s.extend((0..8).map(|_| empty()));
+        s.push(io(1, 6, out));
+        s.push(marker(false, 6, 0));
+        s.extend((0..8).map(|_| empty()));
+        s.push(marker(true, join_attach, lane_b_out));
+        s
+    }
+
+    #[test]
+    fn a_merge_at_or_before_the_output_merges() {
+        // As every document seen: lane B's output at None, the merge before a place or the output (9).
+        for attach in [7, 9] {
+            let d = DevicePreset::paths_for_tests(vec![path(1, 1, attach, 0)]);
+            assert!(d.lanes_merge(0));
+            assert_eq!(d.lane_b_output(0), Some(0));
+        }
+    }
+
+    #[test]
+    fn a_merge_past_the_end_leaves_two_outputs() {
+        // Issue #3, path 2: lane B's output routed to Multi.
+        let d = DevicePreset::paths_for_tests(vec![path(1, 2, 9, 0), path(0, 1, 9, 1)]);
+        assert!(d.lanes_merge(0));
+        assert!(!d.lanes_merge(1));
+        assert_eq!(d.lane_b_output(1), Some(1));
+        // A merge attached past the Output slot (slot 9) counts too.
+        let d = DevicePreset::paths_for_tests(vec![path(1, 1, 10, 0)]);
+        assert!(!d.lanes_merge(0));
+        // No merge slot at all: not merged.
+        let mut p = path(1, 1, 9, 0);
+        p.pop();
+        let d = DevicePreset::paths_for_tests(vec![p]);
+        assert!(!d.lanes_merge(0));
+    }
+
+    #[test]
+    fn path_1_feeds_path_2_per_output_block() {
+        // Path 1's Output slot routed to "Path 2A" (2), path 2's input None (0): the Helix Floor
+        // document in the tests keeps exactly this.
+        let d = DevicePreset::paths_for_tests(vec![path(1, 2, 9, 0), path(0, 1, 9, 0)]);
+        let feeds = |p: i64, lane_b: bool| {
+            let route = if lane_b { d.lane_b_output(p) } else { d.io_route(p, 9) };
+            route.is_some_and(|r| crate::routes::feeds_second_path(2, p as usize, r))
+        };
+        assert!(feeds(0, false));
+        assert!(!feeds(1, false), "path 2 feeds nothing");
+        assert_eq!(d.io_route(1, 0), Some(0));
+        // Path 1 split without a merge: lane A into path 2, lane B to Multi.
+        let d = DevicePreset::paths_for_tests(vec![path(1, 2, 9, 1), path(0, 1, 9, 0)]);
+        assert!(!d.lanes_merge(0));
+        assert!(crate::routes::feeds_second_path(2, 0, d.io_route(0, 9).unwrap()));
+        assert!(!crate::routes::feeds_second_path(2, 0, d.lane_b_output(0).unwrap()));
     }
 }

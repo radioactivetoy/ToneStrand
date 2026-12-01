@@ -60,6 +60,8 @@ pub enum Hit {
     Drop((usize, usize), (usize, usize)),
     Input,
     Output,
+    /// Lane B's own output (a split that does not merge again).
+    LowerOutput,
     Split,
     Merge,
     /// Dragged the split dot to sit before column `col`.
@@ -96,6 +98,29 @@ pub struct Chain<'a> {
     pub can_split: bool,
     /// The unit's name, for the jack hints on sends and returns.
     pub unit: &'static str,
+    /// The IN and OUT terminals: the route each one names, and its hover text.
+    pub input: Terminal,
+    pub output: Terminal,
+    /// Lane B's own OUT when the lanes don't merge again (see `DevicePreset::lanes_merge`,
+    /// `hlx::lanes_merge`): lane B then runs to it instead of back up to lane A.
+    pub lower_output: Option<Terminal>,
+}
+
+/// What a round IN/OUT terminal says beside "IN"/"OUT": the route, short (under it), and hover text.
+#[derive(Clone, Default)]
+pub struct Terminal {
+    pub label: String,
+    pub tip: String,
+}
+
+/// Where a diagram's terminals were drawn (their centres, on the screen) and its bottom edge,
+/// so an editor can draw path 1 flowing into path 2 (`draw_feed`).
+#[derive(Clone, Copy, Debug)]
+pub struct Ends {
+    pub input: Pos2,
+    pub output: Pos2,
+    pub lower_output: Option<Pos2>,
+    pub bottom: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -104,6 +129,7 @@ pub enum Selected {
     Cell(usize, usize),
     Input,
     Output,
+    LowerOutput,
     Split,
     Merge,
 }
@@ -379,11 +405,58 @@ fn io_box(ui: &egui::Ui, rect: Rect, text: &str, selected: bool, hovered: bool) 
     p.text(c, egui::Align2::CENTER_CENTER, text, egui::FontId::monospace(11.5), if hovered || selected { ink() } else { muted() });
 }
 
+/// The route under a terminal, small.
+fn terminal_caption(ui: &egui::Ui, centre: Pos2, text: &str) {
+    if !text.is_empty() {
+        ui.painter().text(
+            centre + Vec2::new(0.0, TERMINAL_R + 3.0),
+            egui::Align2::CENTER_TOP,
+            text,
+            egui::FontId::proportional(10.5),
+            muted(),
+        );
+    }
+}
+
+/// Path 1 flowing into path 2: a line from path 1's OUT (`from`, a terminal centre) out to its
+/// right, down past the bottom of path 1's diagram (`bottom`), left to above path 2's IN (`to`)
+/// and down into it, with an arrowhead. The two diagrams are separate widgets, so the editor
+/// draws this after both, from the `Ends` each returned.
+pub fn draw_feed(painter: &egui::Painter, from: Pos2, bottom: f32, to: Pos2) {
+    let line = Stroke::new(2.0_f32, muted());
+    let xr = from.x + TERMINAL_R + 5.0;
+    let y_run = bottom + 3.0;
+    let tip = Pos2::new(to.x, to.y - TERMINAL_R - 1.0);
+    painter.line_segment([Pos2::new(from.x + TERMINAL_R, from.y), Pos2::new(xr, from.y)], line);
+    painter.line_segment([Pos2::new(xr, from.y), Pos2::new(xr, y_run)], line);
+    painter.line_segment([Pos2::new(xr, y_run), Pos2::new(to.x, y_run)], line);
+    painter.line_segment([Pos2::new(to.x, y_run), Pos2::new(to.x, tip.y - 6.0)], line);
+    // egui's fonts have no arrow: paint the head.
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, Pos2::new(to.x - 5.5, tip.y - 8.0), Pos2::new(to.x + 5.5, tip.y - 8.0)],
+        muted(),
+        Stroke::NONE,
+    ));
+}
+
+/// How far to the left of path 2's diagram its "PATH 2" title must start so the line coming down
+/// into its IN (`draw_feed`) doesn't cross it.
+pub const FED_TITLE_INDENT: f32 = IO_W + 4.0;
+
 impl Chain<'_> {
     pub fn show(&self, ui: &mut egui::Ui) -> Vec<Hit> {
+        self.show_ends(ui).0
+    }
+
+    /// `show`, also saying where the terminals were drawn.
+    pub fn show_ends(&self, ui: &mut egui::Ui) -> (Vec<Hit>, Ends) {
         let cols = self.cols;
         let lower_end = self.lower.as_ref().map(|l| l.len().max(self.split)).unwrap_or(0);
-        let total_cols = cols.max(lower_end);
+        // Lanes that don't merge again: lane B runs to its own OUT under lane A's.
+        let separate = self.lower.is_some() && self.lower_output.is_some();
+        // Lane B's OUT sits in the last column's place: keep the "+" after lane B clear of it.
+        let extra = usize::from(separate && self.can_extend_lower && lower_end >= cols);
+        let total_cols = cols.max(lower_end) + extra;
         let mut hits = Vec::new();
         let rows = if self.lower.is_some() { 2 } else { 1 };
         // Blocks share the visible width (inside a sideways scroll area, the clip is what's seen).
@@ -422,7 +495,10 @@ impl Chain<'_> {
                 p.line_segment([Pos2::new(sx, mid_y), Pos2::new(lx_start, mid_y)], line);
                 p.line_segment([Pos2::new(lx_start, mid_y), Pos2::new(lx_start, low_y)], line);
             }
-            if lx_end <= mx + 1.0 {
+            if separate {
+                // No merge: lane B ends in its own OUT, not back on lane A.
+                p.line_segment([Pos2::new(lx_start, low_y), Pos2::new(out_rect.center().x - TERMINAL_R, low_y)], line);
+            } else if lx_end <= mx + 1.0 {
                 p.line_segment([Pos2::new(lx_start, low_y), Pos2::new(mx, low_y)], line);
                 p.line_segment([Pos2::new(mx, low_y), Pos2::new(mx, main_y)], line);
             } else {
@@ -439,20 +515,38 @@ impl Chain<'_> {
         };
 
         // Input and output.
-        let r = ui.interact(in_rect, ui.id().with((self.id, "in")), egui::Sense::click());
-        io_box(ui, in_rect, "IN", self.selected == Selected::Input, r.hovered());
-        crate::theme::focus_ring(ui, &r, 20);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Input of this path"));
-        if r.clicked() {
-            hits.push(Hit::Input);
+        let lower_out_rect = Rect::from_min_size(Pos2::new(out_rect.left(), low_y - bh() / 2.0), out_rect.size());
+        let terminals = [
+            (in_rect, "IN", "in", Selected::Input, (|| Hit::Input) as fn() -> Hit, Some(&self.input), "Input of this path"),
+            (out_rect, "OUT", "out", Selected::Output, (|| Hit::Output) as fn() -> Hit, Some(&self.output), "Output of this path"),
+            (
+                lower_out_rect,
+                "OUT",
+                "out-b",
+                Selected::LowerOutput,
+                (|| Hit::LowerOutput) as fn() -> Hit,
+                self.lower_output.as_ref().filter(|_| separate),
+                "Output of this path's lane B",
+            ),
+        ];
+        for (rect, text, salt, sel, hit, term, info) in terminals {
+            let Some(term) = term else { continue };
+            let r = ui.interact(rect, ui.id().with((self.id, salt)), egui::Sense::click());
+            io_box(ui, rect, text, self.selected == sel, r.hovered());
+            terminal_caption(ui, rect.center(), &term.label);
+            crate::theme::focus_ring(ui, &r, 20);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, info));
+            let r = if term.tip.is_empty() { r } else { r.on_hover_text(&term.tip) };
+            if r.clicked() {
+                hits.push(hit());
+            }
         }
-        let r = ui.interact(out_rect, ui.id().with((self.id, "out")), egui::Sense::click());
-        io_box(ui, out_rect, "OUT", self.selected == Selected::Output, r.hovered());
-        crate::theme::focus_ring(ui, &r, 20);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Output of this path"));
-        if r.clicked() {
-            hits.push(Hit::Output);
-        }
+        let ends = Ends {
+            input: in_rect.center(),
+            output: out_rect.center(),
+            lower_output: separate.then(|| lower_out_rect.center()),
+            bottom: area.bottom(),
+        };
 
         // The line between two places on the main lane: click it to split there, add an effect,
         // add a send/return, or move the split or merge there. (Registered before the blocks,
@@ -485,7 +579,7 @@ impl Chain<'_> {
                         if ui.button("Move the split here").clicked() {
                             chosen = Some(Hit::MoveSplit(c));
                         }
-                        if ui.button("Move the merge here").clicked() {
+                        if !separate && ui.button("Move the merge here").clicked() {
                             chosen = Some(Hit::MoveMerge(c));
                         }
                     }
@@ -739,7 +833,10 @@ impl Chain<'_> {
 
         // The split and merge dots, drawn last so they sit on the lines.
         if self.lower.is_some() {
-            for (is_split, x, sel) in [(true, sx, Selected::Split), (false, mx, Selected::Merge)] {
+            // Lanes that don't merge have no merge dot.
+            let dots: &[(bool, f32, Selected)] =
+                if separate { &[(true, sx, Selected::Split)] } else { &[(true, sx, Selected::Split), (false, mx, Selected::Merge)] };
+            for &(is_split, x, sel) in dots {
                 let c = Pos2::new(x, main_y);
                 let rect = Rect::from_center_size(c, Vec2::splat(22.0));
                 let id = ui.id().with((self.id, if is_split { "split" } else { "merge" }));
@@ -779,7 +876,7 @@ impl Chain<'_> {
                 }
             }
         }
-        hits
+        (hits, ends)
     }
 }
 

@@ -93,6 +93,11 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
         // between split and merge when it holds anything.
         let mut paths: Vec<i64> = slots.iter().map(|s| s.path).collect();
         paths.dedup();
+        let path_count = paths.len();
+        // Path 1 flowing into path 2: where path 1's terminals were drawn, and the routes of its
+        // Output blocks that send into path 2 (lane A's and, with no merge, lane B's; each decides alone).
+        let mut feeding: Option<(chain::Ends, bool, bool)> = None;
+        let mut fed_by: Vec<i64> = Vec::new();
         for path in paths {
             let in_path: Vec<&SlotView> = slots.iter().filter(|s| s.path == path).collect();
             let pos = |k: Kind| in_path.iter().find(|s| s.kind == k).map(|s| s.position);
@@ -146,7 +151,32 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
                 .collect();
             let lower_end = (split_col + lower_view.len()).max(split_col + 1);
 
+            // The routes at both ends, and lane B's own output when the lanes don't merge again
+            // (see `DevicePreset::lanes_merge` for the rules).
+            let route_at = |p: Option<usize>| p.and_then(|p| preset.io_route(path, p));
+            let separate = show_lower && !preset.lanes_merge(path);
+            let is_fed = path == 1 && !fed_by.is_empty();
+            let ends = crate::routes::path_ends(
+                dev_fam,
+                path.max(0) as usize,
+                route_at(inp),
+                route_at(out),
+                separate.then(|| preset.lane_b_output(path)),
+                if path == 1 { &fed_by } else { &[] },
+            );
+            if path == 0 && path_count >= 2 {
+                if ends.feeds.0 {
+                    fed_by.extend(route_at(out));
+                }
+                if ends.feeds.1 {
+                    fed_by.extend(preset.lane_b_output(path));
+                }
+            }
+            let terminal = |(label, tip): &(String, String)| chain::Terminal { label: label.clone(), tip: tip.clone() };
             ui.horizontal(|ui| {
+                if is_fed {
+                    ui.add_space(chain::FED_TITLE_INDENT);
+                }
                 ui.label(RichText::new(format!("PATH {}", path + 1)).small().strong().color(muted()));
             });
             let in_global = in_path.iter().find(|s| s.kind == Kind::Input).map(|s| s.global);
@@ -203,8 +233,16 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
                 width: ui.available_width(),
                 can_split: !path_full,
                 unit: dev_fam.name,
+                input: terminal(&ends.input),
+                output: terminal(&ends.output),
+                lower_output: ends.lower_output.as_ref().map(terminal),
             };
-            let hits = egui::ScrollArea::horizontal().id_salt(format!("dchain-{path}")).show(ui, |ui| diagram.show(ui)).inner;
+            let (hits, drawn) = egui::ScrollArea::horizontal().id_salt(format!("dchain-{path}")).show(ui, |ui| diagram.show_ends(ui)).inner;
+            if path == 0 {
+                feeding = Some((drawn, ends.feeds.0, ends.feeds.1));
+            } else if let Some((from, a, b)) = feeding.filter(|_| is_fed) {
+                super::draw_feeds(ui, from, (a, b), drawn);
+            }
             let slot_at = |lane: usize, col: usize| -> Option<&SlotView> {
                 if lane == 0 {
                     main.get(col).copied()
@@ -367,6 +405,8 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
                     }
                     chain::Hit::Input => *selected = in_global,
                     chain::Hit::Output => *selected = out_global,
+                    // Lane B's own output lives inside the merge slot; it has no panel of its own yet.
+                    chain::Hit::LowerOutput => {}
                     chain::Hit::Split => *selected = split_slot.map(|s| s.global),
                     chain::Hit::Merge => *selected = join_slot.map(|s| s.global),
                 }

@@ -46,7 +46,26 @@ record, `17` merge record.
 
 Split and merge: their own record (`15` / `17` inside the body) holds the attach point at key
 `13` (the main-lane slot they sit before); body key `18` is the "active" flag (the path is
-split).
+split). The split body also carries lane B's own input at key `14` (`{5: route, 7: values}`, the
+shape of an Input slot's body) and the merge body lane B's own output at key `16` (`{6: route, 7:
+values}`, the shape of an Output slot's body). In every document seen (HX Stomp and Helix Floor, all
+merged) both are routed to `0` (None) with no values.
+
+Routing rules (two-path units; issue #3, from Line 6's manuals; `routes::path_ends`,
+`DevicePreset::lanes_merge`, `hlx::lanes_merge`):
+- Each Output block has one route: None, Multi, a jack, or, on path 1 only, "Path 2A" / "Path 2B" /
+  "Path 2A+B" (values 2-4), which send it into path 2. A path 1 output goes either into path 2 or to
+  an output, never both from one Output block.
+- A split that is not merged always ends in two Output blocks (lane A's and lane B's), each with its
+  own route: "no merge" and "lane B has its own output" are one case. HX Edit gets there when the merge
+  is dragged past the end. So "feeds path 2" is decided per Output block: path 1's lane A can go to
+  Path 2A while lane B goes to Multi.
+- Pedal document: the lanes don't merge when the path has no merge slot, when the merge's lane-B
+  output (`16` → `6`) is routed somewhere, or when the merge attaches past the Output slot. The last
+  two are assumed (no unmerged document has been seen yet); the shape of key `16` is known.
+- `.hlx`: the lanes don't merge when there is no `join`, when `outputB` has `@output` != 0, or when
+  `@topologyN` names a split without a join (`"SAB"`; merged files carry `"SABJ"`). Merged files
+  seen keep `outputB` at 0; `"SAB"` and a routed `outputB` for an unmerged path are assumed.
 
 ### Snapshots (`tone[10][10]`)
 
@@ -103,7 +122,8 @@ The preset format Helix editors export. Code: `hlx.rs`, `snapshots.rs`, `control
 
 - `data.device`: the unit's device number (`2162694` HX Stomp, `2162699` HX Stomp XL,
   `2162693` HX Effects, `2162689` Helix Floor, `2162692` Helix LT, `2162690` Helix Rack).
-- `data.tone.dspN`: `inputA`, `outputA`, `split`, `join`, `blockN` (`@model`, `@position`,
+- `data.tone.dspN`: `inputA`, `outputA` (and `inputB`, `outputB`: lane B's own input and output,
+  live when the split or merge is dragged past the end; `@input` / `@output` 0 otherwise), `split`, `join`, `blockN` (`@model`, `@position`,
   `@path`, `@enabled`, `@stereo`, knob values), `cabN` riding with an amp or a dual cab
   (referenced by the block's `@cab`).
 - `data.tone.global`: `@tempo`, `@current_snapshot`, `@topologyN` (`"A"` single lane,

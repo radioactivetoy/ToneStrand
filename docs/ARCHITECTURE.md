@@ -37,7 +37,7 @@ thread. Everything else is plain data structures edited in place every frame.
 | `cli.rs` | The command-line tools (`--help` lists them; see BUILDING.md). |
 | `window/` | `App` (`mod.rs`: tabs, the layout, dialogs, saving/loading, undo/redo) and one file per part: `bars.rs` (top bars, status bar with the Activity menu and problem reports, left panel, the first-connection notice), `connection.rs` (device thread events, pairing, pedal cards), `refresh.rs` (`RefreshGuard`: of several edits sent in a row only the newest copy of the live preset from the pedal is shown), `library_page.rs`, `irs.rs`, `settings.rs`, `tests_page.rs`. Pages (Editor, Library, IRs, Settings, hidden Tests), dialogs, the Studio layout, connection handling, saving/loading, undo/redo. |
 | `editors/` | The editor for both document kinds (`mod.rs`: shared widgets and the effect picker; `device.rs`: pedal documents and their controllers card; `hlx_file.rs`: `.hlx`; `studio.rs`: Studio top-bar strips): chain per path, block panel (every block panel body is `BODY_H` tall: a photo tile, a divider and the knobs; an amp with a cab is two such sections with a line between; inputs and outputs have a jack picture and their own header tile), value widgets (knobs, typed values, IR/NAM slot pickers), effect picker window, controllers card for pedal documents, Studio top-bar strips (snapshot chips, BPM, path meters). |
-| `chain.rs` | The diagram: `Chain { main, lower, split, merge, selected, ... }` → `show()` returns `Vec<Hit>` (click, drop, toggle, gap menu actions...). Draws effect boxes, loop markers for sends/returns, IN/OUT terminals, split/merge dots, keyboard shortcuts. |
+| `chain.rs` | The diagram: `Chain { main, lower, split, merge, selected, ... }` → `show()` returns `Vec<Hit>` (click, drop, toggle, gap menu actions...). Draws effect boxes, loop markers for sends/returns, IN/OUT terminals with their routes (lane B's own OUT when the lanes don't merge), split/merge dots, keyboard shortcuts; `show_ends` + `draw_feed` draw path 1 flowing into path 2. |
 | `controllers.rs` | Controllers panel for `.hlx` (footswitches, expression, snapshots, MIDI, Command Center), and the Command Center grid and editor for pedal documents (`device_slots` per unit, `device_command_center`, `hlx_arg_keys`). |
 | `core/src/snapshots.rs` | `.hlx` snapshots (select, add, copy/paste, delete) and controller assignments; unit `Family` table (snapshot counts, footswitches, paths, FX loops, slot limits). |
 | `core/src/hlx.rs` | `.hlx` JSON helpers: blocks, paths, split/merge, moving/placing models, blank presets per unit. |
@@ -84,7 +84,7 @@ thread. Everything else is plain data structures edited in place every frame.
   have no undo (their changes are already on the pedal).
 - `Doc.selected`: the selected block. For pedal documents it is the index in
   `DevicePreset::slots()`; for `.hlx` it is the index in the editor's block list, or codes
-  `10_000+path` (input), `20_000+path` (output), `40_000+path` (split), `50_000+path` (merge).
+  `10_000+path` (input), `20_000+path` (output), `30_000+path` (lane B's own output, when the lanes don't merge), `40_000+path` (split), `50_000+path` (merge).
 
 ## Editing flow
 
