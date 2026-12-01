@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.10 - 2026-12-01
 
 ### Fixed (issue #3; thanks to the user who reported it on a Helix LT)
 - **A split that doesn't merge again ends in two outputs.** When the merge is dragged past the end in HX Edit, so each lane
