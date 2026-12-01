@@ -508,16 +508,16 @@ pub fn split_active(doc: &Value, dsp: &str) -> bool {
 /// unmerged one carries `"SAB"` and/or a routed `outputB`.
 pub fn lanes_merge(doc: &Value, dsp: &str) -> bool {
     let Some(section) = doc.pointer(&format!("/data/tone/{dsp}")) else { return true };
+    // The topology, when the file has one, decides: HX Edit keeps the join section (enabled, at the
+    // end) and outputB's old route in files whose lanes don't merge ("SAB", issue #3's preset), and
+    // may keep a routed outputB after the lanes merge again ("SABJ").
+    if let Some(t) = doc.pointer(&format!("/data/tone/global/@topology{}", dsp_index(dsp))).and_then(Value::as_str) {
+        return !t.starts_with('S') || t.contains('J');
+    }
     if section.get("join").is_none() {
         return false;
     }
-    if output_route(doc, dsp, true).is_some_and(|r| r != 0) {
-        return false;
-    }
-    match doc.pointer(&format!("/data/tone/global/@topology{}", dsp_index(dsp))).and_then(Value::as_str) {
-        Some(t) if t.starts_with('S') => t.contains('J'),
-        _ => true,
-    }
+    !output_route(doc, dsp, true).is_some_and(|r| r != 0)
 }
 
 /// Where a path's output sends its sound (`outputA`, or `outputB` for lane B's own output).
@@ -599,9 +599,13 @@ fn make_split(doc: &mut Value, dsp: &str, first: i64, merge_at: i64, defaults: &
         }
         section.insert("join".into(), Value::Object(j));
     }
+    // A path that already names a split keeps its topology: "SAB" (lanes not merged, each with its
+    // own output) must survive opening and saving the file (issue #3).
     let key = format!("@topology{}", dsp_index(dsp));
     if let Some(g) = doc.pointer_mut("/data/tone/global").and_then(Value::as_object_mut) {
-        g.insert(key, json!("SABJ"));
+        if !g.get(&key).and_then(Value::as_str).is_some_and(|t| t.starts_with('S')) {
+            g.insert(key, json!("SABJ"));
+        }
     }
 }
 
@@ -844,12 +848,32 @@ mod lane_tests {
         let mut d = sample();
         d["data"]["tone"]["global"]["@topology0"] = json!("SAB");
         assert!(!lanes_merge(&d, "dsp0"));
-        // ...a routed outputB even under "SABJ"...
+        // ...as in issue #3's preset, where HX Edit keeps an enabled join at the end and outputB routed.
         let mut d = sample();
+        d["data"]["tone"]["global"]["@topology0"] = json!("SAB");
+        d["data"]["tone"]["dsp0"]["join"] = json!({ "@model": "HD2_AppDSPFlowJoin", "@enabled": true, "@position": 8 });
+        d["data"]["tone"]["dsp0"]["outputB"] = json!({ "@output": 1, "pan": 1.0 });
+        assert!(!lanes_merge(&d, "dsp0"));
+        // Opening the file (ensure_split, as the editor does) keeps it unmerged.
+        let mut opened = d.clone();
+        opened["data"]["tone"]["dsp0"]["block9"] =
+            json!({ "@model": "HD2_DelaySimpleDelay", "@path": 1, "@position": 7, "@enabled": true });
+        ensure_split(&mut opened, "dsp0", &|_| Vec::new());
+        assert_eq!(opened["data"]["tone"]["global"]["@topology0"], json!("SAB"));
+        assert!(!lanes_merge(&opened, "dsp0"));
+        // "SABJ" merges even with an outputB left routed.
+        let mut d = sample();
+        d["data"]["tone"]["global"]["@topology0"] = json!("SABJ");
+        d["data"]["tone"]["dsp0"]["outputB"] = json!({ "@output": 1 });
+        assert!(lanes_merge(&d, "dsp0"));
+        // Without a topology: a routed outputB...
+        let mut d = sample();
+        d["data"]["tone"]["global"].as_object_mut().unwrap().remove("@topology0");
         d["data"]["tone"]["dsp0"]["outputB"] = json!({ "@output": 1 });
         assert!(!lanes_merge(&d, "dsp0"));
         // ...or no join section at all (lane B's output then routed to None is still its own OUT).
         let mut d = sample();
+        d["data"]["tone"]["global"].as_object_mut().unwrap().remove("@topology0");
         d["data"]["tone"]["dsp0"].as_object_mut().unwrap().remove("join");
         assert!(!lanes_merge(&d, "dsp0"));
     }

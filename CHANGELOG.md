@@ -11,6 +11,8 @@
   "Path 2B" or "Path 2A+B", a line runs from that OUT down into path 2's IN, which reads "Path 1". Only the drawing changed:
   presets are written as before. Lane B's own output on a pedal preset is read from the merge (worked out from the file formats, not
   yet checked against such a preset).
+- **Opening and saving a `.hlx` no longer merges a split that wasn't merged.** Opening a file used to mark every split path as
+  merged, so saving a preset whose lanes go to their own outputs changed its sound. Checked against the reporter's own preset.
 
 ## 1.0.0-beta.9 - 2026-11-29
 
