@@ -75,7 +75,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PRE=""
-          # A version with a dash (1.0.0-beta.1) is published as a pre-release.
+          # A version with a dash (1.0.0-beta.1) is published as a pre-release; the Android job below makes it the latest release once its APK is attached.
           if [[ "$VERSION" == *-* ]]; then PRE="--prerelease"; fi
           gh release create "$GITHUB_REF_NAME" --title "ToneStrand $VERSION" --notes-file notes.md $PRE \
             "ToneStrand-$VERSION-windows.zip" "installer/Output/ToneStrand-Setup-$VERSION.exe"
@@ -195,6 +195,9 @@ jobs:
             echo "- If you installed a debug-signed test build before, uninstall it first: the release is signed with a different key, so Android will not update over it."
           } >> notes.md
           gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          # GitHub's repository page lists only the newest full release, so a pre-release never shows there. The release
+          # goes out as a pre-release while it is being built; with every file attached, it becomes the latest.
+          gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest
 
       - name: Remove the signing key
         if: always()

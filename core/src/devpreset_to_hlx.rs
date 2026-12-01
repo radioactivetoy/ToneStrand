@@ -512,7 +512,11 @@ mod tests {
             }
             for p in 0..original.layout().len() as i64 {
                 if original.lanes_merge(p) != back.lanes_merge(p) {
-                    problems.push(format!("{file}: path {} {} merge", p + 1, if original.lanes_merge(p) { "lost its" } else { "gained a" }));
+                    problems.push(format!(
+                        "{file}: path {} {} merge",
+                        p + 1,
+                        if original.lanes_merge(p) { "lost its" } else { "gained a" }
+                    ));
                 } else if !original.lanes_merge(p) {
                     let (ra, rb) = (original.lane_b_output(p), back.lane_b_output(p));
                     let (va, vb) = (original.lane_b_values(p), back.lane_b_values(p));

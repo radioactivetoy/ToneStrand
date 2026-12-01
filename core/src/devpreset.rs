@@ -797,10 +797,15 @@ impl DevicePreset {
 
     pub fn set_lane_b_value(&mut self, path: i64, index: usize, value: Value) {
         let Some(Value::Array(items, _)) = self.tone.at_mut(&[path, key::SLOTS]) else { return };
-        let Some(raw) = items.iter_mut().find(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == Kind::Join) else {
+        let Some(raw) = items.iter_mut().find(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == Kind::Join)
+        else {
             return;
         };
-        let arr = raw.get_mut(key::BODY).and_then(|b| b.get_mut(16)).and_then(|r| r.get_mut(key::IO_VALUES)).and_then(|a| a.get_mut(key::ARRAY_VALUES));
+        let arr = raw
+            .get_mut(key::BODY)
+            .and_then(|b| b.get_mut(16))
+            .and_then(|r| r.get_mut(key::IO_VALUES))
+            .and_then(|a| a.get_mut(key::ARRAY_VALUES));
         if let Some(Value::Array(vals, _)) = arr {
             if let Some(slot) = vals.get_mut(index) {
                 *slot = value;
@@ -812,7 +817,8 @@ impl DevicePreset {
     /// Does nothing when the path has no merge slot, or its lane-B output record isn't there.
     pub fn set_lane_b_output(&mut self, path: i64, value: i64) {
         let Some(Value::Array(items, _)) = self.tone.at_mut(&[path, key::SLOTS]) else { return };
-        let Some(raw) = items.iter_mut().find(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == Kind::Join) else {
+        let Some(raw) = items.iter_mut().find(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == Kind::Join)
+        else {
             return;
         };
         if let Some(Value::Int(v, _)) = raw.get_mut(key::BODY).and_then(|b| b.get_mut(16)).and_then(|r| r.get_mut(6)) {
