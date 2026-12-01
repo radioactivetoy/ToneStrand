@@ -606,6 +606,27 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
                         preset.set_lane_b_output(s.path, pick);
                         *dirty = true;
                     }
+                    // Its pan and level, as an output has them (read only while connected, like the destination).
+                    let knobs = preset.lane_b_values(s.path);
+                    let mut edited: Option<(usize, Value)> = None;
+                    ui.add_space(6.0);
+                    ui.add_enabled_ui(!live, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 12.0);
+                            for (vi, (name, meta)) in io_params_pedal(false).into_iter().enumerate() {
+                                if let Some(v) = knobs.get(vi) {
+                                    let (nv, _) = param_cell(ui, &format!("Lane B {}", name.to_lowercase()), Some(&meta), v);
+                                    if let Some(nv) = nv {
+                                        edited = Some((vi, nv));
+                                    }
+                                }
+                            }
+                        });
+                    });
+                    if let Some((vi, nv)) = edited {
+                        preset.set_lane_b_value(s.path, vi, nv);
+                        *dirty = true;
+                    }
                 }
             }
             ui.add_space(6.0);

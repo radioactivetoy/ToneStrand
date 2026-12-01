@@ -28,6 +28,16 @@ pub use studio::{studio_strip_device, studio_strip_hlx, studio_strip_hxtra};
 
 /// Names and ranges of the input's and output's knobs, in the pedal's order
 /// (input: noise gate, threshold, decay; output: level, pan).
+/// The settings of a pedal preset's input or output, in the order the pedal stores them. An output keeps its pan before its
+/// level (read off real presets, issue #3), the other way round from a `.hlx`'s `gain`, `pan`.
+fn io_params_pedal(input: bool) -> Vec<(&'static str, Param)> {
+    let mut v = io_params(input);
+    if !input {
+        v.reverse();
+    }
+    v
+}
+
 fn io_params(input: bool) -> Vec<(&'static str, Param)> {
     let p = |id: &str, name: &str, vt: i64, display: &str, min: f64, max: f64, default: f64| Param {
         id: id.into(),
@@ -154,7 +164,7 @@ fn io_controls(ui: &mut egui::Ui, preset: &mut DevicePreset, s: &SlotView, live:
         }
     });
     ui.add_space(8.0);
-    let names = io_params(input);
+    let names = io_params_pedal(input);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(6.0, 12.0);
         for (vi, v) in s.values.iter().enumerate() {

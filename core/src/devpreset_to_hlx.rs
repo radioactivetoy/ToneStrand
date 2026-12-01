@@ -243,6 +243,23 @@ impl DevicePreset {
                         hlx::set_split_model(&mut doc, &dsp, &symbol, &params);
                     }
                 }
+                // Lanes that don't merge again: the file says so ("SAB", the join left at the end as HX Edit
+                // does) and lane B's own output carries its route, pan and level (issue #3).
+                if !self.lanes_merge(d) {
+                    if let Some(route) = self.lane_b_output(d) {
+                        set_path(&mut doc, &["data", "tone", "global", &format!("@topology{d}")], json!("SAB"));
+                        hlx::set_split_position(&mut doc, &dsp, true, columns as i64);
+                        let put = |doc: &mut J, k: &str, v: J| set_path(doc, &["data", "tone", dsp.as_str(), "outputB", k], v);
+                        put(&mut doc, "@model", json!("HD2_AppDSPFlowOutput"));
+                        put(&mut doc, "@output", json!(route));
+                        let values = self.lane_b_values(d);
+                        for (i, n) in ["pan", "gain"].iter().enumerate() {
+                            if let Some(v) = values.get(i) {
+                                put(&mut doc, n, to_json(v));
+                            }
+                        }
+                    }
+                }
             }
             // Input and output.
             for (input, at) in [(true, 0usize), (false, out_at)] {
@@ -254,7 +271,7 @@ impl DevicePreset {
                         json!(route),
                     );
                 }
-                let names: &[&str] = if input { &["noiseGate", "threshold", "decay"] } else { &["gain", "pan"] };
+                let names: &[&str] = if input { &["noiseGate", "threshold", "decay"] } else { &["pan", "gain"] };
                 for (i, n) in names.iter().enumerate() {
                     if let Some(v) = s.values.get(i) {
                         set_path(&mut doc, &["data", "tone", &dsp, if input { "inputA" } else { "outputA" }, n], to_json(v));
@@ -321,7 +338,7 @@ impl DevicePreset {
                 let names: &[&str] = if at == 0 {
                     &["noiseGate", "threshold", "decay"]
                 } else if is_out {
-                    &["gain", "pan"]
+                    &["pan", "gain"]
                 } else {
                     &[]
                 };
@@ -486,6 +503,23 @@ mod tests {
             }
             if original.snapshot_names() != back.snapshot_names() {
                 problems.push(format!("{file}: snapshot names changed"));
+            }
+            // Outputs (pan and level) and, where a split doesn't merge again, lane B's own output (issue #3).
+            for (a, b) in sa.iter().zip(&sb).filter(|(a, _)| a.kind == Kind::Output) {
+                if !a.values.iter().zip(&b.values).all(|(x, y)| close(x, y)) {
+                    problems.push(format!("{file}: output on slot {} changed its pan or level", a.global));
+                }
+            }
+            for p in 0..original.layout().len() as i64 {
+                if original.lanes_merge(p) != back.lanes_merge(p) {
+                    problems.push(format!("{file}: path {} {} merge", p + 1, if original.lanes_merge(p) { "lost its" } else { "gained a" }));
+                } else if !original.lanes_merge(p) {
+                    let (ra, rb) = (original.lane_b_output(p), back.lane_b_output(p));
+                    let (va, vb) = (original.lane_b_values(p), back.lane_b_values(p));
+                    if ra != rb || !va.iter().zip(&vb).all(|(x, y)| close(x, y)) {
+                        problems.push(format!("{file}: path {} lane B output {ra:?} {va:?} became {rb:?} {vb:?}", p + 1));
+                    }
+                }
             }
             // Only knobs of a block count: the other direction leaves controllers on a cab, the input and output and global
             // settings out (reported), so a trip back has nothing to compare them with.

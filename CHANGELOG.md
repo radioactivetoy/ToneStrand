@@ -8,6 +8,12 @@
   connected to a pedal it is read only, because the pedal has no command for it yet. The way the pedal stores this is now checked
   against a real preset.
 - **The line from the split down to lane B no longer bends** when lane B has its own OUT.
+- **Make .hlx keeps a split that doesn't merge.** A pedal preset whose lanes end in two outputs became a `.hlx` that merged them
+  (a different sound). It now carries the unmerged split and lane B's output with its destination, pan and level, as HX Edit
+  writes them, and the way back (`.hlx` to pedal preset) reads them too.
+- **An output's Level and Pan were swapped in pedal presets.** The pedal keeps an output's pan before its level; the panel, 
+  "Make .hlx" and the way back read them the other way round, so a centred output showed as "+0.5 dB, Left 100". Checked on a
+  real Helix LT preset (not yet on an HX Stomp).
 
 ## 1.0.0-beta.10 - 2026-12-01
 

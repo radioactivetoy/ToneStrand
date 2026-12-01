@@ -788,6 +788,26 @@ impl DevicePreset {
         raw.get(key::BODY)?.get(16)?.get(6).and_then(Value::as_i64)
     }
 
+    /// Lane B's output knobs (gain, pan), kept next to its route in the merge slot (body key 16, values at key 7).
+    pub fn lane_b_values(&self, path: i64) -> Vec<Value> {
+        let Some(Value::Array(items, _)) = self.tone.at(&[path, key::SLOTS]) else { return Vec::new() };
+        let join = items.iter().find(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == Kind::Join);
+        join.and_then(|r| r.get(key::BODY)).and_then(|b| b.get(16)).and_then(|r| r.get(key::IO_VALUES)).map(read_values).unwrap_or_default()
+    }
+
+    pub fn set_lane_b_value(&mut self, path: i64, index: usize, value: Value) {
+        let Some(Value::Array(items, _)) = self.tone.at_mut(&[path, key::SLOTS]) else { return };
+        let Some(raw) = items.iter_mut().find(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == Kind::Join) else {
+            return;
+        };
+        let arr = raw.get_mut(key::BODY).and_then(|b| b.get_mut(16)).and_then(|r| r.get_mut(key::IO_VALUES)).and_then(|a| a.get_mut(key::ARRAY_VALUES));
+        if let Some(Value::Array(vals, _)) = arr {
+            if let Some(slot) = vals.get_mut(index) {
+                *slot = value;
+            }
+        }
+    }
+
     /// Route lane B's own output somewhere else (the same numbers as an Output block's route).
     /// Does nothing when the path has no merge slot, or its lane-B output record isn't there.
     pub fn set_lane_b_output(&mut self, path: i64, value: i64) {
@@ -1306,10 +1326,25 @@ impl DevicePreset {
                     }
                 }
                 let knobs: &[(usize, &str, i64)] =
-                    if input { &[(0, "noiseGate", 2), (1, "threshold", 1), (2, "decay", 1)] } else { &[(0, "gain", 1), (1, "pan", 1)] };
+                    if input { &[(0, "noiseGate", 2), (1, "threshold", 1), (2, "decay", 1)] } else { &[(0, "pan", 1), (1, "gain", 1)] };
                 for (i, id, vt) in knobs {
                     if let Some(v) = obj.get(*id) {
                         out.set_value(pk, slot, *i, knob_value(Some(v), *vt, 0.0));
+                    }
+                }
+            }
+            // A split whose lanes don't merge again: lane B's own output, with its route, pan and level.
+            if !crate::hlx::lanes_merge(doc, &dsp) {
+                if let (Some(r), Some(_)) = (crate::hlx::output_route(doc, &dsp, true), out.lane_b_output(pk)) {
+                    let (nv, exact) = crate::routes::map_route(hlx_fam, pedal_fam, false, r);
+                    out.set_lane_b_output(pk, nv);
+                    if !exact {
+                        notes.push(format!("Path {}'s lane B output isn't on this pedal; set to the main one.", d + 1));
+                    }
+                    for (i, id) in ["pan", "gain"].iter().enumerate() {
+                        if let Some(v) = doc.pointer(&format!("{tone}/outputB/{id}")) {
+                            out.set_lane_b_value(pk, i, knob_value(Some(v), 1, 0.0));
+                        }
                     }
                 }
             }
@@ -2442,5 +2477,12 @@ mod lane_output_tests {
         d.set_lane_b_output(0, 3);
         assert_eq!(d.lane_b_output(0), Some(3));
         assert_eq!(d.io_route(0, 9), Some(2), "lane A's route is untouched");
+        // Its pan and level sit beside the route, pan first (as the output blocks keep them).
+        let before = d.lane_b_values(0);
+        if before.len() == 2 {
+            d.set_lane_b_value(0, 0, Value::F32(0.25));
+            assert_eq!(d.lane_b_values(0)[0], Value::F32(0.25));
+            assert_eq!(d.lane_b_values(0)[1], before[1]);
+        }
     }
 }
