@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.11 - 2026-12-01
 
 ### Fixed (issue #3)
 - **Lane B's OUT can be clicked in a pedal preset.** Where a split doesn't merge again, clicking the lower OUT opens a
