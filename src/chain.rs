@@ -482,7 +482,9 @@ impl Chain<'_> {
 
         // The lower lane and its connections.
         let merge_visual_col = if self.merge >= cols { total_cols } else { self.merge };
-        let splay = if merge_visual_col == self.split { 5.0 } else { 0.0 };
+        // (A merge right on the split is drawn splayed so the two lines don't overlap; with no merge
+        // there is nothing to splay, and the lane would step sideways for no reason.)
+        let splay = if merge_visual_col == self.split && !separate { 5.0 } else { 0.0 };
         let lx_start = col_x(left, self.split) - GAP / 2.0;
         let lx_end = col_x(left, lower_end) - GAP / 2.0;
         let sx = lx_start - splay;

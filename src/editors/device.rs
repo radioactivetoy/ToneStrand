@@ -209,7 +209,13 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
                 Some(g) if Some(g) == in_global => chain::Selected::Input,
                 Some(g) if Some(g) == out_global => chain::Selected::Output,
                 Some(g) if split_slot.is_some_and(|s| s.global == g) => chain::Selected::Split,
-                Some(g) if join_slot.is_some_and(|s| s.global == g) => chain::Selected::Merge,
+                Some(g) if join_slot.is_some_and(|s| s.global == g) => {
+                    if separate {
+                        chain::Selected::LowerOutput
+                    } else {
+                        chain::Selected::Merge
+                    }
+                }
                 Some(g) => match main.iter().position(|s| s.global == g) {
                     Some(c) => chain::Selected::Cell(0, c),
                     None => match lower_view.iter().position(|s| s.global == g) {
@@ -405,8 +411,8 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
                     }
                     chain::Hit::Input => *selected = in_global,
                     chain::Hit::Output => *selected = out_global,
-                    // Lane B's own output lives inside the merge slot; it has no panel of its own yet.
-                    chain::Hit::LowerOutput => {}
+                    // Lane B's own output lives inside the merge slot, so that slot's panel holds its route.
+                    chain::Hit::LowerOutput => *selected = join_slot.map(|s| s.global),
                     chain::Hit::Split => *selected = split_slot.map(|s| s.global),
                     chain::Hit::Merge => *selected = join_slot.map(|s| s.global),
                 }
@@ -569,6 +575,39 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
             let min_c = if merge { sp_col } else { 0 };
             let max_c = if merge { cols } else { jp_col.min(cols.saturating_sub(1)) };
             let mut cur = (if merge { jp_col } else { sp_col }).clamp(min_c, max_c);
+            // The lanes don't merge: lane B has its own output, with its own destination.
+            if merge && !preset.lanes_merge(s.path) {
+                if let Some(route) = preset.lane_b_output(s.path) {
+                    let fam = snapshots::family_of_device(crate::nam::unit());
+                    let mut names: Vec<(i64, String)> =
+                        crate::routes::route_names(fam, false, s.path > 0).into_iter().map(|(v, n)| (v, n.to_owned())).collect();
+                    if !names.iter().any(|(v, _)| *v == route) {
+                        names.push((route, format!("Other ({route})")));
+                    }
+                    let shown = names.iter().find(|(v, _)| *v == route).map(|(_, n)| n.clone()).unwrap_or_default();
+                    let mut pick = route;
+                    ui.add_space(6.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Lane B output").color(muted()));
+                        // Connected, a change would only be in this window: the pedal has no command for it yet.
+                        ui.add_enabled_ui(!live, |ui| {
+                            egui::ComboBox::from_id_salt(("dev-route-b", s.global)).selected_text(shown).width(150.0).show_ui(ui, |ui| {
+                                for (v, n) in &names {
+                                    ui.selectable_value(&mut pick, *v, n);
+                                }
+                            });
+                        });
+                        theme::help(
+                            ui,
+                            "Where the lower lane's sound goes, since it doesn't merge back. Saved with the preset; while connected, change it on the pedal or in HX Edit.",
+                        );
+                    });
+                    if pick != route {
+                        preset.set_lane_b_output(s.path, pick);
+                        *dirty = true;
+                    }
+                }
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Position").color(muted()));

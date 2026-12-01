@@ -788,6 +788,18 @@ impl DevicePreset {
         raw.get(key::BODY)?.get(16)?.get(6).and_then(Value::as_i64)
     }
 
+    /// Route lane B's own output somewhere else (the same numbers as an Output block's route).
+    /// Does nothing when the path has no merge slot, or its lane-B output record isn't there.
+    pub fn set_lane_b_output(&mut self, path: i64, value: i64) {
+        let Some(Value::Array(items, _)) = self.tone.at_mut(&[path, key::SLOTS]) else { return };
+        let Some(raw) = items.iter_mut().find(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == Kind::Join) else {
+            return;
+        };
+        if let Some(Value::Int(v, _)) = raw.get_mut(key::BODY).and_then(|b| b.get_mut(16)).and_then(|r| r.get_mut(6)) {
+            *v = value;
+        }
+    }
+
     /// Whether a split path's two lanes merge again, or each lane ends in its own Output block.
     ///
     /// Routing rules (Line 6's manuals; issue #3): a split that is not merged always ends in two
@@ -2425,5 +2437,10 @@ mod lane_output_tests {
         assert!(!d.lanes_merge(0));
         assert!(crate::routes::feeds_second_path(2, 0, d.io_route(0, 9).unwrap()));
         assert!(!crate::routes::feeds_second_path(2, 0, d.lane_b_output(0).unwrap()));
+        // Lane B's route can be changed (the .hxpreset of issue #3 lets the reporter check the pan).
+        let mut d = d;
+        d.set_lane_b_output(0, 3);
+        assert_eq!(d.lane_b_output(0), Some(3));
+        assert_eq!(d.io_route(0, 9), Some(2), "lane A's route is untouched");
     }
 }

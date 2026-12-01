@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed (issue #3)
+- **Lane B's OUT can be clicked in a pedal preset.** Where a split doesn't merge again, clicking the lower OUT opens a
+  "Lane B output" setting with its destination (it was only possible in a `.hlx`). Changes are saved with the preset; while
+  connected to a pedal it is read only, because the pedal has no command for it yet. The way the pedal stores this is now checked
+  against a real preset.
+- **The line from the split down to lane B no longer bends** when lane B has its own OUT.
+
 ## 1.0.0-beta.10 - 2026-12-01
 
 ### Fixed (issue #3; thanks to the user who reported it on a Helix LT)
