@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.12 - 2026-12-02
 
 ### Fixed (issue #3)
 - **"Make .hlx" for a Helix LT no longer refuses a wah on the toe switch.** A pedal preset with a wah on footswitch 13 (the
