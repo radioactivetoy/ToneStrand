@@ -56,6 +56,8 @@ pub struct Settings {
     pub start_in_library: bool,
     /// Look for ToneStrand Boxes on the network automatically.
     pub discover_boxes: bool,
+    /// Ask GitHub for a newer version when the app starts.
+    pub check_updates: bool,
     /// Size of everything in the window (1.0 = normal).
     pub ui_scale: f32,
     /// Show the real gear each effect is based on instead of the pedal's names.
@@ -112,6 +114,7 @@ impl Default for Settings {
             hide_getting_started: false,
             start_in_library: false,
             discover_boxes: true,
+            check_updates: true,
             ui_scale: 1.0,
             real_names: false,
             nam_lite: false,

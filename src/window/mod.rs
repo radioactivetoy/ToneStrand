@@ -31,6 +31,7 @@ mod refresh;
 mod restore_all;
 mod settings;
 mod tests_page;
+mod update;
 
 /// How long a refusal from the pedal stays over the block panel.
 const REFUSAL_SHOWN: Duration = Duration::from_secs(8);
@@ -261,6 +262,8 @@ pub struct App {
     after_save: Option<CloseAsk>,
     /// Ask the window to close at the end of this frame (after a save that was needed to quit).
     close_requested: bool,
+    /// Looking for, and installing, a newer version.
+    update: update::UpdateState,
     /// Android: the whole-pedal backups to choose from, when that list is open.
     restore_all_folders: Option<Vec<PathBuf>>,
     /// Android: the app's private library folder (None on the desktop).
@@ -418,6 +421,7 @@ impl App {
             saved_to: std::collections::HashMap::new(),
             after_save: None,
             close_requested: false,
+            update: update::UpdateState::default(),
             restore_all_folders: None,
             private_library: std::env::var_os("TONESTRAND_LIBRARY_PRIVATE").map(PathBuf::from),
             copy_job: None,
@@ -1524,6 +1528,7 @@ impl App {
             return self.tests_page(ctx);
         }
 
+        self.update_banner(ctx);
         if self.storage_warning() {
             egui::TopBottomPanel::top("storage-warning")
                 .show_separator_line(false)
@@ -2379,6 +2384,7 @@ impl eframe::App for App {
         }
         // Answers of the file dialogs, before anything is drawn.
         self.poll_picks();
+        self.poll_updates(ctx);
         if std::mem::take(&mut self.close_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

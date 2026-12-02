@@ -11,6 +11,15 @@ fn main() {
             rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.to_ascii_lowercase().ends_with(".png")).collect()
         })
         .unwrap_or_default();
+    #[cfg(windows)]
+    {
+        println!("cargo:rerun-if-changed=assets/logos/tonestrand.ico");
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("assets/logos/tonestrand.ico");
+        if let Err(e) = res.compile() {
+            println!("cargo:warning=could not embed the program icon: {e}");
+        }
+    }
     names.sort();
     let mut code = String::from("/// (file name, PNG bytes) of every model photo.\npub static PHOTOS: &[(&str, &[u8])] = &[\n");
     for n in &names {

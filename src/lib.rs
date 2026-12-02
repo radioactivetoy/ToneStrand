@@ -11,6 +11,7 @@ pub mod platform;
 pub mod theme;
 pub mod tonelib;
 pub mod touch_text;
+pub mod updates;
 pub mod window;
 
 pub use tonestrand_core::{

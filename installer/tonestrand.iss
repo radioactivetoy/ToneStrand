@@ -1,5 +1,5 @@
 ; Inno Setup script for the Windows installer. Built by .github/workflows/release.yml:
-;   ISCC /DAppVersion=1.0.0-beta.12 installer\tonestrand.iss     (output: installer\Output\)
+;   ISCC /DAppVersion=1.0.0-beta.13 installer\tonestrand.iss     (output: installer\Output\)
 ; It installs for the current user only (no administrator rights) and adds an uninstaller.
 
 #ifndef AppVersion
@@ -38,4 +38,12 @@ Name: "{group}\ToneStrand"; Filename: "{app}\tonestrand.exe"
 Name: "{autodesktop}\ToneStrand"; Filename: "{app}\tonestrand.exe"; Tasks: desktopicon
 
 [Run]
+Filename: "{app}\tonestrand.exe"; Flags: nowait; Check: Relaunch
 Filename: "{app}\tonestrand.exe"; Description: "Start ToneStrand"; Flags: nowait postinstall skipifsilent
+
+[Code]
+{ The app's "Update now" starts this installer with /relaunch=1: it opens the new version when done. }
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;

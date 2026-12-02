@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-beta.13 - 2026-12-02
+
+### Added (issue #4)
+- **The ToneStrand logo is the program's icon** in the Windows taskbar, on shortcuts and in Explorer.
+- **Updating from inside the app.** ToneStrand looks for a newer version when it starts (switch it off in Settings, where "Check now" also lives). A bar offers "Update now": it downloads the installer, runs it quietly and reopens the new version. A copy unpacked from the zip gets a link to the download page instead.
+
 ## 1.0.0-beta.12 - 2026-12-02
 
 ### Fixed (issue #3)

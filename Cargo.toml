@@ -1,6 +1,6 @@
 [package]
 name = "tonestrand"
-version = "1.0.0-beta.12"
+version = "1.0.0-beta.13"
 edition = "2021"
 description = "ToneStrand: preset editor for Helix-family pedals, over USB or through a Helrig Box"
 license = "GPL-3.0-or-later"
@@ -27,6 +27,10 @@ dirs = "5"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = "0.15"
+
+# Puts the ToneStrand logo in the .exe (taskbar, pinned shortcut, Explorer).
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
 
 [dev-dependencies]
 tonestrand-core = { path = "core", features = ["test-support"] }
