@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.14 - 2026-12-02
+
+No changes to the program: this release exists to try the in-app update from beta.13.
+
 ## 1.0.0-beta.13 - 2026-12-02
 
 ### Added (issue #4)
