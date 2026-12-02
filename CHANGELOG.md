@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed (issue #3)
+- **"Make .hlx" for a Helix LT no longer refuses a wah on the toe switch.** A pedal preset with a wah on footswitch 13 (the
+  expression pedal's toe switch, as HX Edit numbers it) was refused with "the Helix LT has 11". Helix units now accept 13;
+  an HX Stomp still does not.
+
 ## 1.0.0-beta.11 - 2026-12-01
 
 ### Fixed (issue #3)

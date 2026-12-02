@@ -89,7 +89,7 @@ pub fn convert(doc: &mut Value, target: i64, cat: Option<&Catalog>) -> Result<Ve
 
     // Footswitches for on/off.
     for (b, index, _) in snapshots::all_footswitches(&work) {
-        if index > to.fs_count {
+        if !to.has_footswitch(index) {
             errors.push(format!("{} is on footswitch {index}; the {to_name} has {}.", name_of(&b.model), to.fs_count));
         }
     }
@@ -119,7 +119,7 @@ pub fn convert(doc: &mut Value, target: i64, cat: Option<&Catalog>) -> Result<Ve
         for (knob, c) in knobs {
             let Some(code) = c.get("@controller").and_then(Value::as_i64) else { continue };
             match Source::from_code(code, from) {
-                Some(Source::Footswitch(n)) if n > to.fs_count => {
+                Some(Source::Footswitch(n)) if !to.has_footswitch(n) => {
                     errors.push(format!("{} › {knob} is on footswitch {n}; the {to_name} has {}.", name_of(&b.model), to.fs_count))
                 }
                 Some(Source::Exp(n)) if n > to.exp_count => {

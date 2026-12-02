@@ -78,6 +78,17 @@ pub fn unit_for_product(product: &str) -> Option<i64> {
     }
 }
 
+/// The footswitch number HX Edit gives a Helix's expression-pedal toe switch (a wah's on/off): a real Helix LT
+/// preset has its wah on 13 (issue #3), past the 11 numbered footswitches.
+pub const HELIX_TOE_SWITCH: i64 = 13;
+
+impl Family {
+    /// Whether a block's on/off can sit on footswitch `n` of this unit.
+    pub fn has_footswitch(&self, n: i64) -> bool {
+        n <= self.fs_count || (self.paths == 2 && n == HELIX_TOE_SWITCH)
+    }
+}
+
 pub fn family_of_device(device: i64) -> Family {
     let helix = Family {
         name: "Helix",
@@ -698,6 +709,14 @@ pub fn all_footswitches(doc: &Value) -> Vec<(HlxBlock, i64, bool)> {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
+
+    #[test]
+    fn a_helix_accepts_the_toe_switch_but_a_stomp_does_not() {
+        let lt = family_of_device(2162692);
+        assert!(lt.has_footswitch(11) && lt.has_footswitch(HELIX_TOE_SWITCH));
+        assert!(!lt.has_footswitch(12), "only the toe switch is past the numbered ones");
+        assert!(!family_of_device(2162694).has_footswitch(HELIX_TOE_SWITCH));
+    }
 
     #[test]
     fn units_shape_new_presets_and_lanes() {
