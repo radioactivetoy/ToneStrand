@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.17 - 2026-12-03
 
 ### Added
 - **Snapshots in a preset opened from a slot or a file.** Clicking a snapshot there now shows it, with its blocks on or off and its knob values, so it can be edited. Nothing goes to the pedal; on the live preset a click still switches the pedal.
