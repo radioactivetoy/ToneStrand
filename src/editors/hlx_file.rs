@@ -10,6 +10,63 @@ struct HlxDrag {
     dsp: String,
     key: String,
 }
+/// A JSON value of an .hlx block as the editors' value type, following the parameter's kind when it is known.
+fn msg_value(v: &serde_json::Value, value_type: Option<i64>) -> Option<Value> {
+    match (v, value_type) {
+        (serde_json::Value::Bool(x), _) => Some(Value::Bool(*x)),
+        (serde_json::Value::Number(x), Some(2)) => Some(Value::Bool(x.as_f64().unwrap_or(0.0) != 0.0)),
+        (serde_json::Value::Number(x), Some(0)) => Some(Value::int(x.as_f64().unwrap_or(0.0).round() as i64)),
+        (serde_json::Value::Number(x), Some(1)) => Some(Value::F64(x.as_f64().unwrap_or(0.0))),
+        (serde_json::Value::Number(x), _) if x.is_i64() || x.is_u64() => Some(Value::int(x.as_i64().unwrap_or(0))),
+        (serde_json::Value::Number(x), _) => Some(Value::F64(x.as_f64().unwrap_or(0.0))),
+        _ => None,
+    }
+}
+
+fn json_value(v: &Value) -> serde_json::Value {
+    match v {
+        Value::Bool(x) => serde_json::Value::Bool(*x),
+        Value::Int(i, _) => serde_json::json!(i),
+        other => serde_json::json!(other.as_f64().unwrap_or(0.0)),
+    }
+}
+
+/// An .hlx block under the Focus pad. The pad counts parameters as the pedal does; `params` (id, kind, default, in that order)
+/// gives the file's name for each.
+struct HlxTarget<'a> {
+    json: &'a mut serde_json::Value,
+    block: &'a hlx::HlxBlock,
+    params: &'a [(String, i64, f64)],
+}
+
+impl focus_pad::PadTarget for HlxTarget<'_> {
+    fn values(&self) -> Vec<Value> {
+        let obj = hlx::block(self.json, self.block);
+        self.params
+            .iter()
+            .map(|(id, kind, default)| {
+                obj.and_then(|o| o.get(id)).and_then(|v| msg_value(v, Some(*kind))).unwrap_or_else(|| match kind {
+                    2 => Value::Bool(*default != 0.0),
+                    0 => Value::int(default.round() as i64),
+                    _ => Value::F64(*default),
+                })
+            })
+            .collect()
+    }
+
+    fn set(&mut self, index: usize, value: Value) {
+        let Some((id, ..)) = self.params.get(index) else { return };
+        // Only a knob the file has: the pad never adds one.
+        if let Some(v) = hlx::block_mut(self.json, self.block).and_then(|o| o.get_mut(id)) {
+            *v = json_value(&value);
+        }
+    }
+
+    fn command(&self, _: usize, _: Value) -> Option<crate::device::Cmd> {
+        None
+    }
+}
+
 /// The menu that puts a knob on a controller: snapshots, an expression pedal,
 /// a footswitch or MIDI CC, with its low and high ends.
 fn assign_menu(ui: &mut egui::Ui, json: &mut serde_json::Value, b: &hlx::HlxBlock, knob: &str, meta: Option<&Param>, dirty: &mut bool) {
@@ -681,6 +738,13 @@ pub fn hlx_editor(
     let mut removed = false;
     let mut switched = false;
     let fam = snapshots::family(json);
+    // Focus tones for this effect, and the file's names for the pad's parameter numbers.
+    let focus = cat.filter(|_| b.key.starts_with("block")).and_then(|c| {
+        let number = c.number_for_hlx(&b.model, is_stereo)?;
+        let symbol = c.symbol(number)?.to_owned();
+        let model = focus_pad::model_for(&symbol)?;
+        Some((symbol, model, c.default_values(number)))
+    });
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
             let kind = crate::icons::kind_label(&cname, hlx::block(json, &b).and_then(|o| o.get("@cab")).is_some());
@@ -717,6 +781,12 @@ pub fn hlx_editor(
                         ..Default::default()
                     });
                 }
+                if let Some((symbol, ..)) = &focus {
+                    let on = focus_pad::in_focus(symbol);
+                    if super::switch_button(ui, "Focus", on) {
+                        focus_pad::set_focus(symbol, !on);
+                    }
+                }
             });
         });
         if removed {
@@ -731,23 +801,53 @@ pub fn hlx_editor(
             .and_then(|m| m.as_str())
             .map(str::to_owned);
         let has_photo = |s: &str| crate::modelinfo::photo(ui.ctx(), s).is_some();
+        let focus = focus.as_ref().filter(|(symbol, ..)| focus_pad::in_focus(symbol));
         let side = (has_photo(&b.model) || cab_sym.as_deref().is_some_and(has_photo)) && ui.available_width() > 700.0;
         let full = ui.available_width();
         let paired = cab_sym.is_some();
-        let body_h = super::BODY_H;
-        let total_h = if paired { 2.0 * body_h + 13.0 } else { body_h };
+        // In Focus the pad takes the photo's place, and the effect's part of the panel grows to hold it.
+        let touch = theme::touch();
+        let pad = focus_pad::pad_size(full, ui.ctx().screen_rect().height(), touch);
+        let body_h = if focus.is_some() { focus_pad::panel_height(pad, touch) } else { super::BODY_H };
+        let total_h = if paired { body_h + super::BODY_H + 13.0 } else { body_h };
+        let left_w = if focus.is_some() { pad.x } else { SIDE_W };
+        // One pad memory per file, block and snapshot, so Revert never carries values from one to another.
+        let pad_id = focus.map(|(symbol, ..)| {
+            let name = json.pointer("/data/meta/name").and_then(|v| v.as_str()).unwrap_or_default();
+            egui::Id::new(("focus-pad-hlx", name, &b.dsp, &b.key, symbol, snapshots::current(json)))
+        });
         let x0 = ui.cursor().left();
         let mut line_y: Option<f32> = None;
         ui.horizontal_top(|ui| {
             ui.set_min_height(total_h);
-            if side {
+            if side || focus.is_some() {
                 ui.vertical(|ui| {
-                    ui.set_width(SIDE_W);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    crate::modelinfo::photo_tile(ui, Some(&b.model), SIDE_W, body_h);
+                    ui.set_width(left_w);
+                    if let (Some((symbol, model, params)), Some(id)) = (focus, pad_id) {
+                        let mut target = HlxTarget { json: &mut *json, block: &b, params };
+                        let before = focus_pad::PadTarget::values(&target);
+                        // A file has nothing to send: the window's undo covers the pad too.
+                        let mut cmds = Vec::new();
+                        focus_pad::focus_pad(ui, &mut target, id, false, &mut cmds, &mut *dirty, symbol, model, pad);
+                        let after = focus_pad::PadTarget::values(&target);
+                        // Snapshots keep what the pad moved, just as for a knob turned by hand.
+                        for ((old, new), (knob, ..)) in before.iter().zip(&after).zip(params) {
+                            if old != new {
+                                snapshots::knob_moved(json, &b, knob, &json_value(old));
+                            }
+                        }
+                        if paired {
+                            ui.add_space(13.0);
+                        }
+                    } else {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        crate::modelinfo::photo_tile(ui, Some(&b.model), SIDE_W, body_h);
+                        if paired {
+                            ui.add_space(13.0);
+                        }
+                    }
                     if paired {
-                        ui.add_space(13.0);
-                        crate::modelinfo::photo_tile(ui, cab_sym.as_deref(), SIDE_W, body_h);
+                        crate::modelinfo::photo_tile(ui, cab_sym.as_deref(), SIDE_W, super::BODY_H);
                     }
                 });
                 ui.add_space(10.0);
@@ -755,7 +855,7 @@ pub fn hlx_editor(
                 ui.painter().rect_filled(r, CornerRadius::ZERO, line());
                 ui.add_space(10.0);
             }
-            let rest = if side { full - SIDE_W - 21.0 } else { full };
+            let rest = if side || focus.is_some() { full - left_w - 21.0 } else { full };
             ui.vertical(|ui| {
                 ui.set_max_width(rest);
                 ui.set_min_width(rest.min(200.0));
@@ -835,39 +935,53 @@ pub fn hlx_editor(
                 };
                 let keys: Vec<String> = hlx::block(json, &b).map(|o| ordered_keys(o, info.as_ref())).unwrap_or_default();
                 let mut moved: Option<(String, serde_json::Value)> = None;
-                let to_msg_val = |v: &serde_json::Value, meta: Option<&Param>| -> Option<Value> {
-                    match (v, meta.map(|m| m.value_type)) {
-                        (serde_json::Value::Bool(x), _) => Some(Value::Bool(*x)),
-                        (serde_json::Value::Number(x), Some(2)) => Some(Value::Bool(x.as_f64().unwrap_or(0.0) != 0.0)),
-                        (serde_json::Value::Number(x), Some(0)) => Some(Value::int(x.as_f64().unwrap_or(0.0).round() as i64)),
-                        (serde_json::Value::Number(x), Some(1)) => Some(Value::F64(x.as_f64().unwrap_or(0.0))),
-                        (serde_json::Value::Number(x), _) if x.is_i64() || x.is_u64() => Some(Value::int(x.as_i64().unwrap_or(0))),
-                        (serde_json::Value::Number(x), _) => Some(Value::F64(x.as_f64().unwrap_or(0.0))),
-                        _ => None,
-                    }
-                };
+                let to_msg_val = |v: &serde_json::Value, meta: Option<&Param>| msg_value(v, meta.map(|m| m.value_type));
                 let per_row = ((ui.available_width() + 6.0) / 116.0).floor().max(1.0) as usize;
-                for (row_no, row) in keys.chunks(per_row).enumerate() {
+                // In Focus the knobs the pad moves come first, the rest after them (dimmed), and a knob changed since the first pad
+                // gesture gets a dot.
+                let mut moved_ids: Vec<&str> = Vec::new();
+                let mut changed_ids: Vec<&str> = Vec::new();
+                if let (Some((_, model, params)), Some(id)) = (focus, pad_id) {
+                    let knobs = focus_pad::knobs_for(ui.ctx(), id, model);
+                    let values = focus_pad::PadTarget::values(&HlxTarget { json: &mut *json, block: &b, params });
+                    for k in focus_pad::knob_order(values.len(), &knobs.moved, &knobs.originals, &values) {
+                        let Some((knob, ..)) = params.get(k.index) else { continue };
+                        if k.moved {
+                            moved_ids.push(knob);
+                        }
+                        if k.changed {
+                            changed_ids.push(knob);
+                        }
+                    }
+                }
+                let (first, rest_keys): (Vec<&String>, Vec<&String>) =
+                    keys.iter().partition(|k| moved_ids.is_empty() || moved_ids.contains(&k.as_str()));
+                let rows = first.chunks(per_row).map(|r| (false, r)).chain(rest_keys.chunks(per_row).map(|r| (true, r)));
+                let mut dim_titled = false;
+                for (row_no, (dim, row)) in rows.enumerate() {
                     if row_no > 0 {
                         ui.add_space(ROW_GAP);
                     }
+                    if dim && !dim_titled {
+                        dim_titled = true;
+                        ui.label(RichText::new("Not moved by Focus").small().color(muted()));
+                    }
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(6.0, 12.0);
-                        for k in row.iter() {
+                        for &k in row.iter() {
                             let meta = info.as_ref().and_then(|i| i.params.iter().find(|p| &p.id == k)).cloned();
                             let label = meta.as_ref().map(|m| m.name.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| k.clone());
-                            ui.vertical(|ui| {
+                            let cell = ui.vertical(|ui| {
                                 ui.set_width(104.0);
+                                if dim {
+                                    ui.set_opacity(0.55);
+                                }
                                 let Some(v) = hlx::block_mut(json, &b).and_then(|o| o.get_mut(k)) else { return };
                                 match to_msg_val(v, meta.as_ref()) {
                                     Some(val) => {
                                         if let (Some(nv), _) = param_cell(ui, &label, meta.as_ref(), &val) {
                                             let old = v.clone();
-                                            *v = match nv {
-                                                Value::Bool(x) => serde_json::Value::Bool(x),
-                                                Value::Int(i, _) => serde_json::json!(i),
-                                                other => serde_json::json!(other.as_f64().unwrap_or(0.0)),
-                                            };
+                                            *v = json_value(&nv);
                                             *dirty = true;
                                             moved = Some((k.clone(), old));
                                         }
@@ -885,6 +999,10 @@ pub fn hlx_editor(
                                     }
                                 }
                             });
+                            if changed_ids.contains(&k.as_str()) {
+                                let at = cell.response.rect.left_top() + Vec2::new(4.0, 7.0);
+                                ui.painter().circle_filled(at, 3.0, accent());
+                            }
                         }
                     });
                 }
@@ -993,5 +1111,32 @@ pub fn hlx_editor(
     });
     if switched {
         snapshots::block_switched(json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::focus_pad::PadTarget;
+    use super::*;
+
+    #[test]
+    fn the_focus_pad_reads_and_writes_a_file_block_by_the_pedals_numbers() {
+        let mut json =
+            serde_json::json!({"data": {"tone": {"dsp0": {"block0": {"@model": "HD2_AmpX", "Drive": 0.5, "Bright": true, "Mode": 2}}}}});
+        let block = hlx::blocks(&json).remove(0);
+        let params = [("Drive".to_owned(), 1, 0.2), ("Bright".to_owned(), 2, 0.0), ("Mode".to_owned(), 0, 0.0), ("Sag".to_owned(), 1, 0.4)];
+        let mut t = HlxTarget { json: &mut json, block: &block, params: &params };
+        assert_eq!(t.values(), vec![Value::F64(0.5), Value::Bool(true), Value::int(2), Value::F64(0.4)]);
+        t.set(0, Value::F32(0.75));
+        t.set(1, Value::Bool(false));
+        t.set(2, Value::int(3));
+        // A parameter the file does not have is not added, and a number past the list changes nothing.
+        t.set(3, Value::F32(0.9));
+        t.set(9, Value::F32(0.9));
+        let obj = hlx::block(&json, &block).unwrap();
+        assert_eq!(obj.get("Drive"), Some(&serde_json::json!(0.75)));
+        assert_eq!(obj.get("Bright"), Some(&serde_json::json!(false)));
+        assert_eq!(obj.get("Mode"), Some(&serde_json::json!(3)));
+        assert_eq!(obj.get("Sag"), None);
     }
 }

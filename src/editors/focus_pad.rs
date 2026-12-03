@@ -330,13 +330,41 @@ fn preview_at() -> Option<(f64, f64)> {
 
 // ---------------------------------------------------------------- the widget
 
-fn pad_id(s: &SlotView, symbol: &str) -> egui::Id {
+/// The block a pad steers: a pedal preset's or an .hlx file's. Values are indexed as the pedal indexes a block's parameters.
+pub(super) trait PadTarget {
+    fn values(&self) -> Vec<Value>;
+    fn set(&mut self, index: usize, value: Value);
+    /// The command that sends this value to the pedal (none for a file).
+    fn command(&self, index: usize, value: Value) -> Option<Cmd>;
+}
+
+/// A block of a pedal preset.
+pub(super) struct DeviceTarget<'a> {
+    pub preset: &'a mut DevicePreset,
+    pub slot: &'a SlotView,
+}
+
+impl PadTarget for DeviceTarget<'_> {
+    fn values(&self) -> Vec<Value> {
+        self.preset.slots().get(self.slot.global).map(|x| x.values.clone()).unwrap_or_else(|| self.slot.values.clone())
+    }
+
+    fn set(&mut self, index: usize, value: Value) {
+        self.preset.set_value(self.slot.path, self.slot.position, index, value);
+    }
+
+    fn command(&self, index: usize, value: Value) -> Option<Cmd> {
+        Some(Cmd::SetParam { block: self.slot.wire_block(), path: 0, index: index as i64, value })
+    }
+}
+
+pub(super) fn pad_id(s: &SlotView, symbol: &str) -> egui::Id {
     egui::Id::new(("focus-pad", s.path, s.position, symbol))
 }
 
 /// What the knob grid beside the pad needs: the knobs the pad moves and the values before its first gesture.
-pub(super) fn knobs_for(ctx: &egui::Context, s: &SlotView, symbol: &str, model: &FocusModel) -> super::FocusKnobs {
-    let st: PadState = ctx.data(|d| d.get_temp(pad_id(s, symbol))).unwrap_or_default();
+pub(super) fn knobs_for(ctx: &egui::Context, id: egui::Id, model: &FocusModel) -> super::FocusKnobs {
+    let st: PadState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     super::FocusKnobs { moved: model.params.iter().map(|p| p.index).collect(), originals: st.originals }
 }
 
@@ -530,12 +558,8 @@ pub fn gesture_active() -> bool {
     GESTURE_ACTIVE.swap(false, Ordering::Relaxed)
 }
 
-fn current_values(preset: &DevicePreset, s: &SlotView) -> Vec<Value> {
-    preset.slots().get(s.global).map(|x| x.values.clone()).unwrap_or_else(|| s.values.clone())
-}
-
-fn write(preset: &mut DevicePreset, s: &SlotView, st: &mut PadState, live: bool, dirty: &mut bool, index: usize, v: Value) {
-    preset.set_value(s.path, s.position, index, v.clone());
+fn write(t: &mut dyn PadTarget, st: &mut PadState, live: bool, dirty: &mut bool, index: usize, v: Value) {
+    t.set(index, v.clone());
     *dirty = true;
     if live {
         st.pending.insert(index, v);
@@ -543,18 +567,17 @@ fn write(preset: &mut DevicePreset, s: &SlotView, st: &mut PadState, live: bool,
 }
 
 /// Write these values (where they differ from the block's).
-fn write_values(preset: &mut DevicePreset, s: &SlotView, st: &mut PadState, live: bool, dirty: &mut bool, vals: Vals) {
-    let cur = current_values(preset, s);
+fn write_values(t: &mut dyn PadTarget, st: &mut PadState, live: bool, dirty: &mut bool, vals: Vals) {
+    let cur = t.values();
     for (index, v) in vals {
         if cur.get(index).is_some_and(|c| !same(c, &v)) {
-            write(preset, s, st, live, dirty, index, v);
+            write(t, st, live, dirty, index, v);
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn apply_at(preset: &mut DevicePreset, s: &SlotView, st: &mut PadState, model: &FocusModel, live: bool, dirty: &mut bool, x: f64, y: f64) {
-    let cur = current_values(preset, s);
+fn apply_at(t: &mut dyn PadTarget, st: &mut PadState, model: &FocusModel, live: bool, dirty: &mut bool, x: f64, y: f64) {
+    let cur = t.values();
     if st.originals.is_empty() {
         st.originals = focus_values(model, &cur);
     }
@@ -562,13 +585,13 @@ fn apply_at(preset: &mut DevicePreset, s: &SlotView, st: &mut PadState, model: &
         let Some(old) = cur.get(index) else { continue };
         let new = to_value(old, fv);
         if !same(old, &new) {
-            write(preset, s, st, live, dirty, index, new);
+            write(t, st, live, dirty, index, new);
         }
     }
     st.pos = Some((x, y));
     st.solid = true;
     st.located = Some(Located { x, y, error: 0.0 });
-    st.seen = focus_values(model, &current_values(preset, s)).iter().map(|(i, v)| (*i, num(v))).collect();
+    st.seen = focus_values(model, &t.values()).iter().map(|(i, v)| (*i, num(v))).collect();
 }
 
 /// Look where the block's current values sit on the pad (when they changed since the last look).
@@ -593,23 +616,22 @@ fn ghost_at() -> Option<(f64, f64)> {
     Some((x.trim().parse::<f64>().ok()?.clamp(-1.0, 1.0), y.trim().parse::<f64>().ok()?.clamp(-1.0, 1.0)))
 }
 
-/// The pad, its tone name and its buttons. Writes into the preset (so the knobs drawn after it show the change in the same frame)
+/// The pad, its tone name and its buttons. Writes into the block (so the knobs drawn after it show the change in the same frame)
 /// and, on the live preset, sends the changed parameters in paced batches. Nothing is written until the person clicks or drags on
 /// the pad or presses a button.
 #[allow(clippy::too_many_arguments)]
 pub fn focus_pad(
     ui: &mut egui::Ui,
-    preset: &mut DevicePreset,
+    t: &mut dyn PadTarget,
+    id: egui::Id,
     live: bool,
     cmds: &mut Vec<Cmd>,
     dirty: &mut bool,
-    s: &SlotView,
     symbol: &str,
     model: &FocusModel,
     size: Vec2,
 ) {
     let look = Look::new(theme::touch());
-    let id = pad_id(s, symbol);
     let mut st: PadState = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let mut input = Input::default();
     let mut preview = None;
@@ -618,15 +640,15 @@ pub fn focus_pad(
         // Pictures only (environment variables): a puck placed on the first frame, or values written as if saved from the pad.
         preview = preview_at();
         if let Some((x, y)) = ghost_at().filter(|_| preview.is_none()) {
-            let cur = current_values(preset, s);
+            let cur = t.values();
             for (index, fv) in model.evaluate(x, y) {
                 if let Some(old) = cur.get(index) {
-                    preset.set_value(s.path, s.position, index, to_value(old, fv));
+                    t.set(index, to_value(old, fv));
                 }
             }
         }
     }
-    relocate(&mut st, model, &current_values(preset, s));
+    relocate(&mut st, model, &t.values());
 
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -649,7 +671,7 @@ pub fn focus_pad(
         // The caption (the centre tone's name), the readout, then the buttons (their gestures count this frame too).
         let (crect, _) = ui.allocate_exact_size(Vec2::new(size.x, look.row_h), Sense::hover());
         let (srect, _) = ui.allocate_exact_size(Vec2::new(size.x, look.row_h), Sense::hover());
-        let now_vals = focus_values(model, &current_values(preset, s));
+        let now_vals = focus_values(model, &t.values());
         ui.horizontal(|ui| {
             let button = |ui: &mut egui::Ui, text: &str, enabled: bool| {
                 ui.add_enabled(
@@ -684,18 +706,18 @@ pub fn focus_pad(
                     st.last_sent.clear();
                     st.drag_before = Some(now_vals.clone());
                 }
-                apply_at(preset, s, &mut st, model, live, dirty, x, y);
+                apply_at(t, &mut st, model, live, dirty, x, y);
             }
             Some(Gesture::Jump(x, y)) => {
-                apply_at(preset, s, &mut st, model, live, dirty, x, y);
-                let after = focus_values(model, &current_values(preset, s));
+                apply_at(t, &mut st, model, live, dirty, x, y);
+                let after = focus_values(model, &t.values());
                 st.history.push(Step { before: now_vals.clone(), after });
                 ended = true;
             }
             Some(Gesture::Revert) => {
                 let originals = st.originals.clone();
-                write_values(preset, s, &mut st, live, dirty, originals);
-                let after = focus_values(model, &current_values(preset, s));
+                write_values(t, &mut st, live, dirty, originals);
+                let after = focus_values(model, &t.values());
                 st.history.push(Step { before: now_vals.clone(), after });
                 st.solid = false;
                 st.seen.clear();
@@ -703,7 +725,7 @@ pub fn focus_pad(
             }
             Some(Gesture::Undo) => {
                 if let Some(v) = st.history.undo() {
-                    write_values(preset, s, &mut st, live, dirty, v);
+                    write_values(t, &mut st, live, dirty, v);
                 }
                 st.solid = false;
                 st.seen.clear();
@@ -711,7 +733,7 @@ pub fn focus_pad(
             }
             Some(Gesture::Redo) => {
                 if let Some(v) = st.history.redo() {
-                    write_values(preset, s, &mut st, live, dirty, v);
+                    write_values(t, &mut st, live, dirty, v);
                 }
                 st.solid = false;
                 st.seen.clear();
@@ -723,11 +745,11 @@ pub fn focus_pad(
         // A drag is one step: from where it began to where it ended.
         if matches!(gesture, Some(Gesture::Release)) || (st.drag_before.is_some() && !resp.dragged()) {
             if let Some(before) = st.drag_before.take() {
-                let after = focus_values(model, &current_values(preset, s));
+                let after = focus_values(model, &t.values());
                 st.history.push(Step { before, after });
             }
         }
-        relocate(&mut st, model, &current_values(preset, s));
+        relocate(&mut st, model, &t.values());
 
         // Live sending: newest value per parameter, at most every FLUSH_STEP while dragging, everything at the end.
         if live && !st.pending.is_empty() {
@@ -739,7 +761,7 @@ pub fn focus_pad(
                         model.params.iter().find(|p| p.index == index).map_or(1.0, |p| if p.max > p.min { p.max - p.min } else { 1.0 });
                     if worth_sending(st.last_sent.get(&index), &value, range, ended) {
                         st.last_sent.insert(index, value.clone());
-                        cmds.push(Cmd::SetParam { block: s.wire_block(), path: 0, index: index as i64, value });
+                        cmds.extend(t.command(index, value));
                     } else {
                         // Not worth a round trip yet: keep it for the next flush (and the end of the gesture sends it).
                         st.pending.insert(index, value);

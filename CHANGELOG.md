@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-beta.16 - 2026-12-03
+
+### Added
+- **Focus in the `.hlx` file editor.** Effects that have Focus tones get the same button and pad as on a pedal preset. Knobs the pad moves are kept in the current snapshot, like knobs turned by hand, and undo (Ctrl+Z) covers each move.
+
 ## 1.0.0-beta.15 - 2026-12-03
 
 ### Added

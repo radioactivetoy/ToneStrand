@@ -21,8 +21,8 @@ gave it (about a thousand parameters across the effects, for example a Hiwatt's 
    tap within a short distance of a ring (the middle or a corner) lands exactly on that tone.
 3. The line under the pad names the tone that counts most at the puck, with its share. "Centre: ..." names the middle tone.
 4. **Centre** puts the puck in the middle. **Revert** goes back to how the effect was before your first move in this session.
-5. **Undo** and **Redo** appear on the pad for the preset loaded on the pedal (it has no undo of its own). On a preset file or a
-   preset read from a slot, one drag, tap, Centre or Revert is one step of the normal undo (Ctrl+Z / Y, the undo buttons).
+5. **Undo** and **Redo** appear on the pad for the preset loaded on the pedal (it has no undo of its own). On a preset file (`.hlx`
+   included) or a preset read from a slot, one drag, tap, Centre or Revert is one step of the normal undo (Ctrl+Z / Y, the undo buttons).
 
 ### What the pad shows when you have not touched it
 
@@ -60,7 +60,8 @@ shows around a fingertip, and names fade farther from the puck. The pad is as ta
 - On the loaded preset the pad sends its changes in small batches (about every 50 ms, newest value only, tiny moves skipped), so a very
   fast drag can lag behind the pointer a little; the final value is always sent when you let go.
 - Switches and choices that snap (on/off, note sync...) change on the pedal when you release the pad, not during the drag.
-- Focus is in the editor for pedal presets (live or in a file), not in the `.hlx` file editor yet.
+- In a `.hlx` file nothing is sent to the pedal, so you hear the change only after sending the preset. In a file with several
+  snapshots, the knobs the pad moves come under snapshot control, as when you turn them by hand.
 - Checked on an HX Stomp. The other units share the effects but have not been tried; the Android app has not been tried on a tablet.
 
 ## For developers

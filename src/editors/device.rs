@@ -678,7 +678,9 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
         let mut content = |ui: &mut egui::Ui, left: bool| {
             if left {
                 if let (Some(sy), Some(model)) = (sym.as_deref(), focus_model) {
-                    focus_pad::focus_pad(ui, &mut *preset, live, &mut *cmds, &mut *dirty, &s, sy, model, pad);
+                    let mut target = focus_pad::DeviceTarget { preset: &mut *preset, slot: &s };
+                    let id = focus_pad::pad_id(&s, sy);
+                    focus_pad::focus_pad(ui, &mut target, id, live, &mut *cmds, &mut *dirty, sy, model, pad);
                 }
                 return;
             }
@@ -716,7 +718,7 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
                 ui.add_space(4.0);
             }
             let focus_knobs = match (focus_on, sym.as_deref(), focus_model) {
-                (true, Some(sy), Some(model)) => Some(focus_pad::knobs_for(ui.ctx(), &s, sy, model)),
+                (true, Some(sy), Some(model)) => Some(focus_pad::knobs_for(ui.ctx(), focus_pad::pad_id(&s, sy), model)),
                 _ => None,
             };
             knob_grid(
