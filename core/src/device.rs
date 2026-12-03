@@ -204,6 +204,13 @@ pub enum Cmd {
         cab: bool,
         index: i64,
     },
+    /// Put several knobs of a block on snapshots at once (Focus). The window has made the same change to its
+    /// copy, so no fresh copy is sent back: one would put the knobs back mid-drag.
+    SnapshotKnobs {
+        block: i64,
+        controller: i64,
+        indices: Vec<i64>,
+    },
     ControllerBound {
         max: bool,
         block: i64,
@@ -1033,6 +1040,12 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
                     s.assign_controller(block, cab, index, controller, cc).map_err(|e| e.to_string())?;
                     read_live(s, send)?;
                     send(Event::Done("Controller assigned".into()));
+                }
+                Cmd::SnapshotKnobs { block, controller, indices } => {
+                    for index in indices {
+                        s.assign_controller(block, false, index, controller, 4).map_err(|e| e.to_string())?;
+                    }
+                    send(Event::Done("Knobs put on snapshots".into()));
                 }
                 Cmd::UnassignController { block, cab, index } => {
                     s.unassign_controller(block, cab, index).map_err(|e| e.to_string())?;

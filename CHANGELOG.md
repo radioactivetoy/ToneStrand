@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Snapshots in a preset opened from a slot or a file.** Clicking a snapshot there now shows it, with its blocks on or off and its knob values, so it can be edited. Nothing goes to the pedal; on the live preset a click still switches the pedal.
+
+### Changed
+- **Focus keeps each snapshot's sound.** On a pedal preset, the knobs the pad moves are put on snapshots, so a click or drag changes the current snapshot only, as in the `.hlx` editor.
+
+### Fixed
+- Focus on a pedal preset: the puck, Revert and Undo belong to one snapshot, so they no longer carry one snapshot's values into another.
+- A knob that is on snapshots or a footswitch, turned in a pedal preset opened from a file or slot, is kept in the current snapshot.
+
 ## 1.0.0-beta.16 - 2026-12-03
 
 ### Added

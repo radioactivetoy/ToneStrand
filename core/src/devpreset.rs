@@ -501,6 +501,113 @@ impl DevicePreset {
         true
     }
 
+    /// Put a knob (not the paired cab's) on snapshots, every snapshot keeping the value it has now, so a change
+    /// made next belongs to the current one alone. False when there is nothing to do: one snapshot only, the
+    /// knob is on a controller already, or the preset has no room for another assignment.
+    pub fn put_on_snapshots(&mut self, wire: i64, index: usize, min: Value, max: Value) -> bool {
+        let snapshots = self.snapshot_names().len();
+        let mut list = self.controllers();
+        let taken = list.iter().any(|c| c.kind == 0 && c.wire == wire && c.index == index && !c.cab);
+        let Some(now) = self.knob_value(wire, index, false) else { return false };
+        if snapshots < 2 || taken || list.len() >= MAX_ASSIGNMENTS {
+            return false;
+        }
+        let fam = crate::snapshots::family_of_device(self.guess_device());
+        let mut new = Ctl::knob(fam.snapshots_ctrl, wire, index);
+        (new.min, new.max, new.cc, new.snaps) = (min, max, 4, vec![Some((false, now)); snapshots]);
+        // The pedal's order: by controller, then slot, then knob.
+        let at = list.iter().position(|c| (c.controller, c.wire, c.index) > (new.controller, wire, index)).unwrap_or(list.len());
+        list.insert(at, new);
+        self.set_controllers(&list);
+        true
+    }
+
+    /// A knob a controller drives also has a value in each snapshot: keep the current one's up to date, so
+    /// switching away and back shows what was set.
+    fn keep_in_snapshot(&mut self, path: i64, position: usize, cab: bool, index: usize, value: &Value) {
+        let wire = 20 * path + position as i64;
+        let orders: Vec<i64> = self
+            .controllers_raw()
+            .filter_map(|e| {
+                let inner = e.get(1)?;
+                let target = inner.get(6)?;
+                let int = |v: Option<&Value>| v.and_then(Value::as_i64);
+                let ours = int(inner.get(4)) == Some(0)
+                    && int(inner.get(5)) == Some(wire)
+                    && int(target.get(29)) == Some(index as i64)
+                    && (int(target.get(28)).unwrap_or(0) != 0) == cab
+                    && !matches!(target.get(41), Some(Value::Bool(true)));
+                int(e.get(0)).filter(|_| ours)
+            })
+            .collect();
+        if orders.is_empty() {
+            return;
+        }
+        let cur = self.current_snapshot();
+        let Some(Value::Array(snaps, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) else { return };
+        let Some(Value::Array(records, _)) = snaps.get_mut(cur).and_then(|s| s.get_mut(2)) else { return };
+        for rec in records.iter_mut() {
+            let Value::Array(items, _) = rec else { continue };
+            if !items.get(1).and_then(Value::as_i64).is_some_and(|t| orders.contains(&t)) {
+                continue;
+            }
+            if let Some(v) = items.get_mut(2).filter(|v| **v != Value::Nil) {
+                *v = value.clone();
+            }
+        }
+    }
+
+    /// The records of the controller table (tone key 4).
+    fn controllers_raw(&self) -> impl Iterator<Item = &Value> {
+        self.tone.get(4).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_array).flatten()
+    }
+
+    /// Show another snapshot of a document that is not on the pedal: its blocks' on/off, the values of knobs
+    /// on snapshots and footswitches, and its own Command Center values. Knobs on an expression pedal or MIDI
+    /// follow the controller, so they stay. The tempo stays too.
+    pub fn show_snapshot(&mut self, index: usize) -> bool {
+        if index >= self.snapshot_names().len() {
+            return false;
+        }
+        let Some(cur) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, 6]) else { return false };
+        *cur = Value::int(index as i64);
+        let slots = self.slots();
+        for s in &slots {
+            // A merge's entry is unused (it is always on).
+            if !matches!(s.kind, Kind::Block | Kind::Split) {
+                continue;
+            }
+            let wire = (20 * s.path + s.position as i64).max(0) as usize;
+            if let Some(on) = self.snapshot_enabled(index, wire) {
+                self.set_enabled(s.path, s.position, on);
+            }
+        }
+        let fam = crate::snapshots::family_of_device(self.guess_device());
+        for c in self.controllers() {
+            let recalled = c.controller == fam.snapshots_ctrl || (fam.fs_first..fam.fs_first + fam.fs_count).contains(&c.controller);
+            let trails = matches!(c.raw.get(6).and_then(|t| t.get(41)), Some(Value::Bool(true)));
+            if c.kind != 0 || trails || !recalled {
+                continue;
+            }
+            let Some((_, value)) = c.snaps.get(index).cloned().flatten() else { continue };
+            let Some(s) = slots.iter().find(|s| 20 * s.path + s.position as i64 == c.wire) else { continue };
+            if value == Value::Nil {
+                continue;
+            }
+            if c.cab {
+                self.set_paired_value(s.path, s.position, c.index, value);
+            } else {
+                self.set_value(s.path, s.position, c.index, value);
+            }
+        }
+        for slot in 0..self.command_count() {
+            if let Some(args) = self.snapshot_command_args(index, slot) {
+                self.set_command_values(index, slot, &args);
+            }
+        }
+        true
+    }
+
     /// A block's on/off in one snapshot, if stored.
     pub fn snapshot_enabled(&self, snapshot: usize, wire: usize) -> Option<bool> {
         let snaps = self.tone.at(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS])?.as_array()?;
@@ -906,6 +1013,7 @@ impl DevicePreset {
 
     /// Replace one parameter value, keeping its type.
     pub fn set_value(&mut self, path: i64, position: usize, index: usize, value: Value) {
+        self.keep_in_snapshot(path, position, false, index, &value);
         let Some(body) = self.body_mut(path, position) else { return };
         let has_values = body.get(key::VALUES).is_some();
         let arr = if has_values { body.get_mut(key::VALUES) } else { body.get_mut(key::IO_VALUES) };
@@ -923,6 +1031,7 @@ impl DevicePreset {
     }
 
     pub fn set_paired_value(&mut self, path: i64, position: usize, index: usize, value: Value) {
+        self.keep_in_snapshot(path, position, true, index, &value);
         let Some(body) = self.body_mut(path, position) else { return };
         if let Some(Value::Array(items, _)) = body.get_mut(key::PAIRED_VALUES).and_then(|a| a.get_mut(key::ARRAY_VALUES)) {
             if let Some(slot) = items.get_mut(index) {
@@ -973,6 +1082,9 @@ impl Ctl {
         }
     }
 }
+
+/// How many knob assignments a preset holds (each snapshot has this many value records).
+const MAX_ASSIGNMENTS: usize = 64;
 
 /// A footswitch record while sorting: (primary flag, kind order, ordinal) and the record.
 type FootswitchEntry = ((i64, i64, i64), Vec<(i64, Value)>);
@@ -2431,6 +2543,99 @@ mod snapshot_command_tests {
         // From a snapshot command to HX Preset, the record goes.
         d.set_command(7, 14, &[0]);
         assert_eq!(rows(&d, 2).iter().filter(|(h, _)| *h != 13).count(), 0);
+    }
+
+    /// Every real preset: showing each snapshot and coming back leaves the document as it was.
+    #[test]
+    fn showing_snapshots_and_coming_back_changes_nothing_in_real_presets() {
+        let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+        let mut differs = Vec::new();
+        let mut switched = 0;
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("hxpreset") {
+                continue;
+            }
+            let mut d = DevicePreset::parse(&std::fs::read(&path).unwrap()).unwrap();
+            let home = d.current_snapshot();
+            // Once to settle: a stored command row may differ from the snapshot's own.
+            assert!(d.show_snapshot(home));
+            let before = d.encode();
+            for i in (0..d.snapshot_names().len()).filter(|i| *i != home) {
+                assert!(d.show_snapshot(i));
+                switched += 1;
+            }
+            assert!(d.show_snapshot(home));
+            if d.encode() != before {
+                differs.push(path.display().to_string());
+            }
+        }
+        println!("switched {switched} times");
+        // A knob on snapshots: what is set on screen is still there after looking at another snapshot,
+        // and the other snapshot keeps its own value.
+        let mut kept = 0;
+        for e in std::fs::read_dir(std::env::var("HX_PRESETS_DIR").unwrap()).unwrap().flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(mut d) = DevicePreset::parse(&bytes) else { continue };
+            let fam = crate::snapshots::family_of_device(d.guess_device());
+            let home = d.current_snapshot();
+            let other = usize::from(home == 0);
+            let slots = d.slots();
+            for c in d.controllers().into_iter().filter(|c| c.controller == fam.snapshots_ctrl && c.kind == 0 && !c.cab) {
+                let Some(s) = slots.iter().find(|s| 20 * s.path + s.position as i64 == c.wire) else { continue };
+                if !matches!(s.values.get(c.index), Some(Value::F32(_))) {
+                    continue;
+                }
+                let value = |d: &DevicePreset| d.slots()[s.global].values[c.index].clone();
+                d.show_snapshot(other);
+                let theirs = value(&d);
+                d.show_snapshot(home);
+                d.set_value(s.path, s.position, c.index, Value::F32(0.123));
+                d.show_snapshot(other);
+                assert_eq!(value(&d), theirs);
+                d.show_snapshot(home);
+                assert_eq!(value(&d), Value::F32(0.123));
+                kept += 1;
+            }
+        }
+        println!("kept {kept} edited knobs");
+        assert!(kept > 0);
+        // Putting a free knob on snapshots: the others keep its old value, and the other assignments stay.
+        let mut added = 0;
+        for e in std::fs::read_dir(std::env::var("HX_PRESETS_DIR").unwrap()).unwrap().flatten() {
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(mut d) = DevicePreset::parse(&bytes) else { continue };
+            let home = d.current_snapshot();
+            let other = usize::from(home == 0);
+            d.show_snapshot(home);
+            let before = d.controllers();
+            let free = d.slots().into_iter().find_map(|s| {
+                let wire = 20 * s.path + s.position as i64;
+                (s.kind == Kind::Block && matches!(s.values.first(), Some(Value::F32(_))))
+                    .then_some((s, wire))
+                    .filter(|(_, w)| !before.iter().any(|c| c.wire == *w && c.index == 0))
+            });
+            let Some((s, wire)) = free else { continue };
+            let old = s.values[0].clone();
+            assert!(d.put_on_snapshots(wire, 0, Value::F32(0.0), Value::F32(1.0)));
+            assert!(!d.put_on_snapshots(wire, 0, Value::F32(0.0), Value::F32(1.0)), "once is enough");
+            d.set_value(s.path, s.position, 0, Value::F32(0.321));
+            let mut d = DevicePreset::parse(&d.encode_checked().unwrap()).unwrap();
+            let value = |d: &DevicePreset| d.slots()[s.global].values[0].clone();
+            d.show_snapshot(other);
+            assert_eq!(value(&d), old);
+            d.show_snapshot(home);
+            assert_eq!(value(&d), Value::F32(0.321));
+            let rest: Vec<_> = d.controllers().into_iter().filter(|c| !(c.wire == wire && c.index == 0 && c.kind == 0)).collect();
+            assert_eq!(rest.len(), before.len());
+            for (a, b) in rest.iter().zip(&before) {
+                assert_eq!((a.controller, a.wire, a.index, &a.snaps), (b.controller, b.wire, b.index, &b.snaps));
+            }
+            added += 1;
+        }
+        println!("added {added} assignments");
+        assert!(added > 0);
+        assert!(differs.is_empty(), "{differs:#?}");
     }
 
     /// Every real preset's records are already what the rules produce: nothing is rewritten.

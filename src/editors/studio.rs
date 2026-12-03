@@ -109,8 +109,8 @@ pub fn studio_strip_hlx(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: 
     }
 }
 
-/// The top bar's snapshot chips for a pedal preset: on the live preset a click
-/// switches the pedal; right-click renames it or copies another snapshot into it.
+/// The top bar's snapshot chips for a pedal preset: a click switches the pedal on the live
+/// preset, and only what is shown otherwise; right-click renames it or copies another snapshot into it.
 pub fn studio_strip_device(ui: &mut egui::Ui, preset: &mut DevicePreset, dirty: &mut bool, live: bool, cmds: &mut Vec<Cmd>) {
     let names = preset.snapshot_names();
     if names.is_empty() {
@@ -124,11 +124,15 @@ pub fn studio_strip_device(ui: &mut egui::Ui, preset: &mut DevicePreset, dirty: 
                 let tip = if live {
                     "Switch the pedal to this snapshot. Right-click to rename it or copy another snapshot into it."
                 } else {
-                    "Right-click to rename it or copy another snapshot into it."
+                    "Show and edit this snapshot (nothing goes to the pedal). Right-click to rename it or copy another snapshot into it."
                 };
                 let r = snap_chip(ui, i + 1, name, i == cur).on_hover_text(tip);
-                if live && r.clicked() && i != cur {
-                    cmds.push(Cmd::Snapshot(i as i64));
+                if r.clicked() && i != cur {
+                    if live {
+                        cmds.push(Cmd::Snapshot(i as i64));
+                    } else if preset.show_snapshot(i) {
+                        *dirty = true;
+                    }
                 }
                 r.context_menu(|ui| {
                     let mut n = name.clone();
@@ -151,6 +155,10 @@ pub fn studio_strip_device(ui: &mut egui::Ui, preset: &mut DevicePreset, dirty: 
                         let from = names.get(j).filter(|s| !s.trim().is_empty()).cloned().unwrap_or_else(|| format!("Snapshot {}", j + 1));
                         if ui.button(format!("{}: {from}", j + 1)).clicked() {
                             if preset.copy_snapshot_states(j, i) {
+                                // Copied onto the snapshot on screen: show what it holds now.
+                                if !live && i == cur {
+                                    preset.show_snapshot(i);
+                                }
                                 *dirty = true;
                             }
                             // On the live preset the pedal does the copy (its own copy and paste), keeping this name.

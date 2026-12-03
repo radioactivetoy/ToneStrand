@@ -62,6 +62,9 @@ shows around a fingertip, and names fade farther from the puck. The pad is as ta
 - Switches and choices that snap (on/off, note sync...) change on the pedal when you release the pad, not during the drag.
 - In a `.hlx` file nothing is sent to the pedal, so you hear the change only after sending the preset. In a file with several
   snapshots, the knobs the pad moves come under snapshot control, as when you turn them by hand.
+- On a pedal preset with several snapshots, the knobs the pad moves are put on snapshots first, so what it sets belongs
+  to the current snapshot and the others keep their values. These take some of the preset's controller assignments; one
+  can be taken off again in the Controllers card. The puck, Revert and Undo belong to the snapshot they were used in.
 - Checked on an HX Stomp. The other units share the effects but have not been tried; the Android app has not been tried on a tablet.
 
 ## For developers

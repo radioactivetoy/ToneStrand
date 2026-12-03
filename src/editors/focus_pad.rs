@@ -336,6 +336,15 @@ pub(super) trait PadTarget {
     fn set(&mut self, index: usize, value: Value);
     /// The command that sends this value to the pedal (none for a file).
     fn command(&self, index: usize, value: Value) -> Option<Cmd>;
+    /// Called before the pad changes a knob: put it on snapshots, so the change is the current snapshot's
+    /// alone. True when it was newly put there. (An .hlx file does this after the change, in its editor.)
+    fn put_on_snapshots(&mut self, _index: usize, _min: f64, _max: f64) -> bool {
+        false
+    }
+    /// The command that does the same on the pedal.
+    fn snapshots_command(&self, _indices: Vec<i64>) -> Option<Cmd> {
+        None
+    }
 }
 
 /// A block of a pedal preset.
@@ -356,10 +365,22 @@ impl PadTarget for DeviceTarget<'_> {
     fn command(&self, index: usize, value: Value) -> Option<Cmd> {
         Some(Cmd::SetParam { block: self.slot.wire_block(), path: 0, index: index as i64, value })
     }
+
+    fn put_on_snapshots(&mut self, index: usize, min: f64, max: f64) -> bool {
+        let Some(old) = self.values().get(index).cloned() else { return false };
+        let bound = |x: f64| to_value(&old, FocusValue::Float(x));
+        self.preset.put_on_snapshots(self.slot.wire_block(), index, bound(min), bound(max))
+    }
+
+    fn snapshots_command(&self, indices: Vec<i64>) -> Option<Cmd> {
+        let controller = crate::snapshots::family_of_device(self.preset.guess_device()).snapshots_ctrl;
+        Some(Cmd::SnapshotKnobs { block: self.slot.wire_block(), controller, indices })
+    }
 }
 
-pub(super) fn pad_id(s: &SlotView, symbol: &str) -> egui::Id {
-    egui::Id::new(("focus-pad", s.path, s.position, symbol))
+/// A pad's memory (puck, Revert, Undo) belongs to one snapshot, so it never writes one snapshot's values into another.
+pub(super) fn pad_id(s: &SlotView, symbol: &str, snapshot: usize) -> egui::Id {
+    egui::Id::new(("focus-pad", s.path, s.position, symbol, snapshot))
 }
 
 /// What the knob grid beside the pad needs: the knobs the pad moves and the values before its first gesture.
@@ -458,6 +479,8 @@ struct PadState {
     last_flush: Option<f64>,
     /// The last value sent to the pedal for each parameter in this gesture, to skip changes too small to matter.
     last_sent: BTreeMap<usize, Value>,
+    /// Knobs just put on snapshots, for the pedal to be told before their new values.
+    assign: Vec<i64>,
     started: bool,
 }
 
@@ -585,6 +608,9 @@ fn apply_at(t: &mut dyn PadTarget, st: &mut PadState, model: &FocusModel, live: 
         let Some(old) = cur.get(index) else { continue };
         let new = to_value(old, fv);
         if !same(old, &new) {
+            if model.params.iter().find(|p| p.index == index).is_some_and(|p| t.put_on_snapshots(index, p.min, p.max)) {
+                st.assign.push(index as i64);
+            }
             write(t, st, live, dirty, index, new);
         }
     }
@@ -750,6 +776,14 @@ pub fn focus_pad(
             }
         }
         relocate(&mut st, model, &t.values());
+
+        // Before any value goes out: the knobs that are now on snapshots.
+        if !st.assign.is_empty() {
+            let indices = std::mem::take(&mut st.assign);
+            if live {
+                cmds.extend(t.snapshots_command(indices));
+            }
+        }
 
         // Live sending: newest value per parameter, at most every FLUSH_STEP while dragging, everything at the end.
         if live && !st.pending.is_empty() {

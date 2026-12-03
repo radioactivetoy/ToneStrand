@@ -200,6 +200,9 @@ See [COMMAND_CENTER.md](COMMAND_CENTER.md) for slot numbers, types and field pos
 Controller numbers depend on the unit (see `snapshots::Family`): EXP 1/2 = 1/2, footswitches
 from `fs_first`, snapshots and MIDI have their own numbers per family.
 
+A knob newly put on snapshots keeps its current value in every snapshot, so assigning first and
+then setting the value changes the current snapshot only (checked on an HX Stomp; Focus relies on it).
+
 ### User IRs (service 2, after browse open + list setlists)
 
 | Op | Name | Args |
