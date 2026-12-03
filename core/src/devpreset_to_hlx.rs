@@ -285,6 +285,12 @@ impl DevicePreset {
             set_path(&mut doc, &["data", "tone", dsp, key, "@path"], json!(lane));
             set_path(&mut doc, &["data", "tone", dsp, key, "@position"], json!(position));
         }
+        // How long the lower lane is gets worked out from the blocks as they now sit, not as the fitting had them.
+        for dsp in hlx::dsps(&doc) {
+            if let Some(split) = doc.pointer_mut(&format!("/data/tone/{dsp}/split")).and_then(J::as_object_mut) {
+                split.remove("@lower_slots");
+            }
+        }
 
         // Names, tempo, guitar input.
         for (i, n) in snaps.iter().enumerate() {

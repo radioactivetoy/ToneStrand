@@ -198,7 +198,7 @@ pub fn hlx_editor(
         let defaults = |m: &str| cat.and_then(|c| c.number_for_hlx(m, false).map(|n| c.default_values(n))).unwrap_or_default();
         for dsp in hlx::dsps(json) {
             hlx::ensure_split(json, &dsp, &defaults);
-            hlx::fit_lanes(json, &dsp, unit.positions, unit.max_blocks, unit.shared_slots);
+            hlx::fit_lanes(json, &dsp, unit.positions);
         }
     }
 
@@ -285,7 +285,8 @@ pub fn hlx_editor(
             let used: f64 = blocks.iter().enumerate().filter(|(_, b)| &b.dsp == dsp).map(|(i, _)| cost_of(i)).sum();
             let count = hlx::block_count(json, dsp);
             let full = count >= unit.max_blocks;
-            let main_cols = hlx::main_cols_for(json, dsp, unit.positions, unit.max_blocks, unit.shared_slots);
+            // Every column, beside a lower lane too: a unit limits how many blocks a path holds, not where they sit.
+            let main_cols = unit.positions;
             // The path as a diagram: main line, and when it splits the lower lane
             // starting at the split dot.
             let split = splits.get(di).cloned().flatten().filter(|_| unit.lanes);
@@ -354,10 +355,8 @@ pub fn hlx_editor(
             let jp_col = split.as_ref().map(|s| s.2.clamp(sp_col as i64, main_cols) as usize).unwrap_or(main_cols as usize);
             let lower_slots = hlx::lower_slots_of(json, dsp).max(1);
             let lower_end = (sp_col + lower_slots as usize).min(unit.positions as usize);
-            let main_blocks = blocks.iter().filter(|b| &b.dsp == dsp && b.path == 0 && b.key.starts_with("block")).count() as i64;
-            let max_lower = if unit.shared_slots { (unit.max_blocks - 1).max(1) } else { unit.positions };
-            let can_extend_lower = split.is_some() && lower_slots < max_lower && (sp_col as i64 + lower_slots) < unit.positions;
-            let can_add_lower = can_extend_lower && cat.is_some() && !full && (!unit.shared_slots || main_blocks < main_cols);
+            let can_extend_lower = split.is_some() && (sp_col as i64 + lower_slots) < unit.positions;
+            let can_add_lower = can_extend_lower && cat.is_some() && !full;
             let diagram = chain::Chain {
                 id: dsp,
                 main: (0..main_cols).map(|c| cell_of(0, c)).collect(),
@@ -480,8 +479,9 @@ pub fn hlx_editor(
         if let Some(p) = picker.as_mut().filter(|p| p.hlx_dsp.is_some()) {
             p.fx_loops = Some(unit.fx_loops);
         }
+        const NO_ROOM: &str = "No room to widen the parallel lane here: free a place before the split or after the merge.";
         if let Some((dsp, free)) = extend_dsp {
-            if let Some(col) = hlx::extend_lower(json, &dsp, unit.positions, unit.max_blocks, unit.shared_slots) {
+            if let Some(col) = hlx::extend_lower(json, &dsp, unit.positions) {
                 *dirty = true;
                 *picker = Some(PickerState {
                     path: 1,
@@ -491,12 +491,17 @@ pub fn hlx_editor(
                     fx_loops: Some(unit.fx_loops),
                     ..Default::default()
                 });
+            } else {
+                note(ui.ctx(), NO_ROOM);
             }
         }
         if let Some(p) = drop_extend {
             if let Some(b) = hlx::blocks(json).into_iter().find(|b| b.dsp == p.dsp && b.key == p.key) {
-                hlx::move_to_extend_lower(json, &b, unit.positions, unit.max_blocks, unit.shared_slots);
-                *dirty = true;
+                if hlx::move_to_extend_lower(json, &b, unit.positions) {
+                    *dirty = true;
+                } else {
+                    note(ui.ctx(), NO_ROOM);
+                }
             }
         }
         if let Some((dsp, at, di)) = gap_split {
@@ -506,7 +511,7 @@ pub fn hlx_editor(
             *dirty = true;
         }
         if let Some((dsp, merge, pos)) = move_marker {
-            hlx::move_split_or_join(json, &dsp, merge, pos, unit.positions, unit.max_blocks, unit.shared_slots);
+            hlx::move_split_or_join(json, &dsp, merge, pos, unit.positions);
             *dirty = true;
         }
         if let Some(b) = menu_change.and_then(|i| blocks.get(i).map(|b| (i, b))).filter(|_| cat.is_some()) {
@@ -542,7 +547,7 @@ pub fn hlx_editor(
         if let Some((p, lane, pos)) = drop_to {
             if let Some(b) = blocks.iter().find(|b| b.dsp == p.dsp && b.key == p.key) {
                 hlx::move_to(json, b, lane, pos);
-                hlx::fit_lanes(json, &p.dsp, unit.positions, unit.max_blocks, unit.shared_slots);
+                hlx::fit_lanes(json, &p.dsp, unit.positions);
                 *dirty = true;
             }
         }
@@ -564,14 +569,14 @@ pub fn hlx_editor(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .button(RichText::new("Remove split").color(bad()))
-                        .on_hover_text("Back to a single lane; lower-lane blocks move to free places on the main lane")
+                        .on_hover_text("Back to a single lane; the lower lane's effects go in series where the lanes merged")
                         .clicked()
                     {
                         if hlx::remove_split(json, &dsp, unit.positions) {
                             *dirty = true;
                             removed = true;
                         } else {
-                            note(ui.ctx(), "The main lane has no free places for the parallel lane's effects: remove or move some first.");
+                            note(ui.ctx(), "The main lane has no room for the parallel lane's effects: remove some first.");
                         }
                     }
                 });
@@ -596,7 +601,7 @@ pub fn hlx_editor(
                     ui.add_space(12.0);
                 }
                 ui.label(RichText::new("Position").color(muted()));
-                let main_cols = hlx::main_cols_for(json, &dsp, unit.positions, unit.max_blocks, unit.shared_slots);
+                let main_cols = unit.positions;
                 let lower_slots = hlx::lower_slots_of(json, &dsp).max(1);
                 let min_p = if merge { sp } else { 0 };
                 let max_p = if merge { main_cols } else { jp.min(main_cols).min(unit.positions - lower_slots).max(0) };
@@ -618,7 +623,7 @@ pub fn hlx_editor(
                     moved = true;
                 }
                 if moved {
-                    hlx::move_split_or_join(json, &dsp, merge, p, unit.positions, unit.max_blocks, unit.shared_slots);
+                    hlx::move_split_or_join(json, &dsp, merge, p, unit.positions);
                     *dirty = true;
                 }
             });

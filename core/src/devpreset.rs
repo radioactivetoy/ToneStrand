@@ -422,6 +422,15 @@ impl DevicePreset {
 
     /// Exchange two slots of a path (moving a block along the chain).
     pub fn swap_slots(&mut self, path: i64, a: usize, b: usize) {
+        // Whether the move reaches the lower lane (between the split and merge slots).
+        let lower = match self.tone.at(&[path, key::SLOTS]) {
+            Some(Value::Array(items, _)) => {
+                let find =
+                    |k: Kind| items.iter().position(|r| Kind::from_wire(r.get(key::KIND).and_then(Value::as_i64).unwrap_or(-1)) == k);
+                find(Kind::Split).zip(find(Kind::Join)).is_some_and(|(s, j)| [a, b].iter().any(|x| *x > s && *x < j))
+            }
+            _ => false,
+        };
         if let Some(Value::Array(items, _)) = self.tone.at_mut(&[path, key::SLOTS]) {
             if a < items.len() && b < items.len() {
                 items.swap(a, b);
@@ -439,6 +448,10 @@ impl DevicePreset {
             }
         }
         self.sync_split_active(path);
+        // A split is on while its lower lane holds something.
+        if lower {
+            self.sync_split_active(path);
+        }
     }
 
     pub fn set_enabled(&mut self, path: i64, position: usize, on: bool) {

@@ -320,19 +320,29 @@ pub fn ensure_split(doc: &mut Value, dsp: &str, defaults: &dyn Fn(&str) -> Vec<P
     make_split(doc, dsp, first, last + 1, defaults);
 }
 
-/// Keep the split before the first lower-lane block and make sure the lower lane
-/// has enough slots to cover all its blocks, without overriding a merge position
-/// placed earlier on the primary path.
-pub fn fit_split(doc: &mut Value, dsp: &str) {
-    let lane_b: Vec<i64> =
-        blocks(doc).iter().filter(|b| b.dsp == dsp && b.path == 1 && b.key.starts_with("block")).map(|b| b.position).collect();
-    let (Some(min), Some(max)) = (lane_b.iter().min().copied(), lane_b.iter().max().copied()) else { return };
+/// Keep every lower-lane block at or after the split, and the lane long enough to cover them, without moving a merge
+/// placed earlier on the main lane. A lane B that starts before the split slides right: where its blocks sit changes
+/// nothing in the sound, while moving the split would change which main-lane blocks run beside them. Only when they
+/// don't fit before `positions` does the split move back instead.
+pub fn fit_split(doc: &mut Value, dsp: &str, positions: i64) {
+    let lane_b: Vec<HlxBlock> = blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == 1 && b.key.starts_with("block")).collect();
+    let (Some(min), Some(max)) = (lane_b.iter().map(|b| b.position).min(), lane_b.iter().map(|b| b.position).max()) else { return };
     let Some((_, mut sp, jp)) = split_of(doc, dsp) else { return };
+    let mut last = max;
     if min < sp {
-        sp = min;
-        set_split_position(doc, dsp, false, sp);
+        if max + (sp - min) < positions {
+            for b in &lane_b {
+                if let Some(obj) = block_mut(doc, b) {
+                    obj.insert("@position".into(), json!(b.position + sp - min));
+                }
+            }
+            last = max + (sp - min);
+        } else {
+            sp = min;
+            set_split_position(doc, dsp, false, sp);
+        }
     }
-    let needed = (max - sp + 1).max(1);
+    let needed = (last - sp + 1).max(1);
     if lower_slots_of(doc, dsp) < needed {
         set_lower_slots(doc, dsp, needed);
     }
@@ -346,84 +356,21 @@ pub fn block_count(doc: &Value, dsp: &str) -> i64 {
     blocks(doc).iter().filter(|b| b.dsp == dsp && b.key.starts_with("block")).count() as i64
 }
 
-/// How many positions the main lane shows on this DSP path.
-/// On shared-slot units (HX Stomp, HX Stomp XL, HX Effects), each slot on the
-/// parallel lane reduces the main lane by one so `main_slots + parallel_slots == max_blocks`.
-///
-/// On shared-slot units the lower lane takes columns from the main one, but never from under a block or the
-/// merge: HX Edit's own files use all eight places on the main lane with a block on the lower one.
-pub fn main_cols_for(doc: &Value, dsp: &str, positions: i64, max_blocks: i64, shared_slots: bool) -> i64 {
-    if !shared_slots || !split_active(doc, dsp) {
-        return positions;
-    }
-    let lower_slots = lower_slots_of(doc, dsp).clamp(1, (max_blocks - 1).max(1));
-    let used =
-        blocks(doc).iter().filter(|b| b.dsp == dsp && b.path == 0 && b.key.starts_with("block")).map(|b| b.position + 1).max().unwrap_or(0);
-    let merge = split_of(doc, dsp).map_or(0, |s| s.2);
-    (max_blocks - lower_slots).max(used).max(merge).clamp(1, positions)
-}
-
-/// Keep main and parallel lanes within the unit's slot limits.
+/// Keep the merge and the lower lane's length within the path. Columns are not slots: a unit such as the HX Stomp
+/// limits how many blocks a path holds, and both lanes still have all their places.
 /// A path that isn't really split is left alone (HX files keep an unused split and merge at 0 and 8).
-/// Main-lane blocks are not moved here: see `squeeze_main`.
-/// The parallel lane can be longer than the primary lane, and the merge position
-/// can sit at any column on the primary lane from `split` up to `main_cols`.
-pub fn fit_lanes(doc: &mut Value, dsp: &str, positions: i64, max_blocks: i64, shared_slots: bool) {
+/// Main-lane blocks are never moved here, nor is the split (see `fit_split`).
+pub fn fit_lanes(doc: &mut Value, dsp: &str, positions: i64) {
     if !split_active(doc, dsp) {
         return;
     }
-    fit_split(doc, dsp);
-    let Some((_, mut sp, jp)) = split_of(doc, dsp) else { return };
-    let max_lower = if shared_slots { (max_blocks - 1).max(1) } else { positions };
-    let lower_slots = lower_slots_of(doc, dsp).clamp(1, max_lower);
-    set_lower_slots(doc, dsp, lower_slots);
-    let main_cols = main_cols_for(doc, dsp, positions, max_blocks, shared_slots);
-    let max_sp = main_cols.min(positions - lower_slots).max(0);
-    if sp > max_sp {
-        let shift = sp - max_sp;
-        sp = max_sp;
-        set_split_position(doc, dsp, false, sp);
-        let lower_blocks: Vec<HlxBlock> =
-            blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == 1 && b.key.starts_with("block")).collect();
-        for b in lower_blocks {
-            if let Some(obj) = block_mut(doc, &b) {
-                obj.insert("@position".into(), json!((b.position - shift).clamp(sp, sp + lower_slots - 1)));
-            }
-        }
-    }
-    let clamped_jp = jp.clamp(sp, main_cols);
+    fit_split(doc, dsp, positions);
+    let Some((_, sp, jp)) = split_of(doc, dsp) else { return };
+    let room = (positions - sp).max(1);
+    set_lower_slots(doc, dsp, lower_slots_of(doc, dsp).min(room));
+    let clamped_jp = jp.clamp(sp, positions.max(sp));
     if clamped_jp != jp {
         set_split_position(doc, dsp, true, clamped_jp);
-    }
-}
-
-/// Make room after the lower lane grew on a shared-slot unit: main-lane blocks beyond the columns left are
-/// compacted left in order. Only for that edit (never when a file is opened), and not when they can't all fit.
-fn squeeze_main(doc: &mut Value, dsp: &str, positions: i64, max_blocks: i64, shared_slots: bool) {
-    if !shared_slots {
-        return;
-    }
-    let cols = (max_blocks - lower_slots_of(doc, dsp)).clamp(1, positions);
-    let mut main: Vec<HlxBlock> = blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == 0 && b.key.starts_with("block")).collect();
-    if main.len() as i64 > cols {
-        return;
-    }
-    main.sort_by_key(|b| b.position);
-    let mut limit = cols - 1;
-    for b in main.into_iter().rev() {
-        if b.position > limit {
-            if let Some(obj) = block_mut(doc, &b) {
-                obj.insert("@position".into(), json!(limit));
-            }
-            limit -= 1;
-        } else {
-            limit = b.position - 1;
-        }
-    }
-    if let Some((_, _, jp)) = split_of(doc, dsp) {
-        if jp > cols {
-            set_split_position(doc, dsp, true, cols);
-        }
     }
 }
 
@@ -431,16 +378,15 @@ fn squeeze_main(doc: &mut Value, dsp: &str, positions: i64, max_blocks: i64, sha
 /// Moving the split shifts parallel-lane blocks with it; moving the merge
 /// changes where the parallel lane rejoins the primary lane without altering
 /// the parallel lane's length.
-pub fn move_split_or_join(doc: &mut Value, dsp: &str, merge: bool, position: i64, positions: i64, max_blocks: i64, shared_slots: bool) {
+pub fn move_split_or_join(doc: &mut Value, dsp: &str, merge: bool, position: i64, positions: i64) {
     let Some((_, sp, jp)) = split_of(doc, dsp) else { return };
     let lower_slots = lower_slots_of(doc, dsp);
     set_lower_slots(doc, dsp, lower_slots);
-    let main_cols = main_cols_for(doc, dsp, positions, max_blocks, shared_slots);
     if merge {
-        let new_jp = position.clamp(sp, main_cols);
+        let new_jp = position.clamp(sp, positions);
         set_split_position(doc, dsp, true, new_jp);
     } else {
-        let max_sp = main_cols.min(positions - lower_slots).max(0);
+        let max_sp = (positions - lower_slots).max(0);
         let new_sp = position.clamp(0, max_sp);
         let delta = new_sp - sp;
         if delta != 0 {
@@ -457,52 +403,79 @@ pub fn move_split_or_join(doc: &mut Value, dsp: &str, merge: bool, position: i64
             set_split_position(doc, dsp, true, new_sp);
         }
     }
-    fit_lanes(doc, dsp, positions, max_blocks, shared_slots);
+    fit_lanes(doc, dsp, positions);
+}
+
+/// Move the merge one column later (or the split one earlier) without changing which main-lane blocks are before the
+/// split, beside the lower lane, or after the merge: the blocks in the way slide into the nearest free column. False,
+/// changing nothing, when there is no free column outside the parallel part.
+fn widen_split(doc: &mut Value, dsp: &str, positions: i64) -> bool {
+    let Some((_, sp, jp)) = split_of(doc, dsp) else { return false };
+    let main: Vec<HlxBlock> = blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == 0 && b.key.starts_with("block")).collect();
+    let free = |col: i64| !main.iter().any(|b| b.position == col);
+    let slide = |doc: &mut Value, path: i64, from: i64, to: i64, by: i64| {
+        for b in blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == path && b.key.starts_with("block")) {
+            if (from..to).contains(&b.position) {
+                if let Some(obj) = block_mut(doc, &b) {
+                    obj.insert("@position".into(), json!(b.position + by));
+                }
+            }
+        }
+    };
+    if let Some(gap) = (jp..positions).find(|c| free(*c)) {
+        slide(doc, 0, jp, gap, 1);
+        set_split_position(doc, dsp, true, jp + 1);
+    } else if let Some(gap) = (0..sp).rev().find(|c| free(*c)) {
+        slide(doc, 0, gap + 1, sp, -1);
+        slide(doc, 1, sp, positions, -1);
+        set_split_position(doc, dsp, false, sp - 1);
+    } else {
+        return false;
+    }
+    true
 }
 
 /// Widen the parallel lane by one slot so it can hold another effect, returning
-/// the column index of the newly opened parallel slot.
-pub fn extend_lower(doc: &mut Value, dsp: &str, positions: i64, max_blocks: i64, shared_slots: bool) -> Option<usize> {
+/// the column index of the newly opened parallel slot. None, changing nothing, when it can't grow.
+pub fn extend_lower(doc: &mut Value, dsp: &str, positions: i64) -> Option<usize> {
     let (_, sp, jp) = split_of(doc, dsp)?;
     let cur_lower = lower_slots_of(doc, dsp);
-    let max_lower = if shared_slots { (max_blocks - 1).max(1) } else { positions };
-    if cur_lower >= max_lower {
+    if sp + cur_lower >= positions {
         return None;
     }
-    let old_main_cols = main_cols_for(doc, dsp, positions, max_blocks, shared_slots);
-    let new_lower = cur_lower + 1;
-    set_lower_slots(doc, dsp, new_lower);
-    if jp >= (sp + cur_lower).min(old_main_cols) {
-        let new_main_cols = if shared_slots { (max_blocks - new_lower).clamp(1, positions) } else { positions };
-        set_split_position(doc, dsp, true, (sp + new_lower).min(new_main_cols));
+    // The merge follows only when it sat right at the lane's end: further on there is room already, and earlier was
+    // the person's choice.
+    if jp == sp + cur_lower && !widen_split(doc, dsp, positions) {
+        return None;
     }
-    squeeze_main(doc, dsp, positions, max_blocks, shared_slots);
-    fit_lanes(doc, dsp, positions, max_blocks, shared_slots);
+    set_lower_slots(doc, dsp, cur_lower + 1);
+    fit_lanes(doc, dsp, positions);
     let (_, new_sp, _) = split_of(doc, dsp)?;
-    Some((new_sp + new_lower - 1).max(0) as usize)
+    Some((new_sp + cur_lower).max(0) as usize)
 }
 
-/// Move an existing block onto a newly opened slot at the end of the parallel lane.
-pub fn move_to_extend_lower(doc: &mut Value, b: &HlxBlock, positions: i64, max_blocks: i64, shared_slots: bool) {
-    let Some((_, sp, jp)) = split_of(doc, &b.dsp) else { return };
+/// Move an existing block onto a newly opened slot at the end of the parallel lane. False, changing nothing, when the
+/// lane can't grow.
+pub fn move_to_extend_lower(doc: &mut Value, b: &HlxBlock, positions: i64) -> bool {
+    let Some((_, sp, jp)) = split_of(doc, &b.dsp) else { return false };
     let cur_lower = lower_slots_of(doc, &b.dsp);
-    let max_lower = if shared_slots { (max_blocks - 1).max(1) } else { positions };
-    if cur_lower >= max_lower {
-        return;
-    }
-    let old_main_cols = main_cols_for(doc, &b.dsp, positions, max_blocks, shared_slots);
-    let new_lower = cur_lower + 1;
-    if let Some(obj) = block_mut(doc, b) {
+    let mut work = doc.clone();
+    // Off the main lane first, so the column it leaves counts as free.
+    if let Some(obj) = block_mut(&mut work, b) {
         obj.insert("@path".into(), json!(1));
+        obj.insert("@position".into(), json!(-1));
+    }
+    if sp + cur_lower >= positions || (jp == sp + cur_lower && !widen_split(&mut work, &b.dsp, positions)) {
+        return false;
+    }
+    let Some((_, sp, _)) = split_of(&work, &b.dsp) else { return false };
+    if let Some(obj) = block_mut(&mut work, b) {
         obj.insert("@position".into(), json!(sp + cur_lower));
     }
-    set_lower_slots(doc, &b.dsp, new_lower);
-    if jp >= (sp + cur_lower).min(old_main_cols) {
-        let new_main_cols = if shared_slots { (max_blocks - new_lower).clamp(1, positions) } else { positions };
-        set_split_position(doc, &b.dsp, true, (sp + new_lower).min(new_main_cols));
-    }
-    squeeze_main(doc, &b.dsp, positions, max_blocks, shared_slots);
-    fit_lanes(doc, &b.dsp, positions, max_blocks, shared_slots);
+    set_lower_slots(&mut work, &b.dsp, cur_lower + 1);
+    fit_lanes(&mut work, &b.dsp, positions);
+    *doc = work;
+    true
 }
 
 /// Split a path on purpose (before any block is on the lower lane): the
@@ -567,27 +540,55 @@ pub fn add_split_at(doc: &mut Value, dsp: &str, at: Option<i64>, defaults: &dyn 
         }
     }
     let fam = crate::snapshots::family(doc);
-    let max_pos = if fam.shared_slots { (fam.max_blocks - 1).max(1) } else { fam.positions };
     let used: Vec<i64> =
         blocks(doc).iter().filter(|b| b.dsp == dsp && b.path == 0 && b.key.starts_with("block")).map(|b| b.position).collect();
-    let at = at.map(|a| a.clamp(0, (max_pos - 1).max(0))).unwrap_or_else(|| (0..max_pos).find(|p| !used.contains(p)).unwrap_or(0));
+    let at = at.map(|a| a.clamp(0, fam.positions - 1)).unwrap_or_else(|| (0..fam.positions).find(|p| !used.contains(p)).unwrap_or(0));
     make_split(doc, dsp, at, (at + 1).min(POSITIONS), defaults);
     set_lower_slots(doc, dsp, 1);
-    fit_lanes(doc, dsp, fam.positions, fam.max_blocks, fam.shared_slots);
+    fit_lanes(doc, dsp, fam.positions);
 }
 
-/// Take a split away again: blocks on the lower lane move to free places on the main lane.
+/// Take a split away again: the lower lane's blocks go in series into the main lane where the lanes merged, keeping
+/// both lanes' order. Main-lane blocks only slide as far as they must to make room.
 /// Returns false, changing nothing, when the main lane has no room for them (the unit's
 /// `positions` is the limit, not the file format's).
 pub fn remove_split(doc: &mut Value, dsp: &str, positions: i64) -> bool {
-    let lower: Vec<HlxBlock> = blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == 1 && b.key.starts_with("block")).collect();
-    let taken: Vec<i64> = blocks(doc).iter().filter(|x| x.dsp == dsp && x.path == 0).map(|x| x.position).collect();
-    let free: Vec<i64> = (0..positions.min(POSITIONS)).filter(|p| !taken.contains(p)).collect();
-    if free.len() < lower.len() {
+    let positions = positions.min(POSITIONS);
+    let on = |doc: &Value, path: i64| -> Vec<HlxBlock> {
+        let mut v: Vec<HlxBlock> =
+            blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == path && b.key.starts_with("block")).collect();
+        v.sort_by_key(|b| b.position);
+        v
+    };
+    let (main, lower) = (on(doc, 0), on(doc, 1));
+    if (main.len() + lower.len()) as i64 > positions {
         return false;
     }
-    for (b, to) in lower.iter().zip(free) {
-        move_to(doc, b, 0, to);
+    if !lower.is_empty() {
+        let (sp, jp) = split_of(doc, dsp).map_or((0, positions), |s| (s.1, s.2));
+        let before = main.iter().filter(|b| b.position < jp).count();
+        let after_parallel = main[..before].last().map_or(0, |b| b.position + 1);
+        let mut seq: Vec<(HlxBlock, i64)> = main.iter().map(|b| (b.clone(), b.position)).collect();
+        for (i, b) in lower.iter().enumerate() {
+            seq.insert(before + i, (b.clone(), after_parallel.max(sp) + i as i64));
+        }
+        // Left to right nothing stacks, then right to left nothing runs past the end.
+        let mut next = 0;
+        for (_, col) in &mut seq {
+            *col = (*col).max(next);
+            next = *col + 1;
+        }
+        let mut limit = positions - 1;
+        for (_, col) in seq.iter_mut().rev() {
+            *col = (*col).min(limit);
+            limit = *col - 1;
+        }
+        for (b, col) in seq {
+            if let Some(obj) = block_mut(doc, &b) {
+                obj.insert("@path".into(), json!(0));
+                obj.insert("@position".into(), json!(col));
+            }
+        }
     }
     if let Some(section) = doc.pointer_mut(&format!("/data/tone/{dsp}")).and_then(Value::as_object_mut) {
         section.remove("split");
@@ -598,6 +599,37 @@ pub fn remove_split(doc: &mut Value, dsp: &str, positions: i64) -> bool {
         g.insert(key, json!("A"));
     }
     true
+}
+
+/// Fit both lanes into the first `positions` columns, for a unit with fewer than the preset used. An empty column is
+/// closed up and everything after it slides one back, so the order and what runs beside what stay the same.
+/// Returns how many columns were closed.
+pub fn close_columns(doc: &mut Value, dsp: &str, positions: i64) -> usize {
+    let mut closed = 0;
+    for lane in [0, 1] {
+        loop {
+            let on: Vec<HlxBlock> =
+                blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == lane && b.key.starts_with("block")).collect();
+            let Some(last) = on.iter().map(|b| b.position).max().filter(|p| *p >= positions) else { break };
+            let Some(gap) = (0..last).rev().find(|c| !on.iter().any(|b| b.position == *c)) else { break };
+            for b in on.iter().filter(|b| b.position > gap) {
+                if let Some(obj) = block_mut(doc, b) {
+                    obj.insert("@position".into(), json!(b.position - 1));
+                }
+            }
+            if lane == 0 {
+                if let Some((_, sp, jp)) = split_of(doc, dsp) {
+                    for (merge, at) in [(false, sp), (true, jp)] {
+                        if at > gap {
+                            set_split_position(doc, dsp, merge, at - 1);
+                        }
+                    }
+                }
+            }
+            closed += 1;
+        }
+    }
+    closed
 }
 
 fn make_split(doc: &mut Value, dsp: &str, first: i64, merge_at: i64, defaults: &dyn Fn(&str) -> Vec<ParamValue>) {
@@ -932,9 +964,8 @@ mod lane_tests {
             let mut doc = stomp(main, &[], (0, 8), "A");
             let before = doc.clone();
             ensure_split(&mut doc, "dsp0", &|_| Vec::new());
-            fit_lanes(&mut doc, "dsp0", 8, 8, true);
+            fit_lanes(&mut doc, "dsp0", 8);
             assert_eq!(doc, before);
-            assert_eq!(main_cols_for(&doc, "dsp0", 8, 8, true), 8);
         }
     }
 
@@ -945,10 +976,164 @@ mod lane_tests {
             let mut doc = stomp(&main, &[lower], at, "SABJ");
             let before = places(&doc);
             ensure_split(&mut doc, "dsp0", &|_| Vec::new());
-            fit_lanes(&mut doc, "dsp0", 8, 8, true);
+            fit_lanes(&mut doc, "dsp0", 8);
             assert_eq!(places(&doc), before);
             assert_eq!(split_of(&doc, "dsp0").map(|s| (s.1, s.2)), Some(at));
-            assert_eq!(main_cols_for(&doc, "dsp0", 8, 8, true), 8);
         }
+    }
+}
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+
+    /// An HX Stomp path with lane A on the columns set in `mask`, `lower` blocks on lane B from the split.
+    fn layout(mask: u32, lower: i64, sp: i64, jp: i64) -> Value {
+        let mut dsp = Map::new();
+        for c in (0..8).filter(|c| mask & (1 << c) != 0) {
+            dsp.insert(format!("block{c}"), json!({"@model": "HD2_X", "@path": 0, "@position": c}));
+        }
+        for i in 0..lower {
+            dsp.insert(format!("block{}", 8 + i), json!({"@model": "HD2_X", "@path": 1, "@position": sp + i}));
+        }
+        dsp.insert("split".into(), json!({"@model": SPLITS[0].0, "@position": sp}));
+        dsp.insert("join".into(), json!({"@model": JOIN_MODEL, "@position": jp}));
+        json!({"data": {"device": 2162694, "tone": {"dsp0": dsp, "global": {"@topology0": "SABJ"}}}})
+    }
+
+    /// Every layout that fits the unit's eight blocks.
+    fn layouts() -> impl Iterator<Item = (Value, String)> {
+        (0u32..256).flat_map(|mask| {
+            (0..8i64).flat_map(move |sp| {
+                (sp..=8).flat_map(move |jp| {
+                    (1..=3i64)
+                        .filter(move |n| sp + n <= 8 && i64::from(mask.count_ones()) + n <= 8)
+                        .map(move |n| (layout(mask, n, sp, jp), format!("mask {mask:08b} lower {n} split {sp} merge {jp}")))
+                })
+            })
+        })
+    }
+
+    fn lane(doc: &Value, path: i64) -> Vec<HlxBlock> {
+        let mut v: Vec<HlxBlock> = blocks(doc).into_iter().filter(|b| b.path == path).collect();
+        v.sort_by_key(|b| b.position);
+        v
+    }
+
+    fn keys(doc: &Value, path: i64) -> Vec<String> {
+        lane(doc, path).into_iter().map(|b| b.key).collect()
+    }
+
+    /// Lane A in order, each block with the side it is on: before the split, beside lane B, after the merge.
+    fn sides(doc: &Value) -> Vec<(String, u8)> {
+        let (_, sp, jp) = split_of(doc, "dsp0").unwrap();
+        lane(doc, 0).into_iter().map(|b| (b.key, if b.position < sp { 0 } else { u8::from(b.position >= jp) + 1 })).collect()
+    }
+
+    fn sound(doc: &Value, what: &str) {
+        let mut seen = std::collections::HashSet::new();
+        for b in blocks(doc) {
+            assert!((0..8).contains(&b.position), "{what}: {} at column {}", b.key, b.position);
+            assert!(seen.insert((b.path, b.position)), "{what}: two blocks on lane {} column {}", b.path, b.position);
+        }
+    }
+
+    #[test]
+    fn opening_never_moves_a_block_the_split_or_the_merge() {
+        for (mut doc, what) in layouts() {
+            let before: Vec<(i64, i64, String)> = blocks(&doc).into_iter().map(|b| (b.path, b.position, b.key)).collect();
+            let at = split_of(&doc, "dsp0");
+            ensure_split(&mut doc, "dsp0", &|_| Vec::new());
+            fit_lanes(&mut doc, "dsp0", 8);
+            let after: Vec<(i64, i64, String)> = blocks(&doc).into_iter().map(|b| (b.path, b.position, b.key)).collect();
+            assert_eq!((before, at), (after, split_of(&doc, "dsp0")), "{what}");
+        }
+    }
+
+    #[test]
+    fn widening_the_lower_lane_never_changes_what_runs_beside_it() {
+        let mut grew = 0;
+        for (doc, what) in layouts() {
+            let mut wider = doc.clone();
+            match extend_lower(&mut wider, "dsp0", 8) {
+                Some(col) => {
+                    grew += 1;
+                    sound(&wider, &what);
+                    assert_eq!(sides(&wider), sides(&doc), "{what}");
+                    assert_eq!(keys(&wider, 1), keys(&doc, 1), "{what}");
+                    assert!(lane(&wider, 1).iter().all(|b| b.position < col as i64), "{what}: the new place is taken");
+                }
+                None => assert_eq!(wider, doc, "{what}: refused, so nothing changes"),
+            }
+        }
+        assert!(grew > 1000);
+    }
+
+    #[test]
+    fn dropping_a_block_on_the_end_of_the_lower_lane_moves_only_that_block() {
+        for (doc, what) in layouts() {
+            for b in lane(&doc, 0) {
+                let mut moved = doc.clone();
+                if !move_to_extend_lower(&mut moved, &b, 8) {
+                    assert_eq!(moved, doc, "{what}");
+                    continue;
+                }
+                sound(&moved, &what);
+                let others: Vec<(String, u8)> = sides(&doc).into_iter().filter(|(k, _)| *k != b.key).collect();
+                assert_eq!(sides(&moved), others, "{what}, moving {}", b.key);
+                let mut lower = keys(&doc, 1);
+                lower.push(b.key.clone());
+                assert_eq!(keys(&moved, 1), lower, "{what}, moving {}", b.key);
+            }
+        }
+    }
+
+    #[test]
+    fn removing_the_split_puts_the_lower_lane_in_series_at_the_merge() {
+        for (doc, what) in layouts() {
+            let mut one = doc.clone();
+            assert!(remove_split(&mut one, "dsp0", 8), "{what}");
+            sound(&one, &what);
+            let (before_merge, after): (Vec<_>, Vec<_>) = sides(&doc).into_iter().partition(|(_, side)| *side < 2);
+            let mut order: Vec<String> = before_merge.into_iter().map(|x| x.0).collect();
+            order.extend(keys(&doc, 1));
+            order.extend(after.into_iter().map(|x| x.0));
+            assert_eq!(keys(&one, 0), order, "{what}");
+            assert!(split_of(&one, "dsp0").is_none());
+        }
+    }
+
+    #[test]
+    fn closing_columns_keeps_order_and_sides() {
+        for (doc, what) in layouts() {
+            if lane(&doc, 0).len() > 7 {
+                continue;
+            }
+            let mut short = doc.clone();
+            close_columns(&mut short, "dsp0", 7);
+            assert!(lane(&short, 0).iter().all(|b| b.position < 7), "{what}");
+            assert_eq!(sides(&short), sides(&doc), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_lower_lane_before_the_split_slides_right_and_the_split_stays() {
+        let mut doc = layout(0b1110_0111, 1, 4, 6);
+        doc["data"]["tone"]["dsp0"]["block8"]["@position"] = json!(1);
+        let before = sides(&doc);
+        fit_lanes(&mut doc, "dsp0", 8);
+        assert_eq!(split_of(&doc, "dsp0").map(|s| (s.1, s.2)), Some((4, 6)));
+        assert_eq!(lane(&doc, 1)[0].position, 4);
+        assert_eq!(sides(&doc), before);
+    }
+
+    #[test]
+    fn a_split_can_go_before_the_last_column() {
+        let mut doc = layout(0b0111_1111, 0, 0, 8);
+        doc["data"]["tone"]["dsp0"].as_object_mut().unwrap().remove("split");
+        doc["data"]["tone"]["global"]["@topology0"] = json!("A");
+        add_split_at(&mut doc, "dsp0", Some(7), &|_| Vec::new());
+        assert_eq!(split_of(&doc, "dsp0").map(|s| (s.1, s.2)), Some((7, 8)));
+        assert_eq!(lower_slots_of(&doc, "dsp0"), 1);
     }
 }

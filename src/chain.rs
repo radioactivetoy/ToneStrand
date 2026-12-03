@@ -810,7 +810,11 @@ impl Chain<'_> {
         }
 
         // One more "+" just after the lower lane, so it can hold more effects.
-        if self.lower.is_some() && self.can_extend_lower {
+        // With the path full it is only a place to drop a block on, so it shows only while one is dragged.
+        if self.lower.is_some()
+            && self.can_extend_lower
+            && (self.can_add_lower || egui::DragAndDrop::has_payload_of_type::<DragCell>(ui.ctx()))
+        {
             let ex_x = if lower_end < total_cols { col_x(left, lower_end) + bw() / 2.0 } else { col_x(left, lower_end) + IO_W / 2.0 };
             let rect = Rect::from_center_size(Pos2::new(ex_x, low_y), Vec2::new(46.0, bh() - 16.0));
             let r = ui.interact(rect, ui.id().with((self.id, "extend")), egui::Sense::click());

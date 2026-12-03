@@ -151,20 +151,10 @@ pub fn convert(doc: &mut Value, target: i64, cat: Option<&Catalog>) -> Result<Ve
     if let Some(d) = work.pointer_mut("/data").and_then(Value::as_object_mut) {
         d.insert("device".into(), json!(target));
     }
-    // A unit with fewer places on the main lane (HX Effects 9, the others 8): blocks past its
-    // last place move to free ones, in order.
+    // A unit with fewer places on the main lane (HX Effects 9, the others 8): empty places close up.
     for dsp in hlx::dsps(&work) {
-        let mut over: Vec<_> = hlx::blocks(&work)
-            .into_iter()
-            .filter(|b| b.dsp == dsp && b.path == 0 && b.key.starts_with("block") && b.position >= to.positions)
-            .collect();
-        over.sort_by_key(|b| b.position);
-        for b in over {
-            let taken: Vec<i64> = hlx::blocks(&work).iter().filter(|x| x.dsp == dsp && x.path == 0).map(|x| x.position).collect();
-            if let Some(free) = (0..to.positions).find(|p| !taken.contains(p)) {
-                hlx::move_to(&mut work, &b, 0, free);
-                changes.push(format!("A block past the {to_name}'s last place moved to place {}.", free + 1));
-            }
+        if hlx::close_columns(&mut work, &dsp, to.positions) > 0 {
+            changes.push(format!("Effects past the {to_name}'s last place slid back into empty places, keeping their order."));
         }
     }
     changes.extend(convert_io(&mut work, from, to, to_name));
@@ -172,7 +162,7 @@ pub fn convert(doc: &mut Value, target: i64, cat: Option<&Catalog>) -> Result<Ve
         changes.push(format!("Path 2 was added (empty): the {to_name} has two paths."));
     }
     for dsp in hlx::dsps(&work) {
-        hlx::fit_lanes(&mut work, &dsp, to.positions, to.max_blocks, to.shared_slots);
+        hlx::fit_lanes(&mut work, &dsp, to.positions);
     }
     *doc = work;
     changes.insert(0, format!("Converted from {} to {to_name}.", from.name));
@@ -238,14 +228,9 @@ mod tests {
         assert_eq!(fam.max_blocks, 8);
         assert!(fam.shared_slots);
         hlx::ensure_split(&mut doc, "dsp0", &|_| Vec::new());
-        hlx::fit_lanes(&mut doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots);
-        // Sample Tone has 1 parallel block -> main lane shows 7 columns (7 + 1 = 8 total slots).
-        let main_cols = hlx::main_cols_for(&doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots);
-        let (_, sp, jp) = hlx::split_of(&doc, "dsp0").unwrap();
-        assert_eq!(main_cols + (jp - sp), 8);
-
-        // Extending the parallel lane to hold a second effect reduces main_cols to 6 (6 + 2 = 8 total slots).
-        let col = hlx::extend_lower(&mut doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots).unwrap();
+        hlx::fit_lanes(&mut doc, "dsp0", fam.positions);
+        // The eight places are shared as a count of blocks: widening the parallel lane takes no column from the main one.
+        let col = hlx::extend_lower(&mut doc, "dsp0", fam.positions).unwrap();
         hlx::place_model(
             &mut doc,
             "dsp0",
@@ -254,44 +239,17 @@ mod tests {
             None,
             &hlx::NewModel { model: "HD2_DelaySimpleDelay", stereo: false, params: &[], cab: None },
         );
-        hlx::fit_lanes(&mut doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots);
-        let main_cols2 = hlx::main_cols_for(&doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots);
-        let lower_slots2 = hlx::lower_slots_of(&doc, "dsp0");
-        assert_eq!(lower_slots2, 2);
-        assert_eq!(main_cols2, 6);
-        assert_eq!(main_cols2 + lower_slots2, 8);
+        hlx::fit_lanes(&mut doc, "dsp0", fam.positions);
+        assert_eq!(hlx::lower_slots_of(&doc, "dsp0"), 2);
 
         // Moving the Merge location earlier on the primary path persists across fit_lanes/fit_split
         // without changing the number of parallel-lane slots.
-        hlx::move_split_or_join(&mut doc, "dsp0", true, 3, fam.positions, fam.max_blocks, fam.shared_slots);
-        hlx::fit_split(&mut doc, "dsp0");
-        hlx::fit_lanes(&mut doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots);
+        hlx::move_split_or_join(&mut doc, "dsp0", true, 3, fam.positions);
+        hlx::fit_split(&mut doc, "dsp0", fam.positions);
+        hlx::fit_lanes(&mut doc, "dsp0", fam.positions);
         let (_, _, jp_moved) = hlx::split_of(&doc, "dsp0").unwrap();
         assert_eq!(jp_moved, 3);
         assert_eq!(hlx::lower_slots_of(&doc, "dsp0"), 2);
-
-        // The second path can be longer than the primary path (e.g. 5 parallel slots vs 3 primary slots).
-        // Two effects leave the main lane first: the unit holds eight, and a block is never stacked on another.
-        let dsp0 = doc["data"]["tone"]["dsp0"].as_object_mut().unwrap();
-        assert!(dsp0.remove("block4").is_some() && dsp0.remove("block5").is_some());
-        hlx::move_split_or_join(&mut doc, "dsp0", false, 1, fam.positions, fam.max_blocks, fam.shared_slots);
-        for _ in 0..3 {
-            let c = hlx::extend_lower(&mut doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots).unwrap();
-            hlx::place_model(
-                &mut doc,
-                "dsp0",
-                1,
-                c as i64,
-                None,
-                &hlx::NewModel { model: "HD2_DelaySimpleDelay", stereo: false, params: &[], cab: None },
-            );
-        }
-        hlx::fit_lanes(&mut doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots);
-        let lower_slots5 = hlx::lower_slots_of(&doc, "dsp0");
-        let main_cols3 = hlx::main_cols_for(&doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots);
-        assert_eq!(lower_slots5, 5);
-        assert_eq!(main_cols3, 3);
-        assert!(lower_slots5 > main_cols3);
     }
 
     #[test]
@@ -472,15 +430,17 @@ mod range_tests {
     use super::*;
 
     #[test]
-    fn blocks_past_the_new_units_last_place_move_in() {
+    fn blocks_past_the_new_units_last_place_slide_back_in_order() {
         let mut doc = hlx::blank_for("t", 2162693); // HX Effects: 9 places
         let nm = hlx::NewModel { model: "HD2_DelaySimpleDelay", stereo: false, params: &[], cab: None };
         for p in [0, 1, 8] {
             hlx::place_model(&mut doc, "dsp0", 0, p, None, &nm);
         }
         let notes = convert(&mut doc, 2162694, None).unwrap(); // HX Stomp: 8 places
-        assert!(hlx::blocks(&doc).iter().all(|b| b.position < 8));
-        assert!(notes.iter().any(|n| n.contains("moved to place 3")));
+                                                               // The block at the ninth place closes the nearest empty one: it stays last.
+        let places: Vec<i64> = hlx::blocks(&doc).iter().map(|b| b.position).collect();
+        assert_eq!(places, vec![0, 1, 7]);
+        assert!(notes.iter().any(|n| n.contains("keeping their order")));
     }
 
     #[test]

@@ -53,7 +53,8 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 7. **Settings stay compatible:** `Settings` has a struct-level `#[serde(default)]`; give a new
    field its value in `impl Default for Settings` (older files then load with it).
 8. **Units differ.** Use `snapshots::family_of_device(unit)` for paths, lanes, slot limits
-   (HX Stomp shares 8 slots between both lanes), snapshot counts, footswitches, expression
+   (HX Stomp holds 8 blocks on both lanes together: a limit on the count, not on the places,
+   so never move a block to make a lane "shorter"), snapshot counts, footswitches, expression
    pedals and FX loops (4 on Helix Floor/Rack, 2 on Helix LT, HX Effects and HX Stomp/XL).
 
 ## How to verify a change

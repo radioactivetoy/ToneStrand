@@ -5,6 +5,15 @@
 ### Added
 - **Focus in the `.hlx` file editor.** Effects that have Focus tones get the same button and pad as on a pedal preset. Knobs the pad moves are kept in the current snapshot, like knobs turned by hand, and undo (Ctrl+Z) covers each move.
 
+### Fixed (parallel paths)
+- **Widening the lower lane no longer rearranges the main lane** (`.hlx` editor). Main-lane blocks were squeezed to the left, which could pull a cab or delay from after the merge into the parallel part and change the sound. A unit like the HX Stomp limits how many blocks a path holds, not which places they use.
+- A lower lane can reach all the places, also on the HX Stomp; a split can sit before the last place.
+- Opening a file whose lower-lane blocks start before the split slides those blocks right; before, the split moved, and with it what ran in parallel.
+- "Remove split" puts the lower lane's effects in series where the lanes merged, in order. Before, they took the first free places, possibly ahead of the amp.
+- Changing to a unit with fewer places keeps the order of the effects.
+- No more empty box floating after the merge when the path is full.
+- Pedal presets: a new effect on the lower lane goes after the ones already there, and moving effects into or out of the lower lane switches the split on or off with them.
+
 ## 1.0.0-beta.15 - 2026-12-03
 
 ### Added

@@ -143,12 +143,12 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
             let path_full = in_path.iter().filter(|s| s.kind == Kind::Block).count() as i64 >= dev_fam.max_blocks;
             // The lower lane is drawn packed: its effects in order from the split, then one free place.
             // (The pedal keeps them in numbered slots with gaps; only their order matters.)
-            let lower_view: Vec<&SlotView> = lower
-                .iter()
-                .copied()
-                .filter(|s| s.kind != Kind::Empty)
-                .chain(lower.iter().copied().find(|s| s.kind == Kind::Empty))
-                .collect();
+            // The free place is the one after the last effect, so what is added there runs last. With the lane's last
+            // slot taken it is an earlier one, drawn where it really is.
+            let after = lower.iter().rposition(|s| s.kind != Kind::Empty).map_or(0, |i| i + 1);
+            let free_place = lower[after..].iter().chain(&lower[..after]).copied().find(|s| s.kind == Kind::Empty);
+            let mut lower_view: Vec<&SlotView> = lower.iter().copied().filter(|s| s.kind != Kind::Empty).chain(free_place).collect();
+            lower_view.sort_by_key(|s| s.position);
             let lower_end = (split_col + lower_view.len()).max(split_col + 1);
 
             // The routes at both ends, and lane B's own output when the lanes don't merge again
