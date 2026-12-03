@@ -349,26 +349,35 @@ pub fn block_count(doc: &Value, dsp: &str) -> i64 {
 /// How many positions the main lane shows on this DSP path.
 /// On shared-slot units (HX Stomp, HX Stomp XL, HX Effects), each slot on the
 /// parallel lane reduces the main lane by one so `main_slots + parallel_slots == max_blocks`.
+///
+/// On shared-slot units the lower lane takes columns from the main one, but never from under a block or the
+/// merge: HX Edit's own files use all eight places on the main lane with a block on the lower one.
 pub fn main_cols_for(doc: &Value, dsp: &str, positions: i64, max_blocks: i64, shared_slots: bool) -> i64 {
-    if shared_slots && split_of(doc, dsp).is_some() {
-        let lower_slots = lower_slots_of(doc, dsp).clamp(1, (max_blocks - 1).max(1));
-        return (max_blocks - lower_slots).clamp(1, positions);
+    if !shared_slots || !split_active(doc, dsp) {
+        return positions;
     }
-    positions
+    let lower_slots = lower_slots_of(doc, dsp).clamp(1, (max_blocks - 1).max(1));
+    let used =
+        blocks(doc).iter().filter(|b| b.dsp == dsp && b.path == 0 && b.key.starts_with("block")).map(|b| b.position + 1).max().unwrap_or(0);
+    let merge = split_of(doc, dsp).map_or(0, |s| s.2);
+    (max_blocks - lower_slots).max(used).max(merge).clamp(1, positions)
 }
 
 /// Keep main and parallel lanes within the unit's slot limits.
-/// On shared-slot units, parallel slots reduce the main lane and any main-lane
-/// blocks beyond the reduced column count are compacted left in order.
+/// A path that isn't really split is left alone (HX files keep an unused split and merge at 0 and 8).
+/// Main-lane blocks are not moved here: see `squeeze_main`.
 /// The parallel lane can be longer than the primary lane, and the merge position
 /// can sit at any column on the primary lane from `split` up to `main_cols`.
 pub fn fit_lanes(doc: &mut Value, dsp: &str, positions: i64, max_blocks: i64, shared_slots: bool) {
+    if !split_active(doc, dsp) {
+        return;
+    }
     fit_split(doc, dsp);
     let Some((_, mut sp, jp)) = split_of(doc, dsp) else { return };
     let max_lower = if shared_slots { (max_blocks - 1).max(1) } else { positions };
     let lower_slots = lower_slots_of(doc, dsp).clamp(1, max_lower);
     set_lower_slots(doc, dsp, lower_slots);
-    let main_cols = if shared_slots { (max_blocks - lower_slots).clamp(1, positions) } else { positions };
+    let main_cols = main_cols_for(doc, dsp, positions, max_blocks, shared_slots);
     let max_sp = main_cols.min(positions - lower_slots).max(0);
     if sp > max_sp {
         let shift = sp - max_sp;
@@ -386,19 +395,34 @@ pub fn fit_lanes(doc: &mut Value, dsp: &str, positions: i64, max_blocks: i64, sh
     if clamped_jp != jp {
         set_split_position(doc, dsp, true, clamped_jp);
     }
-    if shared_slots {
-        let main_blocks: Vec<HlxBlock> =
-            blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == 0 && b.key.starts_with("block")).collect();
-        let mut limit = main_cols - 1;
-        for b in main_blocks.into_iter().rev() {
-            if b.position > limit && limit >= 0 {
-                if let Some(obj) = block_mut(doc, &b) {
-                    obj.insert("@position".into(), json!(limit));
-                }
-                limit -= 1;
-            } else {
-                limit = (b.position - 1).min(limit - 1);
+}
+
+/// Make room after the lower lane grew on a shared-slot unit: main-lane blocks beyond the columns left are
+/// compacted left in order. Only for that edit (never when a file is opened), and not when they can't all fit.
+fn squeeze_main(doc: &mut Value, dsp: &str, positions: i64, max_blocks: i64, shared_slots: bool) {
+    if !shared_slots {
+        return;
+    }
+    let cols = (max_blocks - lower_slots_of(doc, dsp)).clamp(1, positions);
+    let mut main: Vec<HlxBlock> = blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == 0 && b.key.starts_with("block")).collect();
+    if main.len() as i64 > cols {
+        return;
+    }
+    main.sort_by_key(|b| b.position);
+    let mut limit = cols - 1;
+    for b in main.into_iter().rev() {
+        if b.position > limit {
+            if let Some(obj) = block_mut(doc, &b) {
+                obj.insert("@position".into(), json!(limit));
             }
+            limit -= 1;
+        } else {
+            limit = b.position - 1;
+        }
+    }
+    if let Some((_, _, jp)) = split_of(doc, dsp) {
+        if jp > cols {
+            set_split_position(doc, dsp, true, cols);
         }
     }
 }
@@ -452,6 +476,7 @@ pub fn extend_lower(doc: &mut Value, dsp: &str, positions: i64, max_blocks: i64,
         let new_main_cols = if shared_slots { (max_blocks - new_lower).clamp(1, positions) } else { positions };
         set_split_position(doc, dsp, true, (sp + new_lower).min(new_main_cols));
     }
+    squeeze_main(doc, dsp, positions, max_blocks, shared_slots);
     fit_lanes(doc, dsp, positions, max_blocks, shared_slots);
     let (_, new_sp, _) = split_of(doc, dsp)?;
     Some((new_sp + new_lower - 1).max(0) as usize)
@@ -476,6 +501,7 @@ pub fn move_to_extend_lower(doc: &mut Value, b: &HlxBlock, positions: i64, max_b
         let new_main_cols = if shared_slots { (max_blocks - new_lower).clamp(1, positions) } else { positions };
         set_split_position(doc, &b.dsp, true, (sp + new_lower).min(new_main_cols));
     }
+    squeeze_main(doc, &b.dsp, positions, max_blocks, shared_slots);
     fit_lanes(doc, &b.dsp, positions, max_blocks, shared_slots);
 }
 
@@ -876,5 +902,53 @@ mod lane_tests {
         d["data"]["tone"]["global"].as_object_mut().unwrap().remove("@topology0");
         d["data"]["tone"]["dsp0"].as_object_mut().unwrap().remove("join");
         assert!(!lanes_merge(&d, "dsp0"));
+    }
+
+    /// A Stomp preset as HX Edit and Helix Native write it: `main` positions on the top lane, `lower` on the
+    /// bottom one, the split and merge at `at`.
+    fn stomp(main: &[i64], lower: &[i64], at: (i64, i64), topology: &str) -> Value {
+        let mut doc = blank("t");
+        doc["data"]["tone"]["global"]["@topology0"] = json!(topology);
+        let dsp = &mut doc["data"]["tone"]["dsp0"];
+        dsp["split"] = json!({ "@model": "HD2_AppDSPFlowSplitY", "@position": at.0 });
+        dsp["join"] = json!({ "@model": "HD2_AppDSPFlowJoin", "@position": at.1 });
+        let all = main.iter().map(|p| (0, *p)).chain(lower.iter().map(|p| (1, *p)));
+        for (i, (path, position)) in all.enumerate() {
+            dsp[format!("block{i}")] = json!({ "@model": "HD2_DistScream808", "@path": path, "@position": position });
+        }
+        doc
+    }
+
+    fn places(doc: &Value) -> Vec<(i64, i64)> {
+        let mut v: Vec<(i64, i64)> = blocks(doc).iter().filter(|b| b.key.starts_with("block")).map(|b| (b.path, b.position)).collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn opening_a_single_path_stomp_preset_moves_nothing() {
+        // The unused split and merge sit at 0 and 8.
+        for main in [&[1, 2, 3, 5, 6, 7][..], &[0, 1, 2, 3, 4, 5, 6, 7][..]] {
+            let mut doc = stomp(main, &[], (0, 8), "A");
+            let before = doc.clone();
+            ensure_split(&mut doc, "dsp0", &|_| Vec::new());
+            fit_lanes(&mut doc, "dsp0", 8, 8, true);
+            assert_eq!(doc, before);
+            assert_eq!(main_cols_for(&doc, "dsp0", 8, 8, true), 8);
+        }
+    }
+
+    #[test]
+    fn opening_a_parallel_stomp_preset_keeps_every_block_and_the_merge_where_they_are() {
+        for (lower, at) in [(3, (3, 4)), (4, (4, 5))] {
+            let main: Vec<i64> = (0..8).filter(|p| *p != lower).collect();
+            let mut doc = stomp(&main, &[lower], at, "SABJ");
+            let before = places(&doc);
+            ensure_split(&mut doc, "dsp0", &|_| Vec::new());
+            fit_lanes(&mut doc, "dsp0", 8, 8, true);
+            assert_eq!(places(&doc), before);
+            assert_eq!(split_of(&doc, "dsp0").map(|s| (s.1, s.2)), Some(at));
+            assert_eq!(main_cols_for(&doc, "dsp0", 8, 8, true), 8);
+        }
     }
 }

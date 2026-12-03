@@ -2385,6 +2385,7 @@ impl eframe::App for App {
         // Answers of the file dialogs, before anything is drawn.
         self.poll_picks();
         self.poll_updates(ctx);
+        self.update_notes_window(ctx);
         if std::mem::take(&mut self.close_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

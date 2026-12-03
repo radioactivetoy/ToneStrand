@@ -1,7 +1,7 @@
 //! Telling the person a newer ToneStrand exists, and installing it from inside the app.
 
 use super::*;
-use crate::updates::{self, Found};
+use crate::updates::{self, Found, Note};
 
 #[derive(Default)]
 pub(super) struct UpdateState {
@@ -11,6 +11,8 @@ pub(super) struct UpdateState {
     installing: Option<Receiver<Result<(), String>>>,
     error: Option<String>,
     dismissed: bool,
+    /// The "What's new" window is open.
+    pub show_notes: bool,
 }
 
 impl App {
@@ -56,6 +58,43 @@ impl App {
         }
     }
 
+    /// What the waiting release changes, in a window of its own.
+    pub(super) fn update_notes_window(&mut self, ctx: &egui::Context) {
+        if !self.update.show_notes {
+            return;
+        }
+        let Some(Found::Newer(r)) = &self.update.found else { return };
+        let mut open = true;
+        egui::Window::new(format!("What's new in {}", r.version))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(520.0)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                    ui.set_width(520.0_f32.min(ui.available_width()));
+                    for note in &r.notes {
+                        match note {
+                            Note::Heading(t) => {
+                                ui.add_space(6.0);
+                                ui.label(RichText::new(t).strong());
+                            }
+                            Note::Item(t) => {
+                                ui.horizontal_top(|ui| {
+                                    ui.label("•");
+                                    ui.add(egui::Label::new(t).wrap());
+                                });
+                            }
+                            Note::Text(t) => {
+                                ui.label(t);
+                            }
+                        }
+                    }
+                });
+            });
+        self.update.show_notes = open;
+    }
+
     fn start_install(&mut self, ctx: &egui::Context) {
         let Some(Found::Newer(r)) = self.update.found.clone() else { return };
         let (tx, rx) = channel();
@@ -78,6 +117,9 @@ impl App {
         }
         if let Some(Found::Newer(r)) = self.update.found.clone() {
             ui.label(RichText::new(format!("ToneStrand {} is available.", r.version)).strong());
+            if !r.notes.is_empty() && ui.button("What's new").clicked() {
+                self.update.show_notes = true;
+            }
             if updates::installed_copy() && r.installer.is_some() {
                 if ui.button("Update now").on_hover_text("Downloads the installer and restarts ToneStrand").clicked() {
                     self.start_install(&ctx);

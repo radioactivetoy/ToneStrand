@@ -271,6 +271,9 @@ mod tests {
         assert_eq!(hlx::lower_slots_of(&doc, "dsp0"), 2);
 
         // The second path can be longer than the primary path (e.g. 5 parallel slots vs 3 primary slots).
+        // Two effects leave the main lane first: the unit holds eight, and a block is never stacked on another.
+        let dsp0 = doc["data"]["tone"]["dsp0"].as_object_mut().unwrap();
+        assert!(dsp0.remove("block4").is_some() && dsp0.remove("block5").is_some());
         hlx::move_split_or_join(&mut doc, "dsp0", false, 1, fam.positions, fam.max_blocks, fam.shared_slots);
         for _ in 0..3 {
             let c = hlx::extend_lower(&mut doc, "dsp0", fam.positions, fam.max_blocks, fam.shared_slots).unwrap();

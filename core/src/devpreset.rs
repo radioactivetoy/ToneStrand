@@ -397,6 +397,20 @@ impl DevicePreset {
         }
     }
 
+    /// Change what a split or merge slot is (a split's type). Another model starts with its own default
+    /// knobs; the same model keeps the values it has.
+    pub fn set_routing_model(&mut self, cat: &Catalog, path: i64, position: usize, model: i64) {
+        let Some(body) = self.body_mut(path, position) else { return };
+        if body.get(key::INLINE_MODEL).and_then(Value::as_i64) == Some(model) {
+            return;
+        }
+        let Some(slot) = body.get_mut(key::INLINE_MODEL) else { return };
+        *slot = Value::int(model);
+        if let Some(values) = body.get_mut(key::IO_VALUES) {
+            *values = values_container(cat, model);
+        }
+    }
+
     /// Empty a slot.
     pub fn clear_slot(&mut self, path: i64, position: usize) {
         if let Some(slot) = self.slot_mut(path, position) {
@@ -1226,7 +1240,7 @@ impl DevicePreset {
     /// of `c` columns has `2c + 4` slots: input 0, lane A at 1..=c, output c+1,
     /// split c+2, lane B from c+3, merge 2c+3; a split or merge attaches before
     /// main-lane slot `@position + 1`. Blocks, their cabs, knob values and on/off,
-    /// split and merge points, tempo and snapshot names are carried over.
+    /// split and merge points, the split's type, split and merge knobs, tempo and snapshot names are carried over.
     /// Snapshot knob values, controllers and footswitches are not (listed in the notes).
     pub fn from_hlx(template: &DevicePreset, doc: &serde_json::Value, cat: &Catalog) -> Result<(DevicePreset, Vec<String>), String> {
         let mut out = template.clone();
@@ -1314,6 +1328,19 @@ impl DevicePreset {
             for (at, attach) in [(split_at, split_attach), (join_at, join_attach)] {
                 if out.attach(pk, at).is_some() {
                     out.set_attach(pk, at, attach);
+                }
+            }
+            // What the split and the merge are, and their knobs.
+            for (name, slot) in [("split", split_at), ("join", join_at)] {
+                let Some(obj) = doc.pointer(&format!("{tone}/{name}")).and_then(serde_json::Value::as_object) else { continue };
+                let Some(symbol) = obj.get("@model").and_then(serde_json::Value::as_str) else { continue };
+                let Some(model) = cat.number_for_hlx(symbol, false) else {
+                    notes.push(format!("Path {}'s {name} ({symbol}) isn't in this pedal's effect list; left as it was.", d + 1));
+                    continue;
+                };
+                out.set_routing_model(cat, pk, slot, model);
+                for (i, (id, vt, def)) in cat.default_values(model).into_iter().enumerate() {
+                    out.set_value(pk, slot, i, knob_value(obj.get(&id), vt, def));
                 }
             }
             // The path's input and output: where the sound comes from and goes, and their knobs.
@@ -2047,6 +2074,25 @@ impl DevicePreset {
 #[cfg(test)]
 mod live_slot_tests {
     use super::*;
+
+    /// A split slot as the pedal keeps it: its own record (field 15) names the model and holds the knobs.
+    #[test]
+    fn a_splits_type_changes_in_its_own_record() {
+        let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let record = Value::map(vec![
+            (key::INLINE_MODEL, Value::int(amp + 1000)),
+            (13, Value::int(4)),
+            (key::IO_VALUES, Value::map(vec![(2, Value::int(0)), (3, Value::int(0)), (4, Value::Array(Vec::new(), 0x90))])),
+        ]);
+        let split = Value::map(vec![(key::KIND, Value::int(2)), (key::BODY, Value::map(vec![(key::SPLIT_BODY, record)]))]);
+        let mut doc = DevicePreset::path_for_tests(vec![split]);
+        doc.set_routing_model(&cat, 0, 0, amp);
+        let slot = &doc.slots()[0];
+        assert_eq!(slot.model, Some(amp));
+        assert_eq!(slot.values.len(), cat.default_values(amp).len(), "the new model's knobs");
+        assert_eq!(doc.attach(0, 0), Some(4), "where it sits is kept");
+    }
 
     #[test]
     fn a_slots_effect_comes_back_in_the_shape_a_live_add_sends() {

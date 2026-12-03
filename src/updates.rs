@@ -16,6 +16,16 @@ pub struct Release {
     pub version: String,
     /// The Windows installer to download, when the release has one.
     pub installer: Option<String>,
+    /// What is new in it, as plain lines (empty when the release says nothing).
+    pub notes: Vec<Note>,
+}
+
+/// A line of a release's notes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Note {
+    Heading(String),
+    Item(String),
+    Text(String),
 }
 
 /// What a check found.
@@ -77,7 +87,47 @@ pub fn read_release(json: &str, current: &str) -> Found {
                 .then(|| x.get("browser_download_url")?.as_str().map(String::from))?
         })
     });
-    Found::Newer(Release { version, installer })
+    let notes = read_notes(v.get("body").and_then(|b| b.as_str()).unwrap_or(""));
+    Found::Newer(Release { version, installer, notes })
+}
+
+/// The release's text up to its install instructions (the release workflow puts the changelog
+/// section first), with the Markdown marks taken out.
+fn read_notes(body: &str) -> Vec<Note> {
+    let mut out = Vec::new();
+    for line in body.lines().map(str::trim) {
+        if line.starts_with("### Install") || line.starts_with("### Android (work in progress)") {
+            break;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(h) = line.strip_prefix('#') {
+            out.push(Note::Heading(plain(h.trim_start_matches('#').trim())));
+        } else if let Some(i) = line.strip_prefix("- ") {
+            out.push(Note::Item(plain(i)));
+        } else {
+            out.push(Note::Text(plain(line)));
+        }
+    }
+    out
+}
+
+/// Bold and code marks dropped, `[text](address)` reduced to its text.
+fn plain(s: &str) -> String {
+    let s = s.replace("**", "").replace('`', "");
+    let mut out = String::new();
+    let mut rest = s.as_str();
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let link = after.find("](").and_then(|mid| after[mid + 2..].find(')').map(|end| (mid, mid + 2 + end)));
+        let Some((mid, end)) = link else { break };
+        out.push_str(&rest[..open]);
+        out.push_str(&after[..mid]);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 fn curl() -> Command {
@@ -144,6 +194,19 @@ mod tests {
         assert!(!is_newer("1.0.0-beta.12", "1.0.0"));
         assert!(is_newer("1.1.0-beta.1", "1.0.0"));
         assert!(!is_newer("1.0.0", "1.0.0"));
+    }
+
+    #[test]
+    fn the_notes_stop_before_the_install_instructions() {
+        let body = "
+### Fixed ([#3](https://x/3))
+- **Opening** a `.hlx` keeps its blocks.
+
+### Install
+- the exe";
+        assert_eq!(read_notes(body), vec![Note::Heading("Fixed (#3)".into()), Note::Item("Opening a .hlx keeps its blocks.".into())]);
+        assert_eq!(read_notes("No changes."), vec![Note::Text("No changes.".into())]);
+        assert!(read_notes("").is_empty());
     }
 
     #[test]

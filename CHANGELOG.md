@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-beta.15 - 2026-12-03
+
+### Added
+- **The update notice shows what is new.** "What's new" beside "Update now" lists the changes of the release that is waiting.
+
+### Fixed
+- **Opening an HX Stomp `.hlx` no longer moves its blocks.** A preset with one path showed only one or two of its blocks, stacked on each other, and a parallel preset could have a block pulled from after the merge into the parallel part. Saving such a tab would have written the moved positions. Opening a file now changes nothing.
+- **Sending a `.hlx` to the pedal keeps the split and merge settings.** The split's type (A/B, Crossover, Dynamic) and the split and merge knobs were dropped; the pedal kept what the target preset had.
+
 ## 1.0.0-beta.14 - 2026-12-02
 
 No changes to the program: this release exists to try the in-app update from beta.13.
