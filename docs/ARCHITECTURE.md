@@ -43,7 +43,7 @@ thread. Everything else is plain data structures edited in place every frame.
 | `core/src/hlx.rs` | `.hlx` JSON helpers: blocks, paths, split/merge, moving/placing models, blank presets per unit. |
 | `core/src/units.rs` | Converting a `.hlx` to another unit with a report of everything that doesn't fit. |
 | `core/src/devpreset_to_hlx.rs` | `DevicePreset::to_hlx`: a pedal document as a `.hlx` (the reverse of `from_hlx`), with a round-trip test over real presets; `guess_device` finds the unit a document came from. |
-| `core/src/devpreset.rs` | `DevicePreset`: the pedal's own document (parse/encode byte-for-byte), slots, values, snapshots, controllers, footswitches, split/merge attach, Command Center (commands, Momentary, per-snapshot values, footswitch records), `.hlx` → pedal conversion (including Command Center). |
+| `core/src/devpreset.rs` | `DevicePreset`: the pedal's own document (parse/encode byte-for-byte), slots, values, snapshots, showing another snapshot of a document that isn't on the pedal (`show_snapshot`), putting a knob on snapshots (`put_on_snapshots`), controllers, footswitches, split/merge attach, Command Center (commands, Momentary, per-snapshot values, footswitch records), `.hlx` → pedal conversion (including Command Center). |
 | `core/src/hxtra.rs` | HXtra's snapshots 4-6 on the HX Stomp (tone key `0x64`, `HX6B`): a read-only reader with tests; nothing writes it (see docs/HXTRA.md). |
 | `core/src/catalog/` | The effects list: model numbers ↔ symbols, names, categories, colours, parameters with display formatting, DSP loads, picker groups. `mod.rs` reads it from HX Edit's installed files or from the built-in pack; `load_best` picks HX Edit's when found and not older (by symbol count), else the built-in one (`CatalogSource` says which). `pack.rs` is the pack format (gzip JSON). `catalogs/<HX Edit version>/` holds the committed packs, made with `--export-catalog <res> <catalogs> <version>`; `core/build.rs` embeds the newest (by `catalog/version.rs`, shared with the build script). Known limit: "newer" is judged only by the number of models, because HX Edit's files carry no version; an HX Edit update that only changes knobs or ranges, with no new model, is not seen as newer (HX Edit wins a tie, so an installed copy of that update is still used). |
 | `core/src/cmdslots.rs` | Command Center data without drawing: per-unit slot tables and field order (`controllers.rs` keeps the drawing and re-exports it). |
@@ -68,7 +68,7 @@ thread. Everything else is plain data structures edited in place every frame.
 | `modelinfo.rs` | Effect photos and descriptions (`assets/models`, Line 6 material from its firmware release notes; see README). For an amp + cab or dual cab, `photo_tile()` draws one photo at a fixed size (the amp's, and the cab's in its own section); `about()` gives the description for the help pop-up. |
 | `core/src/realnames.rs` | Optional real-gear names for effects. |
 | `core/src/focus.rs` | Focus mode's data and maths, no drawing: the five tones of each model (`FocusModel`), `weights` (the blend on the plane), `evaluate` (the value of every parameter at a point), `locate` (where on the pad a block's current values sit, with `GHOST_MAX_ERROR`), the resolver from Helix Stadium Native's folder to the pedal's symbols and value indices (`FocusSet::resolve`, constant parameters left out), and the pack (gzip JSON, `to_pack` / `from_pack`). The built-in pack in `focus/<version>/` is embedded by `core/build.rs` (the newest version is used). |
-| `editors/focus_pad.rs` | The Focus pad of a block, pedal preset or `.hlx` (through `PadTarget`): the photo as background, the five tones, the puck or a ghost ring, Centre / Revert / Undo / Redo, the pad's own history for the live preset, paced live sending, the on/off choice per effect (kept in the settings), and the knob-grid order and dots. Pure helpers (position and values, snapping, label fade, flush pacing, `knob_order`, `locate` rules, the undo stack) are at the top and tested. |
+| `editors/focus_pad.rs` | The Focus pad of a block, pedal preset or `.hlx` (through `PadTarget`): the photo as background, the five tones, the puck or a ghost ring, Centre / Revert / Undo / Redo, the pad's own history for the live preset (kept per snapshot), putting the knobs it moves on snapshots (pedal documents), paced live sending, the on/off choice per effect (kept in the settings), and the knob-grid order and dots. Pure helpers (position and values, snapping, label fade, flush pacing, `knob_order`, `locate` rules, the undo stack) are at the top and tested. |
 
 ## Data model
 
@@ -93,7 +93,9 @@ thread. Everything else is plain data structures edited in place every frame.
    applied to the document (moves, toggles, picker requests, split/merge changes).
 3. On a live pedal document each change also pushes a `Cmd` (`SetParam`, `SetEnabled`,
    `MoveBlock`, `MoveSplit`/`MoveJoin`, `AssignController`, ...). The window sends them to the
-   device thread after the frame.
+   device thread after the frame. `SnapshotKnobs` (Focus) assigns several knobs to snapshots
+   before their new values; the window has already made the same change to its copy, so no fresh
+   copy is read back.
 4. The device thread runs commands one by one (Command Center edits use the pedal's own requests and are checked by reading back); after structural changes it re-reads the live
    preset and sends `Event::Document`, which replaces the live tab's document. When several such edits are sent in a row, `window/refresh.rs` shows only the newest copy.
 5. The effect picker (`editors::picker_window`) is a separate window; its pick comes back to

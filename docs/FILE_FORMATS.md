@@ -73,6 +73,12 @@ Each snapshot entry: `4` name, `5` tempo, `2` knob values for the controller ass
 (64 records `[footswitch on, assignment order t, value]`, unused `[false, 64, nil]`),
 `3` per-slot on/off (indexed by wire number, element 1).
 
+Seen in 126 presets read from an HX Stomp: for the current snapshot, the stored knob values and
+the blocks' and splits' on/off match the slots; a merge's on/off entry is not used (it reads off
+while the merge is on); the stored tempo often differs from the preset's, so ToneStrand doesn't
+apply it when it shows another snapshot. Showing a snapshot recalls the knobs on snapshots and on
+footswitches; knobs on expression pedals or MIDI follow their controller.
+
 ### Controllers (`tone[4]`)
 
 One entry per controller number; each holds records

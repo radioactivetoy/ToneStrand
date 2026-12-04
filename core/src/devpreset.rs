@@ -1365,8 +1365,8 @@ impl DevicePreset {
     /// of `c` columns has `2c + 4` slots: input 0, lane A at 1..=c, output c+1,
     /// split c+2, lane B from c+3, merge 2c+3; a split or merge attaches before
     /// main-lane slot `@position + 1`. Blocks, their cabs, knob values and on/off,
-    /// split and merge points, the split's type, split and merge knobs, tempo and snapshot names are carried over.
-    /// Snapshot knob values, controllers and footswitches are not (listed in the notes).
+    /// split and merge points, the split's type, split and merge knobs, tempo, snapshot names and on/offs, controllers with
+    /// their snapshot values, footswitches and the Command Center are carried over. What can't be is listed in the notes.
     pub fn from_hlx(template: &DevicePreset, doc: &serde_json::Value, cat: &Catalog) -> Result<(DevicePreset, Vec<String>), String> {
         let mut out = template.clone();
         let mut notes = Vec::new();

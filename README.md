@@ -23,7 +23,7 @@ Every amp and effect that has Focus tones gets a **Focus** button in its block's
 becomes a pad with five named tones (a centre and four corners; the names come from Line 6's Helix Stadium). Drag or tap on
 the pad and several parameters move together, blended between the tones; the knobs beside it turn with the puck and the pedal
 follows live. Nothing is written until you click or drag, a gesture is one undo step, and Revert goes back to how the effect
-was before. It has been used on an HX Stomp (the other Helix-family pedals share the effects but have not been tried), and it is something HX Edit does not have.
+was before. On a preset with snapshots it changes only the current one: the knobs it moves are put on snapshots. It has been used on an HX Stomp (the other Helix-family pedals share the effects but have not been tried), and it is something HX Edit does not have.
 Read [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) for how to use it and where the tones come from.
 
 ![The ToneStrand editor connected to an HX Stomp: the pedal's presets on the left, the loaded preset's signal chain on top, the selected amp's knobs below](docs/images/editor.png)

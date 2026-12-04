@@ -8,7 +8,7 @@ Read this first, then `docs/ARCHITECTURE.md`. The protocol and formats are in
 ```sh
 cargo build --workspace         # debug (optimised enough to use); two crates: the app and core/
 cargo build --release
-cargo test --workspace          # 123 tests (1 ignored); must stay green
+cargo test --workspace          # about 260 tests (1 ignored); must stay green
 cargo fmt                       # rustfmt.toml sets the style; CI runs `cargo fmt --check`
 cargo clippy --workspace --all-targets -- -D warnings   # must stay clean (CI runs these)
 cargo run -- --help             # the command-line tools
@@ -57,6 +57,16 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
    so never move a block to make a lane "shorter"), snapshot counts, footswitches, expression
    pedals and FX loops (4 on Helix Floor/Rack, 2 on Helix LT, HX Effects and HX Stomp/XL).
 
+9. **Snapshots of a pedal document** have rules of their own (`core/src/devpreset.rs`):
+   - Showing another snapshot of a preset that isn't on the pedal goes through `show_snapshot`
+     (on the live preset the pedal switches: `Cmd::Snapshot`).
+   - A knob on a controller also has a value stored per snapshot; `set_value` and
+     `set_paired_value` keep the current one's up to date. Don't write knob values around them.
+   - A knob that is not on snapshots has one value for all of them. Focus puts the knobs it is
+     about to move on snapshots first (`put_on_snapshots`, and `Cmd::SnapshotKnobs` before the
+     new values on the live preset), so a pad gesture changes the current snapshot only.
+   - Anything the Focus pad remembers (puck, Revert, Undo) belongs to one snapshot.
+
 ## How to verify a change
 
 - `cargo fmt`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` (CI runs all three on pull requests).
@@ -93,6 +103,8 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 - Some live operations haven't been tried on a pedal: knob changes on a paired cab
   (`26: 1`) and controller min/max/CC live edits. Snapshot copy on the live preset uses the
   pedal's own ops 90/91 (checked on an HX Stomp only).
+- Switching snapshots in a pedal preset opened from a slot or file is checked by tests on real
+  presets, not by clicking through it; tempo does not follow the snapshot there.
 - Sends/returns: drawn as loop markers; placing them uses the nearest free slot. A return
   placed before its send is flagged, not prevented.
 - macOS builds in CI but has never been run; there is no Linux build yet.
@@ -101,7 +113,8 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
   a Momentary switch for CC Toggle and Hotkey. Slot order is from live capture. On the loaded preset a
   change is written to the pedal's own requests where they suffice (ops 67/68/58, checked by reading back, else the edit buffer, op 21) and kept by "Save on pedal". A `.hlx` sent to the
   pedal carries its Command Center. The other units use a per-unit slot table from the documentation (not checked
-  on a unit; see docs/ROADMAP.md). Not built: ops 67/68/88 live (op 21 is used).
+  on a unit; see docs/ROADMAP.md). An edit for a snapshot the pedal has not selected goes through the edit buffer (op 21),
+  because selecting it (op 88) would recall it.
   `docs/COMMAND_CENTER.md` has every type's field order and the live requests.
 - Device-preset lower lanes are drawn packed; `.hlx` lower lanes are still drawn by stored
   position.
