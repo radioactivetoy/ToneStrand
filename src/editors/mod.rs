@@ -804,11 +804,83 @@ fn snapped(v: f64, step: f64) -> f64 {
     }
 }
 
+/// How many steps a wheel notch counts for on a long-range knob, by the seconds since the one before.
+fn wheel_times(gap: f64) -> f64 {
+    match gap {
+        g if g < 0.06 => 100.0,
+        g if g < 0.12 => 20.0,
+        _ => 1.0,
+    }
+}
+
+/// How many steps a point of dragging counts for on a long-range knob, by the pointer's speed (points a second).
+fn drag_times(speed: f32) -> f64 {
+    match speed {
+        s if s < 120.0 => 1.0,
+        s if s < 400.0 => 5.0,
+        _ => 20.0,
+    }
+}
+
+/// The wheel over a knob between frames.
+#[derive(Clone, Copy, Default)]
+struct Wheel {
+    /// When the last notch came, and which way it went.
+    last: f64,
+    dir: f64,
+    /// Scrolled and not yet a whole notch (a touchpad or a fine wheel sends parts of one).
+    rest: f32,
+}
+
+impl Wheel {
+    /// Take `scrolled` notches at `now`: the whole notches to move and how many steps each counts for.
+    fn take(&mut self, scrolled: f32, now: f64) -> (f64, u32, f64) {
+        let dir = f64::from(scrolled.signum());
+        if dir != self.dir {
+            self.rest = 0.0;
+        }
+        let total = self.rest + scrolled.abs();
+        // A hair under one still counts: parts that add up to a notch must not fall short by rounding.
+        let notches = (total + 0.001).floor();
+        self.rest = (total - notches).max(0.0);
+        let turned_back = dir != self.dir;
+        self.dir = dir;
+        if notches < 1.0 {
+            return (dir, 0, 1.0);
+        }
+        let times = if turned_back { 1.0 } else { wheel_times((now - self.last) / f64::from(notches)) };
+        self.last = now;
+        (dir, notches as u32, times)
+    }
+}
+
+/// Where on a knob's 270-degree track a point `from` its centre is, 0 to 1; `None` inside the cap, outside the
+/// knob and in the gap at the bottom.
+fn ring_at(from: Vec2, size: f32) -> Option<f64> {
+    let distance = from.length();
+    // The cap's edge is 10 points in from the knob's (see the drawing).
+    if distance < size / 2.0 - 10.0 || distance > size / 2.0 + 2.0 {
+        return None;
+    }
+    let sweep = std::f32::consts::PI * 1.5;
+    let turned = (from.y.atan2(from.x) - std::f32::consts::PI * 0.75).rem_euclid(std::f32::consts::TAU);
+    // A little past either end still means that end.
+    let slack = 0.12;
+    if turned <= sweep + slack {
+        Some(f64::from((turned / sweep).min(1.0)))
+    } else if turned >= std::f32::consts::TAU - slack {
+        Some(0.0)
+    } else {
+        None
+    }
+}
+
 /// A round knob: drag up/down or left/right (hold Shift for fine movement), scroll
-/// over it, or double-click to return to the default. The wheel and the arrows move the
-/// value shown by one step (`meta` says how it is shown). Returns (changed, send now).
+/// over it, click its ring with the mouse to go there, or double-click to return to the default. The wheel and the arrows move the
+/// value shown by one step (`meta` says how it is shown); on a long range, turning or
+/// dragging faster moves more. Returns (changed, send now).
 fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, default: Option<f64>, meta: Option<&Param>) -> (bool, bool) {
-    let size = 46.0;
+    let size = 54.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click_and_drag());
     let span = (hi - lo).max(1e-9);
     *value = value.clamp(lo, hi);
@@ -822,8 +894,10 @@ fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, defau
         let raw_id = resp.id.with("drag-value");
         let raw: f64 = if resp.drag_started() { *value } else { ui.data(|x| x.get_temp(raw_id)).unwrap_or(*value) };
         let step = catalog::shown_step(meta, raw, lo, hi);
-        // The whole range in 150 points, but no more than a few steps a point: a long delay time would leap.
-        let raw = (raw + delta * (span / 150.0).min(step * 5.0) * fine).clamp(lo, hi);
+        // The whole range in 150 points, but no more than a few steps a point (a long delay time would leap):
+        // on a long range, as many as the pointer's speed asks for.
+        let times = if catalog::long_range(meta, raw, lo, hi) { drag_times(ui.input(|i| i.pointer.velocity().length())) } else { 5.0 };
+        let raw = (raw + delta * (span / 150.0).min(step * times) * fine).clamp(lo, hi);
         ui.data_mut(|x| x.insert_temp(raw_id, raw));
         *value = if raw <= lo || raw >= hi { raw } else { snapped(raw, step) };
     }
@@ -831,11 +905,39 @@ fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, defau
         commit = true;
     }
     if resp.hovered() {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
-        if scroll != 0.0 {
-            *value = catalog::step_value(meta, *value, lo, hi, scroll.signum() as f64);
-            commit = true;
+        // In notches: a wheel sends lines, some touchpads send points.
+        let (scrolled, now) = ui.input(|i| {
+            let notches: f32 = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, .. } => Some(delta.y / 50.0),
+                    egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                    _ => None,
+                })
+                .sum();
+            (notches, i.time)
+        });
+        if scrolled != 0.0 {
+            let id = resp.id.with("wheel");
+            let mut wheel: Wheel = ui.data(|x| x.get_temp(id)).unwrap_or_default();
+            let (dir, notches, times) = wheel.take(scrolled, now);
+            ui.data_mut(|x| x.insert_temp(id, wheel));
+            let long = catalog::long_range(meta, *value, lo, hi);
+            for _ in 0..notches {
+                *value = catalog::fast_step_value(meta, *value, lo, hi, dir, if long { times } else { 1.0 });
+                commit = true;
+            }
         }
+    }
+    // A click on the ring goes there. The mouse only: a finger can't aim at it, and a stray tap would be heard.
+    let by_touch = theme::touch() || ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Touch { .. })));
+    let pointed = if by_touch { None } else { resp.hover_pos().or(resp.interact_pointer_pos()) };
+    let pointed = pointed.and_then(|p| ring_at(p - rect.center(), size));
+    if let Some(at) = pointed.filter(|_| resp.clicked()) {
+        let v = lo + at * span;
+        *value = if at <= 0.0 || at >= 1.0 { v } else { snapped(v, catalog::shown_step(meta, v, lo, hi)) };
+        commit = true;
     }
     if resp.double_clicked() {
         if let Some(d) = default {
@@ -891,7 +993,7 @@ fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, defau
     }
     *value = value.clamp(lo, hi);
 
-    // Drawing: a 270-degree track, the filled part, and a pointer.
+    // Drawing: a 270-degree track, the filled part, the cap and its pointer.
     let p = ui.painter();
     let c = rect.center();
     let r = size / 2.0 - 4.0;
@@ -907,18 +1009,23 @@ fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, defau
             })
             .collect()
     };
-    p.add(egui::Shape::line(arc(start, start + sweep), Stroke::new(4.0_f32, line())));
+    p.add(egui::Shape::line(arc(start, start + sweep), Stroke::new(4.0_f32, theme::knob_track())));
     let active = resp.hovered() || resp.dragged();
     let col = if active { accent() } else { accent().linear_multiply(0.85) };
     if frac > 0.0 {
         p.add(egui::Shape::line(arc(start, start + sweep * frac), Stroke::new(4.0_f32, col)));
     }
-    p.circle_filled(c, r - 6.0, if active { card_hi() } else { panel() });
+    p.circle(c, r - 5.0, theme::knob_cap(active), Stroke::new(1.0_f32, theme::knob_rim()));
     let a = start + sweep * frac;
     p.line_segment(
-        [c + Vec2::new(a.cos(), a.sin()) * (r - 15.0), c + Vec2::new(a.cos(), a.sin()) * (r - 6.0)],
+        [c + Vec2::new(a.cos(), a.sin()) * (r - 16.0), c + Vec2::new(a.cos(), a.sin()) * (r - 7.0)],
         Stroke::new(2.5_f32, ink()),
     );
+    // Where a click would take it.
+    if let Some(at) = pointed.filter(|_| resp.hovered() && !resp.dragged()) {
+        let a = start + sweep * at as f32;
+        p.circle_filled(c + Vec2::new(a.cos(), a.sin()) * r, 3.0, ink());
+    }
     crate::theme::focus_ring(ui, &resp, 24);
     let shown = *value;
     resp.widget_info(|| egui::WidgetInfo::slider(true, shown, label));
@@ -1871,6 +1978,36 @@ mod fit_tests {
 #[cfg(test)]
 mod step_tests {
     use super::snapped;
+
+    #[test]
+    fn a_wheel_turned_faster_counts_for_more() {
+        use super::Wheel;
+        let mut w = Wheel::default();
+        assert_eq!(w.take(1.0, 10.0), (1.0, 1, 1.0), "the first notch");
+        assert_eq!(w.take(1.0, 10.5), (1.0, 1, 1.0), "slowly");
+        assert_eq!(w.take(1.0, 10.59), (1.0, 1, 20.0), "briskly");
+        assert_eq!(w.take(1.0, 10.62), (1.0, 1, 100.0), "a spin");
+        assert_eq!(w.take(-1.0, 10.64), (-1.0, 1, 1.0), "turning back is careful again");
+        // A touchpad's parts of a notch add up.
+        let mut w = Wheel::default();
+        assert_eq!(w.take(0.4, 20.0).1, 0);
+        assert_eq!(w.take(0.4, 20.01).1, 0);
+        assert_eq!(w.take(0.4, 20.02).1, 1);
+    }
+
+    #[test]
+    fn the_ring_runs_from_bottom_left_to_bottom_right() {
+        use super::{ring_at, Vec2};
+        let at = |x: f32, y: f32| ring_at(Vec2::new(x, y), 54.0);
+        let near = |a: Option<f64>, b: f64| a.is_some_and(|a| (a - b).abs() < 0.01);
+        assert!(near(at(0.0, -23.0), 0.5), "the top");
+        assert!(near(at(-23.0, 0.0), 1.0 / 6.0), "the left");
+        assert!(near(at(23.0, 0.0), 5.0 / 6.0), "the right");
+        assert!(near(at(-16.3, 16.3), 0.0) && near(at(16.3, 16.3), 1.0), "the ends");
+        assert_eq!(at(0.0, 23.0), None, "the gap at the bottom");
+        assert_eq!(at(0.0, -8.0), None, "the cap");
+        assert_eq!(at(0.0, -35.0), None, "outside");
+    }
 
     #[test]
     fn a_drag_lands_on_a_round_value() {

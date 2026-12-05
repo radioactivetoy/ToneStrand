@@ -139,6 +139,21 @@ pub fn card_hi() -> Color32 {
 pub fn line() -> Color32 {
     pick(0x2a2d34, 0xcfd4de)
 }
+/// A knob's cap, lighter than the card so that it shows (more so under the pointer), the rim
+/// around it and the empty part of its ring.
+pub fn knob_cap(active: bool) -> Color32 {
+    if active {
+        pick(0x3c4250, 0xe2e6ef)
+    } else {
+        pick(0x323742, 0xeef0f5)
+    }
+}
+pub fn knob_rim() -> Color32 {
+    pick(0x4a5160, 0xaab2c2)
+}
+pub fn knob_track() -> Color32 {
+    pick(0x3b404b, 0xd3d8e2)
+}
 /// The fill of a hovered button.
 pub fn hover_fill() -> Color32 {
     pick(0x353c4c, 0xd8deea)

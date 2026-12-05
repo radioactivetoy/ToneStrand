@@ -3,10 +3,13 @@
 ## Unreleased
 
 ### Added
+- **Slightly bigger knobs, and a click on the ring goes there** (with the mouse; a dot shows where). Touch is as before.
+- **Long-range knobs go faster the faster you turn them.** On delay and decay times, frequencies and levels in dB, a slow wheel notch is one step, a brisk one 20 and a fast spin 100 (never more than a twentieth of the range); a quick drag covers more than a slow one. Knobs with up to 200 steps are as before.
 - **Pin the effects list.** "Pin" in "Change the effect" (or Settings, Editor) keeps the list beside the editor (on a wide window), to try one effect or amp after another: click one, or click in the list and step with Up and Down. It follows the selected block, and "Back to ..." returns the effect that was there first, with its knobs, snapshot values and footswitch and controller assignments. Not on Android.
 - The effect picker marks the effect that is in the block now.
 
 ### Changed
+- **Knobs are easier to see.** A lighter cap with a thin rim, and a brighter empty ring, in both themes.
 - **Settings is rearranged**: categories on the left (General, Display, Editor, Libraries, Pedal, Effects, About), and only the chosen one on the right. In a narrow window the categories are a row above. The settings themselves are unchanged.
 
 ### Fixed

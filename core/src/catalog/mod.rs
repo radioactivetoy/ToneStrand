@@ -1177,6 +1177,31 @@ pub fn step_value(meta: Option<&Param>, v: f64, lo: f64, hi: f64, dir: f64) -> f
     next.clamp(lo, hi)
 }
 
+/// Whether a knob has so many steps (a delay time, a frequency, a level in dB) that it should move faster
+/// the faster it is turned.
+pub fn long_range(meta: Option<&Param>, v: f64, lo: f64, hi: f64) -> bool {
+    let step = shown_step(meta, v, lo, hi);
+    meta.is_some() && step > 0.0 && (hi - lo) / step > 200.5
+}
+
+/// A notch that counts as `times` steps (see [`step_value`] for one), landing on a round number of them.
+/// No notch goes more than a twentieth of the range, so a level or a frequency leaps less than a delay time.
+pub fn fast_step_value(meta: Option<&Param>, v: f64, lo: f64, hi: f64, dir: f64, times: f64) -> f64 {
+    let step = shown_step(meta, v, lo, hi);
+    let most = if step > 0.0 { (hi - lo) / step / 20.0 } else { 1.0 };
+    // The largest of these that is asked for and allowed.
+    let times = [100.0, 50.0, 20.0, 10.0, 5.0, 2.0].into_iter().find(|t| *t <= times && *t <= most + 0.5).unwrap_or(1.0);
+    if times <= 1.0 {
+        return step_value(meta, v, lo, hi, dir);
+    }
+    let big = step * times;
+    let mut next = ((v / big).round() + dir) * big;
+    if (next - v) * dir <= 0.0 {
+        next += dir * big;
+    }
+    next.clamp(lo, hi)
+}
+
 /// How far a number moves for each point it is dragged: its range in 200 points, but no more than a few
 /// steps a point, so that a long delay time doesn't leap.
 pub fn drag_speed(meta: Option<&Param>, v: f64, lo: f64, hi: f64) -> f64 {
@@ -1847,6 +1872,19 @@ mod parse_shown_tests {
                 }
             }
         }
+        // Long ranges can be turned faster; short ones can't. Fast notches land on round numbers.
+        assert!(long_range(Some(&time), 0.66, 0.0, 8.0));
+        assert!(!long_range(Some(&mix), 0.5, 0.0, 1.0));
+        assert!(near(fast_step_value(Some(&time), 0.663, 0.0, 8.0, 1.0, 20.0), 0.68));
+        assert!(near(fast_step_value(Some(&time), 0.663, 0.0, 8.0, -1.0, 20.0), 0.64));
+        assert!(near(fast_step_value(Some(&time), 0.663, 0.0, 8.0, 1.0, 1.0), 0.664));
+        assert_eq!(fast_step_value(Some(&time), 7.999, 0.0, 8.0, 1.0, 20.0), 8.0);
+        assert!(near(fast_step_value(Some(&time), 0.663, 0.0, 8.0, 1.0, 100.0), 0.8));
+        assert!(near(fast_step_value(Some(&time), 0.8, 0.0, 8.0, 1.0, 100.0), 0.9));
+        // A level has 660 steps of 0.1 dB: a spin moves 2 dB, not 10.
+        let wide = param("volume", -60.0, 6.0, DisplaySpec { format_units: Some("%+.1f dB".into()), ..Default::default() });
+        assert!((fast_step_value(Some(&wide), 0.0, -60.0, 6.0, -1.0, 100.0) + 2.0).abs() < 1e-6);
+
         // A long time is dragged a few milliseconds a point; a percentage as before.
         assert!(near(drag_speed(Some(&time), 0.66, 0.0, 8.0), 0.005));
         assert!(near(drag_speed(Some(&mix), 0.5, 0.0, 1.0), 0.005));
