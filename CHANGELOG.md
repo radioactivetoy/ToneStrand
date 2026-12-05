@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-beta.18 - 2026-12-05
 
 ### Added
 - **Slightly bigger knobs, and a click on the ring goes there** (with the mouse; a dot shows where). Touch is as before.
