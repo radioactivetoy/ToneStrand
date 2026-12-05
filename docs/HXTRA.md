@@ -6,7 +6,7 @@ on an HXtra pedal yet: the reader follows HXtra's own research notes, and the te
 
 ## Using it
 
-Settings > HXtra: tick **HXtra firmware (HX Stomp)** (off by default). Then, for an HX Stomp preset that has bank B:
+Settings > Effects: tick **HXtra firmware (HX Stomp)** (off by default). Then, for an HX Stomp preset that has bank B:
 
 - the editor's top bar shows snapshots 4-6 after 1-3, greyed and labelled "HXtra". They can't be picked, renamed or copied:
   switch to them on the pedal. Hovering one shows its tempo (when it reads as a plausible BPM) and which blocks it turns on and off;

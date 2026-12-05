@@ -1201,6 +1201,81 @@ impl DevicePreset {
         }
     }
 
+    /// Take a slot's knobs off their controllers and footswitches (its on/off assignment stays). For a slot
+    /// that gets another effect: the old one's knob numbers mean nothing there.
+    pub fn drop_knob_controllers(&mut self, wire: i64) {
+        let list = self.controllers();
+        let kept: Vec<Ctl> = list.iter().filter(|c| !(c.kind == 0 && c.wire == wire)).cloned().collect();
+        if kept.len() != list.len() {
+            self.set_controllers(&kept);
+        }
+        let is_knob = |r: &Value| {
+            r.get(11).is_some_and(|i| i.get(0).and_then(Value::as_i64) == Some(2) && i.get(8).and_then(Value::as_i64) == Some(wire))
+        };
+        if let Some(Value::Array(table, _)) = self.tone.at_mut(&[3, 8]) {
+            for sw in table.iter_mut() {
+                if let Value::Array(recs, _) = sw {
+                    if recs.iter().any(is_knob) {
+                        recs.retain(|r| !is_knob(r));
+                        if recs.is_empty() {
+                            *sw = Value::Nil;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Put one slot back as it is in `from`, an earlier copy of this preset: the effect with its knobs, its
+    /// on/off in each snapshot, its knobs' controllers with their snapshot values, and its footswitches.
+    /// Everything else stays as it is now. False when either copy has no such slot.
+    pub fn restore_block(&mut self, from: &DevicePreset, path: i64, position: usize) -> bool {
+        let wire = 20 * path + position as i64;
+        let Some(old) = from.tone.at(&[path, key::SLOTS]).and_then(Value::as_array).and_then(|a| a.get(position)).cloned() else {
+            return false;
+        };
+        let Some(slot) = self.slot_mut(path, position) else { return false };
+        *slot = old;
+        for s in 0..self.snapshot_names().len() {
+            if let Some(on) = from.snapshot_enabled(s, wire.max(0) as usize) {
+                self.set_snapshot_enabled(s, wire.max(0) as usize, on);
+            }
+        }
+        let theirs = |c: &Ctl| c.kind != 1 && c.wire == wire;
+        let now = self.controllers();
+        let then: Vec<Ctl> = from.controllers().into_iter().filter(|c| theirs(c)).collect();
+        if now.iter().any(theirs) || !then.is_empty() {
+            let mut list: Vec<Ctl> = now.into_iter().filter(|c| !theirs(c)).collect();
+            for c in then {
+                let order = (c.controller, c.wire, c.index);
+                let at = list.iter().position(|x| (x.controller, x.wire, x.index) > order).unwrap_or(list.len());
+                list.insert(at, c);
+            }
+            self.set_controllers(&list);
+        }
+        let ours = |r: &Value| r.get(11).and_then(|i| i.get(8)).and_then(Value::as_i64) == Some(wire);
+        let old_switches = from.tone.at(&[3, 8]).and_then(Value::as_array).cloned().unwrap_or_default();
+        if let Some(Value::Array(table, _)) = self.tone.at_mut(&[3, 8]) {
+            for (n, sw) in table.iter_mut().enumerate() {
+                let had: Vec<Value> =
+                    old_switches.get(n).and_then(Value::as_array).into_iter().flatten().filter(|r| ours(r)).cloned().collect();
+                let has: Vec<Value> = sw.as_array().into_iter().flatten().filter(|r| ours(r)).cloned().collect();
+                if had == has {
+                    continue;
+                }
+                let mut recs: Vec<Value> = sw.as_array().into_iter().flatten().filter(|r| !ours(r)).cloned().collect();
+                recs.extend(had);
+                *sw = match (&*sw, recs.is_empty()) {
+                    (_, true) => Value::Nil,
+                    (Value::Array(_, f), false) => Value::Array(recs, *f),
+                    _ => Value::Array(recs, crate::msgpack::AUTO),
+                };
+            }
+        }
+        self.sync_split_active(path);
+        true
+    }
+
     /// The footswitch (1-based) that switches a slot on and off, if any (tone key 3).
     pub fn block_footswitch(&self, wire: i64) -> Option<usize> {
         let table = self.tone.at(&[3, 8])?.as_array()?;
@@ -2636,6 +2711,52 @@ mod snapshot_command_tests {
         println!("added {added} assignments");
         assert!(added > 0);
         assert!(differs.is_empty(), "{differs:#?}");
+    }
+
+    /// Every effect of every real preset: take it out with all that is tied to it, put it back, and it is all there.
+    #[test]
+    fn a_replaced_block_is_restored_with_everything_tied_to_it_in_real_presets() {
+        let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+        let mut restored = 0;
+        let mut with_controllers = 0;
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.path().extension().and_then(|x| x.to_str()) != Some("hxpreset") {
+                continue;
+            }
+            let from = DevicePreset::parse(&std::fs::read(e.path()).unwrap()).unwrap();
+            for s in from.slots().into_iter().filter(|s| s.kind == Kind::Block) {
+                let wire = 20 * s.path + s.position as i64;
+                let mut d = from.clone();
+                d.clear_slot(s.path, s.position);
+                d.drop_knob_controllers(wire);
+                d.set_block_footswitch(wire, None, "", false);
+                assert!(d.controllers().iter().all(|c| !(c.kind == 0 && c.wire == wire)));
+                assert!(d.restore_block(&from, s.path, s.position));
+                let d = DevicePreset::parse(&d.encode_checked().unwrap()).unwrap();
+                let now = &d.slots()[s.global];
+                assert_eq!((now.model, now.paired, now.enabled, &now.values), (s.model, s.paired, s.enabled, &s.values));
+                for n in 0..from.snapshot_names().len() {
+                    assert_eq!(d.snapshot_enabled(n, wire as usize), from.snapshot_enabled(n, wire as usize));
+                }
+                let tied = |p: &DevicePreset| {
+                    let mut v: Vec<_> = p
+                        .controllers()
+                        .into_iter()
+                        .map(|c| (c.controller, c.wire, c.index, c.cab, c.kind, c.min, c.max, c.snaps))
+                        .collect();
+                    v.sort_by_key(|c| (c.0, c.1, c.2, c.3, c.4));
+                    v
+                };
+                // (An on/off assignment keeps no snapshot values once rewritten, so those are left out.)
+                let knobs = |p: &DevicePreset| tied(p).into_iter().filter(|c| c.4 == 0).collect::<Vec<_>>();
+                assert!(knobs(&d) == knobs(&from), "{}", e.path().display());
+                assert_eq!(d.block_footswitch(wire), from.block_footswitch(wire));
+                restored += 1;
+                with_controllers += usize::from(from.controllers().iter().any(|c| c.kind == 0 && c.wire == wire));
+            }
+        }
+        println!("restored {restored} blocks, {with_controllers} with knob controllers");
+        assert!(restored > 0 && with_controllers > 0);
     }
 
     /// Every real preset's records are already what the rules produce: nothing is rewritten.

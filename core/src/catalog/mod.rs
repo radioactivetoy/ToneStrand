@@ -1111,6 +1111,82 @@ pub fn parse_typed(meta: Option<&Param>, typed: &str, lo: f64, hi: f64) -> Optio
     Some(raw_at((a + b) / 2))
 }
 
+/// How far a knob moves in one step at `v`: as far as it takes for the shown text to change once (1 ms, 1%,
+/// 0.1 dB...). `lo..hi` is the knob's range. A hundredth of the range where the text gives nothing to go by
+/// (a word over a wide stretch, such as "Off").
+pub fn shown_step(meta: Option<&Param>, v: f64, lo: f64, hi: f64) -> f64 {
+    let span = hi - lo;
+    let coarse = span / 100.0;
+    if span <= 0.0 || meta.is_none() {
+        return coarse.max(0.0);
+    }
+    // Look upwards, or downwards near the top.
+    let dir = if v + span / 10.0 <= hi { 1.0 } else { -1.0 };
+    // The first value past `from` that is shown differently, within a tenth of the range.
+    let change = |from: f64| {
+        let shown = format_value(meta, from);
+        let differs = |d: f64| format_value(meta, from + dir * d) != shown;
+        let (mut same, mut far) = (0.0, span * 1e-7);
+        while !differs(far) {
+            if far > span / 10.0 {
+                return None;
+            }
+            same = far;
+            far *= 2.0;
+        }
+        for _ in 0..40 {
+            let mid = (same + far) / 2.0;
+            if differs(mid) {
+                far = mid;
+            } else {
+                same = mid;
+            }
+        }
+        Some(from + dir * far)
+    };
+    let Some(first) = change(v) else { return coarse };
+    let Some(second) = change(first) else { return coarse };
+    let Some(third) = change(second) else { return coarse };
+    // Changes are one shown unit apart, except across zero, where "+0.0" turns "-0.0" half way: take the
+    // wider of two gaps. Then drop the noise of the search.
+    let step = (second - first).abs().max((third - second).abs());
+    let unit = 10f64.powf(step.log10().floor() - 3.0);
+    let step = (step / unit).round() * unit;
+    if step > 0.0 && step <= span / 10.0 {
+        step
+    } else {
+        coarse
+    }
+}
+
+/// One notch of the wheel (`dir` 1 or -1) from `v`: the next round value that is shown differently.
+pub fn step_value(meta: Option<&Param>, v: f64, lo: f64, hi: f64, dir: f64) -> f64 {
+    let step = shown_step(meta, v, lo, hi);
+    if step <= 0.0 {
+        return v;
+    }
+    let shown = format_value(meta, v);
+    let mut next = ((v / step).round() + dir) * step;
+    // A value half way between two steps, or a word over a stretch of the range: go on until the text changes.
+    for _ in 0..20 {
+        if meta.is_none() || next <= lo || next >= hi || format_value(meta, next) != shown {
+            break;
+        }
+        next += dir * step;
+    }
+    next.clamp(lo, hi)
+}
+
+/// How far a number moves for each point it is dragged: its range in 200 points, but no more than a few
+/// steps a point, so that a long delay time doesn't leap.
+pub fn drag_speed(meta: Option<&Param>, v: f64, lo: f64, hi: f64) -> f64 {
+    let whole = (hi - lo).max(0.0) / 200.0;
+    match meta {
+        Some(_) => whole.min(shown_step(meta, v, lo, hi) * 5.0),
+        None => whole,
+    }
+}
+
 /// How to show a value, from the parameter's display type (`HelixControls.json` + fallbacks).
 pub fn format_value(meta: Option<&Param>, v: f64) -> String {
     let Some(m) = meta else { return format!("{v:.2}") };
@@ -1736,6 +1812,47 @@ mod parse_shown_tests {
         );
         assert_eq!(parse_shown(Some(&d), "B 50 ms"), Some(0.05));
         assert_eq!(parse_shown(Some(&d), "A 50 ms"), Some(-0.05));
+    }
+
+    #[test]
+    fn a_knob_step_is_one_shown_unit() {
+        let near = |a: f64, b: f64| (a - b).abs() < b * 0.01;
+        let step = |m: &Param, v: f64| shown_step(Some(m), v, m.min, m.max);
+
+        // A delay time of up to 8 s: 1 ms below a second.
+        let time = param("time_ms_0_8000", 0.0, 8.0, DisplaySpec::default());
+        assert!(near(step(&time, 0.66), 0.001), "{}", step(&time, 0.66));
+        assert!(near(step(&time, 8.0), 0.001), "from the top of the range: {}", step(&time, 8.0));
+
+        // A mix or feedback of 0..1 shown as a percentage.
+        let mix = param("percent", 0.0, 1.0, DisplaySpec { scale: 100.0, format_units: Some("%.0f %%".into()), ..Default::default() });
+        for v in [0.0, 0.35, 1.0] {
+            assert!(near(step(&mix, v), 0.01), "{v}: {}", step(&mix, v));
+        }
+
+        // A level in dB: tenths.
+        let level = param("volume", -60.0, 12.0, DisplaySpec { format_units: Some("%+.1f dB".into()), ..Default::default() });
+        assert!(near(step(&level, 1.3), 0.1), "{}", step(&level, 1.3));
+
+        // At zero near the top of the range ("+0.0" and "-0.0" are shown differently) the step is still a tenth.
+        let top = param("volume", -60.0, 6.0, DisplaySpec { format_units: Some("%+.1f dB".into()), ..Default::default() });
+        assert!(near(step(&top, 0.0), 0.1), "{}", step(&top, 0.0));
+
+        // Every notch changes what is shown: half way between two steps, and at the top of a range in kHz.
+        for (m, v) in [(&level, -8.25), (&level, 5.25), (&param("frequency", 20.0, 2000.0, DisplaySpec::default()), 2000.0)] {
+            for dir in [1.0, -1.0] {
+                let next = step_value(Some(m), v, m.min, m.max, dir);
+                if next > m.min && next < m.max {
+                    assert_ne!(format_value(Some(m), next), format_value(Some(m), v), "{v} {dir}");
+                }
+            }
+        }
+        // A long time is dragged a few milliseconds a point; a percentage as before.
+        assert!(near(drag_speed(Some(&time), 0.66, 0.0, 8.0), 0.005));
+        assert!(near(drag_speed(Some(&mix), 0.5, 0.0, 1.0), 0.005));
+
+        // Nothing to go by: a hundredth of the range.
+        assert_eq!(shown_step(None, 0.5, 0.0, 1.0), 0.01);
     }
 
     #[test]

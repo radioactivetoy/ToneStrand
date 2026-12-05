@@ -59,6 +59,8 @@ The effect pictures and names come from Line 6; see "Third-party material" below
 - **Focus mode**: a pad over the effect's photo that moves several parameters at once between five named tones, with the knobs following ([docs/FOCUS_MODE.md](docs/FOCUS_MODE.md)).
 - **Live editing** of the preset loaded on the pedal: every knob, switch, effect swap, move,
   split/merge and snapshot change is heard at once; "Save on pedal" keeps it.
+- **Try effects and amps one after another**: pin the effects list beside the editor, click or step
+  with Up and Down, and "Back to ..." returns what was there, with its knobs and assignments.
 - **Offline editing** of `.hlx` files (the JSON format Helix editors export) and of the pedal's
   own documents (`.hxpreset`), with undo/redo, and sending them to any slot (the slot is backed
   up first). A pedal preset can be made into a `.hlx` ("Make .hlx"), also fitted to another unit (a Stomp preset for a Helix gets its second path to fill).

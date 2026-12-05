@@ -27,6 +27,7 @@ mod connection;
 mod irs;
 mod library_page;
 mod picks;
+mod pinned;
 mod refresh;
 mod restore_all;
 mod settings;
@@ -150,6 +151,10 @@ pub struct App {
     settings: Settings,
     /// TONESTRAND_LAYOUT (for pictures): wins over the saved layout, never saved; a layout button clears it.
     layout_override: Option<u8>,
+    /// TONESTRAND_PIN (for pictures): show the effects list pinned, never saved.
+    pin_override: bool,
+    /// The Settings category shown (until the app closes).
+    settings_tab: settings::SettingsTab,
     usb: Vec<UsbPedal>,
     usb_scanned: Option<Instant>,
     boxes: Vec<BoxInfo>,
@@ -192,6 +197,7 @@ pub struct App {
     /// Why the built-in list is in use (worked out when the list is loaded, not every frame).
     catalog_why: Option<BuiltinWhy>,
     picker: Option<editors::PickerState>,
+    pinned: pinned::Pinned,
     /// For a picture (`TONESTRAND_PICK`): open the effect picker on the selected block, searching for this, once the list is loaded.
     picture_pick: Option<String>,
     /// A refusal from the pedal shown over the block panel, and since when (it goes after `REFUSAL_SHOWN` or a click).
@@ -344,6 +350,8 @@ impl App {
         let mut app = App {
             settings,
             layout_override,
+            pin_override: std::env::var("TONESTRAND_PIN").is_ok_and(|v| v == "1"),
+            settings_tab: std::env::var("TONESTRAND_SETTINGS").ok().and_then(|v| settings::SettingsTab::named(&v)).unwrap_or_default(),
             usb: Vec::new(),
             usb_scanned: None,
             boxes,
@@ -378,6 +386,7 @@ impl App {
             catalog: None,
             catalog_why: None,
             picker: None,
+            pinned: Default::default(),
             picture_pick: std::env::var("TONESTRAND_PICK").ok(),
             // TONESTRAND_REFUSAL=1 shows a made-up refusal, for a picture.
             refusal: std::env::var_os("TONESTRAND_REFUSAL").map(|_| {
@@ -1469,8 +1478,10 @@ impl App {
         let i = self.active.min(self.docs.len().saturating_sub(1));
         let mut cmd = None;
         let Some(doc) = self.docs.get_mut(i) else { return };
+        let before = doc.kind.clone();
         match &mut doc.kind {
             DocKind::Device { preset, origin } => {
+                let other = preset.slots().into_iter().any(|s| s.path == st.path && s.position == st.position && s.model != Some(model));
                 if matches!(origin, Origin::Live { .. }) && connected {
                     let old = preset.slots().into_iter().find(|s| s.path == st.path && s.position == st.position);
                     let old_looper = old.as_ref().and_then(|s| s.model).is_some_and(|m| cat.kind_code(m) == 22);
@@ -1484,6 +1495,9 @@ impl App {
                         Cmd::AddBlock { block: st.block, body: crate::devpreset::block_slot(cat, model, cab, true, false) }
                     });
                 }
+                if st.replacing && other {
+                    preset.drop_knob_controllers(st.block);
+                }
                 preset.place_model(cat, st.path, st.position, model, cab);
                 doc.selected = Some(st.slot);
             }
@@ -1493,6 +1507,12 @@ impl App {
                 let params = cat.default_values(model);
                 let cab_model = cab.and_then(|c| cat.hlx_model(c).map(|(m, _)| (m, cat.default_values(c))));
                 let cab_ref = cab_model.as_ref().map(|(m, p)| (m.as_str(), p.as_slice()));
+                if let Some(old) = st.hlx_key.as_deref() {
+                    let was = json.pointer(&format!("/data/tone/{dsp}/{old}/@model")).and_then(|v| v.as_str());
+                    if was.is_some_and(|w| w != hlx_model) {
+                        hlx::drop_knob_controllers(json, &dsp, old);
+                    }
+                }
                 if let Some(key) = hlx::place_model(
                     json,
                     &dsp,
@@ -1508,6 +1528,7 @@ impl App {
             }
         }
         doc.dirty = true;
+        self.track_history(i, before, None);
         self.note(LogLevel::Good, format!("{} placed", cat.model_name(model)));
         if let Some(c) = cmd {
             self.send(c);
@@ -1693,6 +1714,14 @@ impl App {
                 .show_separator_line(true)
                 .frame(egui::Frame::new().fill(card_bg()).inner_margin(egui::Margin::symmetric(14, 7)))
                 .show_inside(ui, |ui| self.studio_preset_bar(ui, i));
+            // The pinned effects list takes the right side, when the window has the room.
+            if (self.settings.pin_effects || self.pin_override) && editors::can_pin(ui.ctx()) {
+                egui::SidePanel::right("pinned-effects")
+                    .resizable(false)
+                    .exact_width(300.0)
+                    .frame(egui::Frame::new().fill(card_bg()).inner_margin(egui::Margin::same(10)))
+                    .show_inside(ui, |ui| self.pinned_panel(ui, i));
+            }
             // The layout is global: 0 normal, 1 chain maximized, 2 block panel maximized.
             let layout = self.layout_override.unwrap_or(self.settings.editor_layout);
             let layout = if layout > 2 { 0 } else { layout };
@@ -2459,6 +2488,11 @@ impl eframe::App for App {
             }
             if let Some((st, model, cab)) = editors::picker_window(ctx, &mut self.picker, &cat) {
                 self.apply_pick(&cat, st, model, cab);
+            }
+            if self.picker.as_ref().is_some_and(|st| st.pin_clicked) {
+                self.picker = None;
+                self.settings.pin_effects = true;
+                self.settings.save();
             }
         }
         // A dialog still open (or one just started) is looked at again soon.

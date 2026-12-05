@@ -47,7 +47,7 @@ than HX Edit 3.82's list have no Focus; neither do effects whose parameters are 
 
 ## Settings
 
-Settings, **Behaviour**: "Open effects in Focus mode when available" opens every effect that has Focus that way. The Focus button
+Settings, **Editor**: "Open effects in Focus mode when available" opens every effect that has Focus that way. The Focus button
 still switches one effect, and that effect keeps your choice.
 
 ## Touch

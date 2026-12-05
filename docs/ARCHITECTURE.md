@@ -99,7 +99,13 @@ thread. Everything else is plain data structures edited in place every frame.
 4. The device thread runs commands one by one (Command Center edits use the pedal's own requests and are checked by reading back); after structural changes it re-reads the live
    preset and sends `Event::Document`, which replaces the live tab's document. When several such edits are sent in a row, `window/refresh.rs` shows only the newest copy.
 5. The effect picker (`editors::picker_window`) is a separate window; its pick comes back to
-   `App::apply_pick`, which places the model in the document (and sends `SetModel` live).
+   `App::apply_pick`, which places the model in the document (and sends `SetModel` live) and
+   records the step for undo. A different model loses the old one's knob assignments
+   (`drop_knob_controllers`); the bypass assignment stays.
+6. The pinned list (`window/pinned.rs`) is the same list (`editors::picker_panel`) in a side panel,
+   drawn before the chain so that it takes Up and Down first when it was clicked last. It keeps the
+   document as it was before the first swap in a block; "Back to ..." copies that block back
+   (`restore_block`; live, `Cmd::RestoreBlock` puts it into a freshly read edit buffer and writes that).
 
 ### Editor parts
 

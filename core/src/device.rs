@@ -204,6 +204,13 @@ pub enum Cmd {
         cab: bool,
         index: i64,
     },
+    /// Put one slot of the loaded preset back as it is in `saved` (an earlier copy of it), through the edit
+    /// buffer: the effect, its knobs, controllers, footswitches and snapshot values.
+    RestoreBlock {
+        saved: Vec<u8>,
+        path: i64,
+        position: usize,
+    },
     /// Put several knobs of a block on snapshots at once (Focus). The window has made the same change to its
     /// copy, so no fresh copy is sent back: one would put the knobs back mid-drag.
     SnapshotKnobs {
@@ -359,6 +366,7 @@ impl Cmd {
                 | Cmd::ClearBlock { .. }
                 | Cmd::Snapshot(_)
                 | Cmd::SetSetting { .. }
+                | Cmd::RestoreBlock { .. }
                 | Cmd::CopySnapshot { .. }
                 | Cmd::AssignController { .. }
                 | Cmd::UnassignController { .. }
@@ -839,6 +847,16 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
                 Cmd::RenameSnapshot { index, name } => {
                     s.rename_snapshot(index, &name).map_err(|e| e.to_string())?;
                     note_name(send, &name, SNAPSHOT_NAME_MAX);
+                }
+                Cmd::RestoreBlock { saved, path, position } => {
+                    let from = crate::devpreset::DevicePreset::parse(&saved)?;
+                    let mut doc = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;
+                    if !doc.restore_block(&from, path, position) {
+                        return Err("this preset has no such place".into());
+                    }
+                    s.write_edit_buffer(doc.encode_checked()?).map_err(|e| e.to_string())?;
+                    read_live(s, send)?;
+                    send(Event::Done("Effect put back on the pedal (Save on pedal keeps it)".into()));
                 }
                 Cmd::SetSetting { field, value } => {
                     let mut doc = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;

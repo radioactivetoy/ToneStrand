@@ -83,6 +83,7 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 | Chain drawing, gap menu, keyboard | `chain.rs` |
 | Block panel, knobs, pickers | `editors/mod.rs` (shared widgets, picker), `editors/device.rs` (pedal documents + controllers card), `editors/hlx_file.rs` (.hlx), `editors/studio.rs` (top-bar strips) |
 | Window layout, tabs, dialogs, saving | `window/mod.rs` |
+| The pinned effects list ("Pin" in the picker) | `window/pinned.rs`, `editors/mod.rs` (`picker_panel`, `can_pin`) |
 | Top bars, status bar, left panel | `window/bars.rs` |
 | Connecting, pairing, device events | `window/connection.rs` |
 | Library / IRs / Settings / Tests pages | `window/library_page.rs`, `window/irs.rs`, `window/settings.rs`, `window/tests_page.rs` |

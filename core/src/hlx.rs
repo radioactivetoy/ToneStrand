@@ -205,6 +205,66 @@ pub fn place_model(doc: &mut Value, dsp: &str, path: i64, position: i64, key: Op
     Some(k)
 }
 
+/// Take a block's knobs off their controllers, in the preset and in its snapshots. For a block that gets
+/// another effect: the old one's knobs mean nothing there. Its on/off footswitch stays.
+pub fn drop_knob_controllers(doc: &mut Value, dsp: &str, key: &str) {
+    if let Some(m) = doc.pointer_mut(&format!("/data/tone/controller/{dsp}")).and_then(Value::as_object_mut) {
+        m.remove(key);
+    }
+    for i in 0..8 {
+        if let Some(m) = doc.pointer_mut(&format!("/data/tone/snapshot{i}/controllers/{dsp}")).and_then(Value::as_object_mut) {
+            m.remove(key);
+        }
+    }
+}
+
+/// Put one block back as it is in `from`, an earlier copy of this preset: the effect with its cab, its
+/// controllers, footswitch and what each snapshot keeps for it. Everything else stays as it is now.
+pub fn restore_block(doc: &mut Value, from: &Value, dsp: &str, key: &str) -> bool {
+    let block_at = format!("/data/tone/{dsp}/{key}");
+    let Some(old) = from.pointer(&block_at).cloned() else { return false };
+    let cab_of = |v: Option<&Value>| v.and_then(|b| b.get("@cab")).and_then(Value::as_str).map(str::to_owned);
+    let now_cab = cab_of(doc.pointer(&block_at));
+    let old_cab = cab_of(Some(&old));
+    let Some(section) = doc.pointer_mut(&format!("/data/tone/{dsp}")).and_then(Value::as_object_mut) else { return false };
+    if let Some(c) = &now_cab {
+        section.remove(c);
+    }
+    section.insert(key.to_owned(), old);
+    let mut parts: Vec<Vec<String>> = Vec::new();
+    if let Some(c) = old_cab {
+        parts.push(vec![dsp.to_owned(), c]);
+    }
+    for kind in ["controller", "footswitch"] {
+        parts.push(vec![kind.to_owned(), dsp.to_owned(), key.to_owned()]);
+    }
+    for i in 0..8 {
+        for kind in ["blocks", "controllers"] {
+            parts.push(vec![format!("snapshot{i}"), kind.to_owned(), dsp.to_owned(), key.to_owned()]);
+        }
+    }
+    for part in parts {
+        let Some((last, parents)) = part.split_last() else { continue };
+        match from.pointer(&format!("/data/tone/{}", part.join("/"))).cloned() {
+            Some(v) => {
+                let mut at = doc.pointer_mut("/data/tone");
+                for name in parents {
+                    at = at.and_then(Value::as_object_mut).map(|m| m.entry(name.clone()).or_insert_with(|| json!({})));
+                }
+                if let Some(m) = at.and_then(Value::as_object_mut) {
+                    m.insert(last.clone(), v);
+                }
+            }
+            None => {
+                if let Some(m) = doc.pointer_mut(&format!("/data/tone/{}", parents.join("/"))).and_then(Value::as_object_mut) {
+                    m.remove(last);
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Take a block (and the cab riding with it) out of the preset.
 pub fn remove_block(doc: &mut Value, b: &HlxBlock) {
     if let Some(section) = doc.pointer_mut(&format!("/data/tone/{}", b.dsp)).and_then(Value::as_object_mut) {
@@ -1135,5 +1195,32 @@ mod parallel_tests {
         add_split_at(&mut doc, "dsp0", Some(7), &|_| Vec::new());
         assert_eq!(split_of(&doc, "dsp0").map(|s| (s.1, s.2)), Some((7, 8)));
         assert_eq!(lower_slots_of(&doc, "dsp0"), 1);
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    #[test]
+    fn a_replaced_block_comes_back_with_its_cab_controllers_and_snapshots() {
+        let from = json!({"data": {"tone": {
+            "dsp0": {"block0": {"@model": "A", "@cab": "cab0", "Drive": 0.7}, "cab0": {"@model": "C"}, "block1": {"@model": "B"}},
+            "controller": {"dsp0": {"block0": {"Drive": {"@controller": 9}}}},
+            "footswitch": {"dsp0": {"block0": {"@fs_index": 1}}},
+            "snapshot0": {"blocks": {"dsp0": {"block0": false}}, "controllers": {"dsp0": {"block0": {"Drive": {"@value": 0.2}}}}},
+        }}});
+        let mut doc = from.clone();
+        let new = NewModel { model: "Z", stereo: false, params: &[], cab: None };
+        place_model(&mut doc, "dsp0", 0, 0, Some("block0"), &new);
+        drop_knob_controllers(&mut doc, "dsp0", "block0");
+        assert!(doc.pointer("/data/tone/controller/dsp0/block0").is_none());
+        assert!(doc.pointer("/data/tone/dsp0/cab0").is_none());
+        // Something else edited meanwhile stays.
+        doc["data"]["tone"]["dsp0"]["block1"]["@model"] = json!("B2");
+        assert!(restore_block(&mut doc, &from, "dsp0", "block0"));
+        let mut expected = from.clone();
+        expected["data"]["tone"]["dsp0"]["block1"]["@model"] = json!("B2");
+        assert_eq!(doc, expected);
     }
 }

@@ -340,6 +340,7 @@ fn change_picker(c: &Catalog, slots: &[SlotView], s: &SlotView) -> PickerState {
         free: 100.0 - used + own,
         replacing: s.kind == Kind::Block,
         category: cname,
+        current: s.model.map(|m| (m, s.paired.is_some())),
         ..Default::default()
     }
 }
@@ -394,6 +395,331 @@ pub struct PickerState {
     pub fx_loops: Option<i64>,
     /// The path already has a Poly effect, not counting the block being replaced (worked out by the window each frame).
     pub poly_taken: bool,
+    /// The effect there now (and whether it has a paired cab), marked in the list.
+    pub current: Option<(i64, bool)>,
+    /// Scroll the marked effect into view on the next frame.
+    pub scroll_to_current: bool,
+    /// "Pin" was pressed: keep the list beside the editor.
+    pub pin_clicked: bool,
+}
+
+/// The effect chooser for block `index` of a .hlx preset (the editor's block list), as "Change effect..." opens it.
+pub fn hlx_change_picker_for(c: &Catalog, json: &serde_json::Value, index: usize) -> Option<PickerState> {
+    let blocks: Vec<hlx::HlxBlock> = hlx::blocks(json).into_iter().filter(|b| !b.key.starts_with("cab")).collect();
+    let b = blocks.get(index)?;
+    let cost = |x: &hlx::HlxBlock| {
+        let stereo = hlx::block(json, x).and_then(|o| o.get("@stereo")).and_then(|v| v.as_bool()).unwrap_or(false);
+        let own = c.number_for_hlx(&x.model, stereo).map(|n| dsp_percent(c, n)).unwrap_or(0.0);
+        let riding = hlx::block(json, x)
+            .and_then(|o| o.get("@cab"))
+            .and_then(|v| v.as_str())
+            .and_then(|k| json.pointer(&format!("/data/tone/{}/{k}/@model", x.dsp)))
+            .and_then(|m| m.as_str())
+            .and_then(|m| c.number_for_hlx(m, false))
+            .map(|n| dsp_percent(c, n))
+            .unwrap_or(0.0);
+        own + riding
+    };
+    let used: f64 = blocks.iter().filter(|x| x.dsp == b.dsp).map(cost).sum();
+    let stereo = hlx::block(json, b).and_then(|o| o.get("@stereo")).and_then(|v| v.as_bool()).unwrap_or(false);
+    let paired = hlx::block(json, b).is_some_and(|o| o.contains_key("@cab"));
+    Some(PickerState {
+        path: b.path,
+        position: b.position as usize,
+        hlx_dsp: Some(b.dsp.clone()),
+        hlx_key: Some(b.key.clone()),
+        free: 100.0 - used + cost(b),
+        replacing: true,
+        category: c.category_of_symbol(&b.model).map(|x| x.0).unwrap_or_default(),
+        current: c.number_for_hlx(&b.model, stereo).map(|n| (n, paired)),
+        ..Default::default()
+    })
+}
+
+/// The effect list's categories, one under the other.
+fn picker_categories(ui: &mut egui::Ui, st: &mut PickerState, categories: &[(String, Color32, usize)]) {
+    egui::ScrollArea::vertical().id_salt("pick-cats").max_height(470.0).show(ui, |ui| {
+        for (name, col, count) in categories {
+            let sel = *name == st.category && st.search.is_empty();
+            ui.horizontal(|ui| {
+                // The effect type's icon, or its colour for types without one (amps, cabs...).
+                if !crate::icons::show(ui, name, 22.0) {
+                    ui.add_space(9.0);
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(4.0, 18.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, CornerRadius::same(2), *col);
+                    ui.add_space(9.0);
+                }
+                if ui.selectable_label(sel, name.as_str()).clicked() {
+                    st.category = name.clone();
+                    st.sub.clear();
+                    st.search.clear();
+                    st.hover = None;
+                }
+                // The counts line up on the right.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(count.to_string()).small().color(muted()));
+                });
+            });
+        }
+    });
+}
+
+/// Variant tabs and the effects with their DSP cost; with `details`, a few words under them on the one pointed
+/// at. Returns the model and paired cab clicked, and leaves in `listed` the effects that fit, in the order shown.
+fn picker_list(
+    ui: &mut egui::Ui,
+    st: &mut PickerState,
+    cat: &Catalog,
+    enter: bool,
+    list_height: f32,
+    details: bool,
+    listed: &mut Vec<(i64, Option<i64>)>,
+) -> Option<(i64, Option<i64>)> {
+    let all_groups = cat.picker_groups();
+    let mut picked = None;
+    let search = st.search.to_lowercase();
+    let groups: Vec<&catalog::PickGroup> =
+        if search.is_empty() { all_groups.iter().filter(|g| g.category == st.category).collect() } else { all_groups.iter().collect() };
+    // Variant tabs (Mono, Stereo, Legacy...).
+    if search.is_empty() && groups.len() > 1 {
+        if !groups.iter().any(|g| g.sub == st.sub) {
+            st.sub = groups[0].sub.clone();
+        }
+        // Wrapped: the cabs' three tabs are wider than the pinned panel.
+        ui.horizontal_wrapped(|ui| {
+            for g in &groups {
+                let label = if g.sub.is_empty() { "All".to_owned() } else { format!("{}  {}", g.sub, g.models.len()) };
+                let tip = match g.sub.as_str() {
+                    "Mono" => "Mono versions: one signal in, one out",
+                    "Stereo" => "Stereo versions: two signals in and out",
+                    "Legacy" => "Older versions of these effects",
+                    _ => "",
+                };
+                let r = ui.selectable_label(g.sub == st.sub, label);
+                let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
+                if r.clicked() {
+                    st.sub = g.sub.clone();
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
+    // The first effect that fits: Enter takes it while searching.
+    let mut first: Option<(i64, Option<i64>)> = None;
+    let mut first_pane: Option<(String, String)> = None;
+    // The effect in the block, whose words show while nothing is pointed at.
+    let mut current_pane: Option<(String, String)> = None;
+    egui::ScrollArea::vertical().id_salt("pick-models").max_height(list_height).auto_shrink([false, false]).show(ui, |ui| {
+        for g in groups.iter().filter(|g| !search.is_empty() || groups.len() == 1 || g.sub == st.sub) {
+            let loops = st.fx_loops.unwrap_or_else(|| snapshots::family_of_device(crate::nam::unit()).fx_loops);
+            for m in g
+                .models
+                .iter()
+                .filter(|m| {
+                    // Only the sends and returns this unit has jacks for.
+                    g.category != "Send/Return" || loop_numbers(&m.name).into_iter().all(|n| n <= loops)
+                })
+                .filter(|m| {
+                    search.is_empty()
+                        || m.name.to_lowercase().contains(&search)
+                        || crate::realnames::real(&m.name).is_some_and(|r| r.to_lowercase().contains(&search))
+                })
+            {
+                let shown = crate::realnames::show(&m.name);
+                let with_cab = g.category.contains("Amp") && g.category.contains("Cab");
+                // A dual cab is two cabs in one block; it starts with the same cab twice,
+                // and the second can be changed on its own in the block's panel.
+                let dual = !with_cab && g.category.contains("Cab") && g.sub.to_lowercase().contains("dual");
+                let paired = if with_cab {
+                    cat.paired_cab(m.number)
+                } else if dual {
+                    Some(m.number)
+                } else {
+                    None
+                };
+                let cost = dsp_percent(cat, m.number) + paired.map(|p| dsp_percent(cat, p)).unwrap_or(0.0);
+                let fit = pick_fit(cost, st.free, cat.is_poly(m.number), st.poly_taken);
+                let fits = fit.usable();
+                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), egui::Sense::click());
+                crate::theme::focus_ring(ui, &resp, 6);
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, crate::realnames::show(&m.name)));
+                let p = ui.painter();
+                if resp.hovered() && fits {
+                    p.rect_filled(rect, CornerRadius::same(6), card_hi());
+                }
+                // The names for the details pane: the one in the list and its other name.
+                let pane_names = match crate::realnames::other(&m.name) {
+                    Some(o) => format!("{}  ·  {o}", crate::realnames::show(&m.name)),
+                    None => crate::realnames::show(&m.name),
+                };
+                if fits {
+                    listed.push((m.number, paired));
+                }
+                // The effect that is there now (or about to be), outlined.
+                if st.current == Some((m.number, paired.is_some())) {
+                    if search.is_empty() {
+                        current_pane = cat.symbol(m.number).map(|s| (s.to_owned(), pane_names.clone()));
+                    }
+                    p.rect_filled(rect, CornerRadius::same(6), card_hi());
+                    p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.5_f32, accent()), egui::StrokeKind::Inside);
+                    if st.scroll_to_current {
+                        resp.scroll_to_me(Some(egui::Align::Center));
+                        st.scroll_to_current = false;
+                    }
+                }
+                if first.is_none() && fits {
+                    first = Some((m.number, paired));
+                    first_pane = cat.symbol(m.number).map(|s| (s.to_owned(), pane_names.clone()));
+                    if !search.is_empty() {
+                        p.rect_stroke(
+                            rect,
+                            CornerRadius::same(6),
+                            Stroke::new(1.0_f32, accent().gamma_multiply(0.6)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+                if resp.hovered() {
+                    st.hover = cat.symbol(m.number).map(|s| (s.to_owned(), pane_names.clone()));
+                }
+                // The effect's own kind (Fuzz, Tape, Plate, Chorus...) from the Stadium icons;
+                // a colour square only when its type has none.
+                let sw = egui::Rect::from_min_size(rect.left_top() + Vec2::new(5.0, 5.0), Vec2::splat(24.0));
+                let sym_now = cat.symbol(m.number).unwrap_or("");
+                // Amps listed under "Amp+Cab" get the amp + cab icon.
+                let kind = if g.category.contains("Amp") && g.category.contains("Cab") { "Amp+Cab" } else { g.category.as_str() };
+                let tint = if fits { Color32::WHITE } else { Color32::from_white_alpha(90) };
+                if !crate::icons::paint_model(p, ui.ctx(), sw, kind, sym_now, &m.name, tint) {
+                    p.rect_filled(
+                        sw,
+                        CornerRadius::same(5),
+                        if fits { theme::rgb(g.colour) } else { theme::rgb(g.colour).linear_multiply(0.35) },
+                    );
+                }
+                let tc = if fits { ink() } else { muted() };
+                let title = if search.is_empty() || g.sub.is_empty() { shown.clone() } else { format!("{}  ·  {}", shown, g.sub) };
+                p.text(rect.left_center() + Vec2::new(38.0, 0.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(14.0), tc);
+                let warn = match fit {
+                    Fit::Fits => muted(),
+                    Fit::Close => orange(),
+                    Fit::TooMuch | Fit::PolyTaken => bad(),
+                };
+                // The cost, and why a choice may not fit or is greyed out.
+                let mut right = rect.right_center() - Vec2::new(10.0, 0.0);
+                if cost > 0.0 {
+                    let r = p.text(right, egui::Align2::RIGHT_CENTER, format!("{cost:.0}%"), egui::FontId::monospace(12.0), warn);
+                    right.x = r.left() - 10.0;
+                }
+                if fit != Fit::Fits {
+                    p.text(right, egui::Align2::RIGHT_CENTER, fit.reason(), egui::FontId::proportional(12.0), warn);
+                }
+                let tip = fit.tip();
+                let other = crate::realnames::other(&m.name);
+                let sym = cat.symbol(m.number).map(str::to_owned);
+                let resp = resp.on_hover_ui(|ui| {
+                    ui.set_max_width(260.0);
+                    if let Some(s) = &sym {
+                        crate::modelinfo::hover(ui, s);
+                    }
+                    if let Some(o) = &other {
+                        ui.label(RichText::new(o).small());
+                    }
+                    ui.label(RichText::new(tip).small().color(muted()));
+                });
+                if resp.clicked() && fits {
+                    picked = Some((m.number, paired));
+                }
+            }
+        }
+    });
+    // Enter takes the first match of a search.
+    if enter && !search.is_empty() && picked.is_none() {
+        if let Some((n, p)) = first {
+            picked = Some((n, p));
+        }
+    }
+    if !details {
+        return picked;
+    }
+    // What the effect under the pointer is, in a few lines.
+    ui.separator();
+    let shown = st.hover.clone().or(current_pane).or(first_pane);
+    ui.allocate_ui(Vec2::new(ui.available_width(), 84.0), |ui| {
+        ui.set_min_height(84.0);
+        match shown.as_ref() {
+            Some((sym, names)) => crate::modelinfo::summary(ui, sym, names),
+            None => {
+                ui.label(RichText::new("Point at an effect to see what it is.").small().color(muted()));
+            }
+        }
+    });
+    picked
+}
+
+/// The categories the effects list has, with their colour and how many effects each holds.
+fn picker_category_list(cat: &Catalog) -> Vec<(String, Color32, usize)> {
+    let mut categories: Vec<(String, Color32, usize)> = Vec::new();
+    for g in &cat.picker_groups() {
+        match categories.iter_mut().find(|c| c.0 == g.category) {
+            Some(c) => c.2 += g.models.len(),
+            None => categories.push((g.category.clone(), theme::rgb(g.colour), g.models.len())),
+        }
+    }
+    categories
+}
+
+/// Set the list to the category and variant that hold the effect marked as current.
+pub fn picker_show_current(st: &mut PickerState, cat: &Catalog) {
+    let Some((model, paired)) = st.current else { return };
+    let with_cab = |c: &str| c.contains("Amp") && c.contains("Cab");
+    let groups = cat.picker_groups();
+    let holds = |g: &&catalog::PickGroup| g.models.iter().any(|m| m.number == model);
+    let found = groups
+        .iter()
+        .filter(holds)
+        .find(|g| !g.category.contains("Amp") || with_cab(&g.category) == paired)
+        .or_else(|| groups.iter().find(|g| holds(g)));
+    if let Some(g) = found {
+        st.category = g.category.clone();
+        st.sub = g.sub.clone();
+        st.search.clear();
+        st.scroll_to_current = true;
+    }
+}
+
+/// The list in a narrow panel: search, a category drop-down and the effects.
+pub fn picker_panel(
+    ui: &mut egui::Ui,
+    st: &mut PickerState,
+    cat: &Catalog,
+    enter: bool,
+    listed: &mut Vec<(i64, Option<i64>)>,
+) -> Option<(i64, Option<i64>)> {
+    let categories = picker_category_list(cat);
+    if st.category.is_empty() {
+        st.category = categories.first().map(|c| c.0.clone()).unwrap_or_default();
+    }
+    let col = if st.free < 15.0 { bad() } else { good() };
+    ui.label(RichText::new(format!("{:.0}% DSP free", st.free.max(0.0))).color(col));
+    if theme::search_box(ui, &mut st.search, "Search effects", ui.available_width()).changed() {
+        st.hover = None;
+    }
+    egui::ComboBox::from_id_salt("pin-category")
+        .width(ui.available_width() - 8.0)
+        .selected_text(st.category.as_str())
+        .height(420.0)
+        .show_ui(ui, |ui| {
+            for (name, ..) in &categories {
+                if ui.selectable_label(*name == st.category, name.as_str()).clicked() {
+                    st.category = name.clone();
+                    st.sub.clear();
+                    st.search.clear();
+                    st.hover = None;
+                }
+            }
+        });
+    // The list takes all that is left: the effect clicked shows beside it, with its picture.
+    picker_list(ui, st, cat, enter, f32::INFINITY, false, listed)
 }
 
 /// The "Add a block" window: categories on the left, variants as tabs,
@@ -404,14 +730,7 @@ pub fn picker_window(ctx: &egui::Context, state: &mut Option<PickerState>, cat: 
     let enter = ctx.input(|i| i.key_pressed(egui::Key::Enter));
     let mut picked = None;
     let mut open = true;
-    let all_groups = cat.picker_groups();
-    let mut categories: Vec<(String, Color32, usize)> = Vec::new();
-    for g in &all_groups {
-        match categories.iter_mut().find(|c| c.0 == g.category) {
-            Some(c) => c.2 += g.models.len(),
-            None => categories.push((g.category.clone(), theme::rgb(g.colour), g.models.len())),
-        }
-    }
+    let categories = picker_category_list(cat);
     if st.category.is_empty() {
         st.category = categories.first().map(|c| c.0.clone()).unwrap_or_default();
     }
@@ -427,6 +746,13 @@ pub fn picker_window(ctx: &egui::Context, state: &mut Option<PickerState>, cat: 
                 let col = if st.free < 15.0 { bad() } else { good() };
                 ui.label(RichText::new(format!("{:.0}% DSP free", st.free.max(0.0))).color(col));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Keeping the list open beside the editor needs the room.
+                    if st.replacing
+                        && can_pin(ui.ctx())
+                        && ui.button("Pin").on_hover_text("Keep this list beside the editor, to try one effect after another").clicked()
+                    {
+                        st.pin_clicked = true;
+                    }
                     // A visible box, and the cursor in it from the start: type to search,
                     // Enter takes the first match, Esc closes.
                     let r = theme::search_box(ui, &mut st.search, "Search effects", 210.0);
@@ -444,207 +770,13 @@ pub fn picker_window(ctx: &egui::Context, state: &mut Option<PickerState>, cat: 
                 // Categories.
                 ui.vertical(|ui| {
                     ui.set_width(170.0);
-                    egui::ScrollArea::vertical().id_salt("pick-cats").max_height(470.0).show(ui, |ui| {
-                        for (name, col, count) in &categories {
-                            let sel = *name == st.category && st.search.is_empty();
-                            ui.horizontal(|ui| {
-                                // The effect type's icon, or its colour for types without one (amps, cabs...).
-                                if !crate::icons::show(ui, name, 22.0) {
-                                    ui.add_space(9.0);
-                                    let (r, _) = ui.allocate_exact_size(Vec2::new(4.0, 18.0), egui::Sense::hover());
-                                    ui.painter().rect_filled(r, CornerRadius::same(2), *col);
-                                    ui.add_space(9.0);
-                                }
-                                if ui.selectable_label(sel, name.as_str()).clicked() {
-                                    st.category = name.clone();
-                                    st.sub.clear();
-                                    st.search.clear();
-                                    st.hover = None;
-                                }
-                                // The counts line up on the right.
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(RichText::new(count.to_string()).small().color(muted()));
-                                });
-                            });
-                        }
-                    });
+                    picker_categories(ui, st, &categories);
                 });
                 ui.separator();
                 ui.vertical(|ui| {
-                    let search = st.search.to_lowercase();
-                    let groups: Vec<&catalog::PickGroup> = if search.is_empty() {
-                        all_groups.iter().filter(|g| g.category == st.category).collect()
-                    } else {
-                        all_groups.iter().collect()
-                    };
-                    // Variant tabs (Mono, Stereo, Legacy...).
-                    if search.is_empty() && groups.len() > 1 {
-                        if !groups.iter().any(|g| g.sub == st.sub) {
-                            st.sub = groups[0].sub.clone();
-                        }
-                        ui.horizontal(|ui| {
-                            for g in &groups {
-                                let label = if g.sub.is_empty() { "All".to_owned() } else { format!("{}  {}", g.sub, g.models.len()) };
-                                let tip = match g.sub.as_str() {
-                                    "Mono" => "Mono versions: one signal in, one out",
-                                    "Stereo" => "Stereo versions: two signals in and out",
-                                    "Legacy" => "Older versions of these effects",
-                                    _ => "",
-                                };
-                                let r = ui.selectable_label(g.sub == st.sub, label);
-                                let r = if tip.is_empty() { r } else { r.on_hover_text(tip) };
-                                if r.clicked() {
-                                    st.sub = g.sub.clone();
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
+                    if let Some((m, p)) = picker_list(ui, st, cat, enter, 340.0, true, &mut Vec::new()) {
+                        picked = Some((st.clone(), m, p));
                     }
-                    // The first effect that fits: Enter takes it while searching.
-                    let mut first: Option<(i64, Option<i64>)> = None;
-                    let mut first_pane: Option<(String, String)> = None;
-                    egui::ScrollArea::vertical().id_salt("pick-models").max_height(340.0).auto_shrink([false, false]).show(ui, |ui| {
-                        for g in groups.iter().filter(|g| !search.is_empty() || groups.len() == 1 || g.sub == st.sub) {
-                            let loops = st.fx_loops.unwrap_or_else(|| snapshots::family_of_device(crate::nam::unit()).fx_loops);
-                            for m in g
-                                .models
-                                .iter()
-                                .filter(|m| {
-                                    // Only the sends and returns this unit has jacks for.
-                                    g.category != "Send/Return" || loop_numbers(&m.name).into_iter().all(|n| n <= loops)
-                                })
-                                .filter(|m| {
-                                    search.is_empty()
-                                        || m.name.to_lowercase().contains(&search)
-                                        || crate::realnames::real(&m.name).is_some_and(|r| r.to_lowercase().contains(&search))
-                                })
-                            {
-                                let shown = crate::realnames::show(&m.name);
-                                let with_cab = g.category.contains("Amp") && g.category.contains("Cab");
-                                // A dual cab is two cabs in one block; it starts with the same cab twice,
-                                // and the second can be changed on its own in the block's panel.
-                                let dual = !with_cab && g.category.contains("Cab") && g.sub.to_lowercase().contains("dual");
-                                let paired = if with_cab {
-                                    cat.paired_cab(m.number)
-                                } else if dual {
-                                    Some(m.number)
-                                } else {
-                                    None
-                                };
-                                let cost = dsp_percent(cat, m.number) + paired.map(|p| dsp_percent(cat, p)).unwrap_or(0.0);
-                                let fit = pick_fit(cost, st.free, cat.is_poly(m.number), st.poly_taken);
-                                let fits = fit.usable();
-                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), egui::Sense::click());
-                                crate::theme::focus_ring(ui, &resp, 6);
-                                resp.widget_info(|| {
-                                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, crate::realnames::show(&m.name))
-                                });
-                                let p = ui.painter();
-                                if resp.hovered() && fits {
-                                    p.rect_filled(rect, CornerRadius::same(6), card_hi());
-                                }
-                                // The names for the details pane: the one in the list and its other name.
-                                let pane_names = match crate::realnames::other(&m.name) {
-                                    Some(o) => format!("{}  ·  {o}", crate::realnames::show(&m.name)),
-                                    None => crate::realnames::show(&m.name),
-                                };
-                                if first.is_none() && fits {
-                                    first = Some((m.number, paired));
-                                    first_pane = cat.symbol(m.number).map(|s| (s.to_owned(), pane_names.clone()));
-                                    if !search.is_empty() {
-                                        p.rect_stroke(
-                                            rect,
-                                            CornerRadius::same(6),
-                                            Stroke::new(1.0_f32, accent().gamma_multiply(0.6)),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                    }
-                                }
-                                if resp.hovered() {
-                                    st.hover = cat.symbol(m.number).map(|s| (s.to_owned(), pane_names.clone()));
-                                }
-                                // The effect's own kind (Fuzz, Tape, Plate, Chorus...) from the Stadium icons;
-                                // a colour square only when its type has none.
-                                let sw = egui::Rect::from_min_size(rect.left_top() + Vec2::new(5.0, 5.0), Vec2::splat(24.0));
-                                let sym_now = cat.symbol(m.number).unwrap_or("");
-                                // Amps listed under "Amp+Cab" get the amp + cab icon.
-                                let kind =
-                                    if g.category.contains("Amp") && g.category.contains("Cab") { "Amp+Cab" } else { g.category.as_str() };
-                                let tint = if fits { Color32::WHITE } else { Color32::from_white_alpha(90) };
-                                if !crate::icons::paint_model(p, ui.ctx(), sw, kind, sym_now, &m.name, tint) {
-                                    p.rect_filled(
-                                        sw,
-                                        CornerRadius::same(5),
-                                        if fits { theme::rgb(g.colour) } else { theme::rgb(g.colour).linear_multiply(0.35) },
-                                    );
-                                }
-                                let tc = if fits { ink() } else { muted() };
-                                let title =
-                                    if search.is_empty() || g.sub.is_empty() { shown.clone() } else { format!("{}  ·  {}", shown, g.sub) };
-                                p.text(
-                                    rect.left_center() + Vec2::new(38.0, 0.0),
-                                    egui::Align2::LEFT_CENTER,
-                                    title,
-                                    egui::FontId::proportional(14.0),
-                                    tc,
-                                );
-                                let warn = match fit {
-                                    Fit::Fits => muted(),
-                                    Fit::Close => orange(),
-                                    Fit::TooMuch | Fit::PolyTaken => bad(),
-                                };
-                                // The cost, and why a choice may not fit or is greyed out.
-                                let mut right = rect.right_center() - Vec2::new(10.0, 0.0);
-                                if cost > 0.0 {
-                                    let r = p.text(
-                                        right,
-                                        egui::Align2::RIGHT_CENTER,
-                                        format!("{cost:.0}%"),
-                                        egui::FontId::monospace(12.0),
-                                        warn,
-                                    );
-                                    right.x = r.left() - 10.0;
-                                }
-                                if fit != Fit::Fits {
-                                    p.text(right, egui::Align2::RIGHT_CENTER, fit.reason(), egui::FontId::proportional(12.0), warn);
-                                }
-                                let tip = fit.tip();
-                                let other = crate::realnames::other(&m.name);
-                                let sym = cat.symbol(m.number).map(str::to_owned);
-                                let resp = resp.on_hover_ui(|ui| {
-                                    ui.set_max_width(260.0);
-                                    if let Some(s) = &sym {
-                                        crate::modelinfo::hover(ui, s);
-                                    }
-                                    if let Some(o) = &other {
-                                        ui.label(RichText::new(o).small());
-                                    }
-                                    ui.label(RichText::new(tip).small().color(muted()));
-                                });
-                                if resp.clicked() && fits {
-                                    picked = Some((st.clone(), m.number, paired));
-                                }
-                            }
-                        }
-                    });
-                    // Enter takes the first match of a search.
-                    if enter && !search.is_empty() && picked.is_none() {
-                        if let Some((n, p)) = first {
-                            picked = Some((st.clone(), n, p));
-                        }
-                    }
-                    // What the effect under the pointer is, in a few lines.
-                    ui.separator();
-                    let shown = st.hover.clone().or(first_pane);
-                    ui.allocate_ui(Vec2::new(ui.available_width(), 84.0), |ui| {
-                        ui.set_min_height(84.0);
-                        match shown.as_ref() {
-                            Some((sym, names)) => crate::modelinfo::summary(ui, sym, names),
-                            None => {
-                                ui.label(RichText::new("Point at an effect to see what it is.").small().color(muted()));
-                            }
-                        }
-                    });
                 });
             });
         });
@@ -657,9 +789,25 @@ pub fn picker_window(ctx: &egui::Context, state: &mut Option<PickerState>, cat: 
     picked
 }
 
-/// A round knob: drag up/down or left/right (hold Shift for fine steps), scroll
-/// over it, or double-click to return to the default. Returns (changed, send now).
-fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, default: Option<f64>) -> (bool, bool) {
+/// Whether there is room for the effects list beside the editor: a wide window, and not Android, where
+/// the list stays a pop-up.
+pub fn can_pin(ctx: &egui::Context) -> bool {
+    !cfg!(target_os = "android") && ctx.screen_rect().width() >= 1250.0
+}
+
+/// `v` on the nearest whole number of steps, so that the value shown is a round one.
+fn snapped(v: f64, step: f64) -> f64 {
+    if step <= 0.0 {
+        v
+    } else {
+        (v / step).round() * step
+    }
+}
+
+/// A round knob: drag up/down or left/right (hold Shift for fine movement), scroll
+/// over it, or double-click to return to the default. The wheel and the arrows move the
+/// value shown by one step (`meta` says how it is shown). Returns (changed, send now).
+fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, default: Option<f64>, meta: Option<&Param>) -> (bool, bool) {
     let size = 46.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click_and_drag());
     let span = (hi - lo).max(1e-9);
@@ -670,7 +818,14 @@ fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, defau
         let fine = if ui.input(|i| i.modifiers.shift) { 0.1 } else { 1.0 };
         let d = resp.drag_delta();
         let delta = (d.x - d.y) as f64;
-        *value += delta * span / 150.0 * fine;
+        // Where the drag has got to between steps, so that small movements add up.
+        let raw_id = resp.id.with("drag-value");
+        let raw: f64 = if resp.drag_started() { *value } else { ui.data(|x| x.get_temp(raw_id)).unwrap_or(*value) };
+        let step = catalog::shown_step(meta, raw, lo, hi);
+        // The whole range in 150 points, but no more than a few steps a point: a long delay time would leap.
+        let raw = (raw + delta * (span / 150.0).min(step * 5.0) * fine).clamp(lo, hi);
+        ui.data_mut(|x| x.insert_temp(raw_id, raw));
+        *value = if raw <= lo || raw >= hi { raw } else { snapped(raw, step) };
     }
     if resp.drag_stopped() {
         commit = true;
@@ -678,7 +833,7 @@ fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, defau
     if resp.hovered() {
         let scroll = ui.input(|i| i.raw_scroll_delta.y);
         if scroll != 0.0 {
-            *value += scroll.signum() as f64 * span / 50.0;
+            *value = catalog::step_value(meta, *value, lo, hi, scroll.signum() as f64);
             commit = true;
         }
     }
@@ -688,27 +843,25 @@ fn knob(ui: &mut egui::Ui, label: &str, value: &mut f64, lo: f64, hi: f64, defau
             commit = true;
         }
     }
-    // From the keyboard: arrows change it (Shift for fine steps), Page Up and Down in big steps, Home and End go to
+    // From the keyboard: arrows change it by one step, Page Up and Down in big steps, Home and End go to
     // the ends, Delete or Backspace to the default. The arrows stay with the knob while it has the focus.
     if resp.has_focus() {
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(resp.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() })
         });
-        let step = |ui: &egui::Ui| if ui.input(|i| i.modifiers.shift) { span / 500.0 } else { span / 50.0 };
         let press = |ui: &mut egui::Ui, key: egui::Key| {
             ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key) || i.consume_key(egui::Modifiers::SHIFT, key))
         };
-        let s = step(ui);
         let mut moved = false;
         for key in [egui::Key::ArrowUp, egui::Key::ArrowRight] {
             if press(ui, key) {
-                *value += s;
+                *value = catalog::step_value(meta, *value, lo, hi, 1.0);
                 moved = true;
             }
         }
         for key in [egui::Key::ArrowDown, egui::Key::ArrowLeft] {
             if press(ui, key) {
-                *value -= s;
+                *value = catalog::step_value(meta, *value, lo, hi, -1.0);
                 moved = true;
             }
         }
@@ -1052,7 +1205,7 @@ fn value_widget(ui: &mut egui::Ui, meta: Option<&Param>, v: &Value) -> (Option<V
             };
             let default = meta.map(|m| m.default);
             let label = meta.map(|m| m.name.as_str()).unwrap_or("Value");
-            let (mut changed, mut commit) = knob(ui, label, &mut f, lo, hi, default);
+            let (mut changed, mut commit) = knob(ui, label, &mut f, lo, hi, default, meta);
             // Click the number to type a value.
             let edit_id = ui.id().with("num-edit");
             let editing: Option<(String, bool)> = ui.data(|d| d.get_temp(edit_id));
@@ -1574,10 +1727,11 @@ fn bound_cell(ui: &mut egui::Ui, v: &Value, meta: Option<&crate::catalog::Param>
             let mut x = v.as_f64().unwrap_or(0.0);
             let (lo, hi) = meta.map(|m| (m.min, m.max)).filter(|(a, b)| b > a).unwrap_or((0.0, 1.0));
             let int = matches!(v, Value::Int(..));
+            let speed = if int { 0.2 } else { catalog::drag_speed(meta, x, lo, hi) };
             let r = ui.add(
                 egui::DragValue::new(&mut x)
                     .range(lo..=hi)
-                    .speed(if int { 0.2 } else { (hi - lo) / 200.0 })
+                    .speed(speed)
                     .custom_formatter(|n, _| crate::catalog::format_value(meta, n))
                     .custom_parser(|s| crate::catalog::parse_shown(meta, s)),
             );
@@ -1711,5 +1865,16 @@ mod fit_tests {
         assert!(poly_taken(&cat, [amp, poly]));
         assert!(!poly_taken(&cat, [amp]));
         assert!(!poly_taken(&cat, []));
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::snapped;
+
+    #[test]
+    fn a_drag_lands_on_a_round_value() {
+        assert!((snapped(0.6604, 0.001) - 0.660).abs() < 1e-9);
+        assert_eq!(snapped(0.5, 0.0), 0.5);
     }
 }

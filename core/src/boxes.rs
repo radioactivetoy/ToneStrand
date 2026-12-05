@@ -97,6 +97,8 @@ pub struct Settings {
     pub units_seen: Vec<i64>,
     /// Editor page layout: 0 normal, 1 chain maximized, 2 block panel maximized.
     pub editor_layout: u8,
+    /// The effects list is pinned beside the editor, to try one effect after another.
+    pub pin_effects: bool,
 }
 
 impl Default for Settings {
@@ -134,6 +136,7 @@ impl Default for Settings {
             last_tabs: Vec::new(),
             auto_reconnect: true,
             units_seen: Vec::new(),
+            pin_effects: false,
             editor_layout: 0,
         }
     }

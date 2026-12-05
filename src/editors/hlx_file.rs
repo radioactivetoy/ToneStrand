@@ -107,9 +107,11 @@ fn assign_menu(ui: &mut egui::Ui, json: &mut serde_json::Value, b: &hlx::HlxBloc
                 let mut changed = false;
                 ui.horizontal(|ui| {
                     ui.label("Low");
-                    changed |= ui.add(egui::DragValue::new(&mut min).range(lo..=hi).speed((hi - lo) / 200.0)).changed();
+                    let speed = crate::catalog::drag_speed(meta, min, lo, hi);
+                    changed |= ui.add(egui::DragValue::new(&mut min).range(lo..=hi).speed(speed)).changed();
                     ui.label("High");
-                    changed |= ui.add(egui::DragValue::new(&mut max).range(lo..=hi).speed((hi - lo) / 200.0)).changed();
+                    let speed = crate::catalog::drag_speed(meta, max, lo, hi);
+                    changed |= ui.add(egui::DragValue::new(&mut max).range(lo..=hi).speed(speed)).changed();
                 });
                 let mut cc_v = cc.unwrap_or(1);
                 if src == snapshots::Source::Midi {

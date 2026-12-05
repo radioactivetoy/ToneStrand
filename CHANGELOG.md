@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Pin the effects list.** "Pin" in "Change the effect" (or Settings, Editor) keeps the list beside the editor (on a wide window), to try one effect or amp after another: click one, or click in the list and step with Up and Down. It follows the selected block, and "Back to ..." returns the effect that was there first, with its knobs, snapshot values and footswitch and controller assignments. Not on Android.
+- The effect picker marks the effect that is in the block now.
+
+### Changed
+- **Settings is rearranged**: categories on the left (General, Display, Editor, Libraries, Pedal, Effects, About), and only the chosen one on the right. In a narrow window the categories are a row above. The settings themselves are unchanged.
+
+### Fixed
+- **Knobs move in fine steps.** The wheel and the arrows change the shown value by one step (1 ms, 1%, 0.1 dB) instead of a fiftieth of the whole range, which was 160 ms on an 8 s delay time. This is so on every effect. Dragging a long range is slower for the same reason, also on the low and high ends of a controller; Page Up and Down still jump a tenth.
+- Adding or changing an effect from the picker can be undone in a preset opened from a file or slot.
+- Changing an effect for a different one no longer leaves the old effect's knob assignments on it; its on/off footswitch stays.
+
 ## 1.0.0-beta.17 - 2026-12-03
 
 ### Added
