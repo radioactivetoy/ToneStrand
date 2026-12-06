@@ -356,7 +356,7 @@ pub(super) struct DeviceTarget<'a> {
 
 impl PadTarget for DeviceTarget<'_> {
     fn values(&self) -> Vec<Value> {
-        self.preset.slots().get(self.slot.global).map(|x| x.values.clone()).unwrap_or_else(|| self.slot.values.clone())
+        self.preset.slot_at(self.slot.global).map(|x| x.values).unwrap_or_else(|| self.slot.values.clone())
     }
 
     fn set(&mut self, index: usize, value: Value) {

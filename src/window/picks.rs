@@ -361,6 +361,7 @@ mod tests {
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: None,
+            snap: None,
         };
         let mut docs = vec![doc(), doc(), doc()];
         let (first, last) = (docs[0].id, docs[2].id);

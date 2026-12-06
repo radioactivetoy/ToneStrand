@@ -61,6 +61,29 @@ pub fn converted_path(nam: &Path) -> PathBuf {
     nam.with_file_name(format!("{stem} NAM.wav"))
 }
 
+/// Why a capture can't be converted (None when it can). Converting reads and computes the whole file, so the answer is
+/// kept for as long as the file (its size and date) and the options stay the same: a scan that finds nothing new
+/// converts nothing.
+fn nam_problem(p: &Path, opts: crate::nam::Options) -> Option<String> {
+    type Stamp = (u64, Option<std::time::SystemTime>, String);
+    type Cache = std::collections::HashMap<PathBuf, (Stamp, Option<String>)>;
+    static CACHE: std::sync::Mutex<Option<Cache>> = std::sync::Mutex::new(None);
+    let stamp: Option<Stamp> = std::fs::metadata(p).ok().map(|m| (m.len(), m.modified().ok(), format!("{opts:?}")));
+    if let Some(s) = &stamp {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((was, problem)) = cache.as_ref().and_then(|c| c.get(p)) {
+            if was == s {
+                return problem.clone();
+            }
+        }
+    }
+    let problem = std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| crate::nam::convert(&t, opts).map(|_| ())).err();
+    if let Some(s) = stamp {
+        CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(p.to_owned(), (s, problem.clone()));
+    }
+    problem
+}
+
 /// Move a dropped file into a folder. A capture moves with its converted file, but only once the capture itself
 /// has moved: if that fails, both stay where they were.
 fn move_dropped(f: &Path, dir: &Path) -> Result<(), String> {
@@ -103,10 +126,7 @@ impl ToneLib {
                 match ext(p).as_str() {
                     "nam" => {
                         let c = converted_path(p);
-                        let problem = std::fs::read_to_string(p)
-                            .map_err(|e| e.to_string())
-                            .and_then(|t| crate::nam::convert(&t, opts).map(|_| ()))
-                            .err();
+                        let problem = nam_problem(p, opts);
                         entries.push(Entry {
                             kind: Kind::Nam,
                             path: p.clone(),
@@ -435,5 +455,27 @@ mod tests {
         assert!(e.contains("Amp.nam"), "{e}");
         assert!(nam.is_file() && converted_path(&nam).is_file(), "both stay where they were");
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod nam_problem_tests {
+    use super::*;
+
+    #[test]
+    fn a_problem_is_kept_while_the_file_stays_the_same() {
+        let dir = std::env::temp_dir().join(format!("ts_nam_problem_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("x.nam");
+        std::fs::write(&f, "not json").unwrap();
+        let opts = crate::nam::Options::default();
+        let first = nam_problem(&f, opts).expect("not a capture");
+        assert!(first.contains("not a readable"));
+        assert_eq!(nam_problem(&f, opts), Some(first.clone()), "the second look gives the same answer");
+        // A different file under the same name is looked at again.
+        std::fs::write(&f, r#"{"architecture":"LSTM"}"#).unwrap();
+        let second = nam_problem(&f, opts).expect("still not an A2 Lite capture");
+        assert_ne!(second, first);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

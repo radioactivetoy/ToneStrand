@@ -152,7 +152,7 @@ fn io_controls(ui: &mut egui::Ui, preset: &mut DevicePreset, s: &SlotView, live:
                 *dirty = true;
             }
             if live && pacing::live_send(ui, ("io", s.global, vi), nv.is_some(), commit) {
-                if let Some(value) = preset.slots().get(s.global).and_then(|x| x.values.get(vi).cloned()) {
+                if let Some(value) = preset.slot_at(s.global).and_then(|x| x.values.get(vi).cloned()) {
                     cmds.push(Cmd::SetParam { block: s.wire_block(), path: 0, index: vi as i64, value });
                 }
             }

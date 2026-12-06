@@ -10,6 +10,14 @@
 - **The self-test stops before changing anything if it can't write the IR backup** (the IR list or the test IR's file); it used to carry on without a backup.
 - **A slow reply no longer costs the link to a ToneStrand Box.** While the app waits for the pedal (a flash write can take seconds) it keeps sending the box its "still here" message, as it does when idle; the box dropped a silent client after 6 seconds.
 - **A box that stops reading can no longer freeze the app.** Writes to the box give up after 10 seconds and the link is reported lost.
+- **The window no longer freezes while the preset library is read.** Looking through the library folder (opening a page, saving, importing, moving, deleting, changing a folder) happens in the background; the page keeps showing the list it had, with "Scanning..." beside the title, and updates when the new list is ready. An answer for an older look (the folder was changed meanwhile) is dropped.
+- **The file dialogs (Open, Save as, pick a folder) no longer stop the window.** On Windows and Linux they open on a thread of their own, so the window keeps drawing and answering while a dialog is open.
+- **Reading the USB list every few seconds and "Turn relay mode on" for a box no longer block the window**; both run in the background and report when done.
+
+### Changed
+
+- **Less work on every frame in the editor.** The copy of the open preset kept for undo is reused while nothing changes (it used to be copied several times each frame), one block's knob values are read without reading the whole chain, and the library page no longer copies every preset card each frame.
+- **Capture (.nam) checks are remembered.** The IR and NAM library no longer converts each capture again on every scan to see whether it can be converted; the answer is kept while the file stays the same.
 
 ## 1.0.0-beta.21 - 2026-12-07
 

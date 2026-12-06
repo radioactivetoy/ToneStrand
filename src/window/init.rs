@@ -33,6 +33,8 @@ impl App {
             settings_tab: std::env::var("TONESTRAND_SETTINGS").ok().and_then(|v| settings::SettingsTab::named(&v)).unwrap_or_default(),
             usb: Vec::new(),
             usb_scanned: None,
+            usb_job: None,
+            relay_job: None,
             boxes,
             box_rx,
             box_tx: tx_local.clone(),
@@ -76,6 +78,7 @@ impl App {
             }),
             view: View::Editor,
             lib: Library::new(PathBuf::new()),
+            scan: storage::ScanState::new(cc.egui_ctx.clone()),
             pending_delete: None,
             left_rect: egui::Rect::NOTHING,
             window_seen: None,
@@ -162,6 +165,7 @@ impl App {
                 undo: Vec::new(),
                 redo: Vec::new(),
                 last_edit: None,
+                snap: None,
             });
             // The sample follows the unit picked last time.
             let _ = app.convert_doc(0);

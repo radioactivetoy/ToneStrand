@@ -147,25 +147,48 @@ impl App {
         });
     }
 
+    /// Read the library folder again. The reading (every preset is parsed) happens on another thread; the page keeps
+    /// showing the old list, with "Scanning...", until `poll_scan` takes the result. A pending result for an older
+    /// call is dropped. Pictures (`--screenshot`) read here and now, so they stay the same every time.
     pub(super) fn scan_library(&mut self) {
-        let cat = self.catalog.clone();
         self.lib.skip = vec![self.tone_dir(), self.library_dir.join("Self-test backups")];
-        self.lib.scan(cat.as_deref());
+        let job = ScanJob {
+            gen: self.scan.begin(),
+            root: self.lib.root.clone(),
+            skip: self.lib.skip.clone(),
+            top: self.library_dir.clone(),
+            cat: self.catalog.clone(),
+        };
+        if self.screenshot.is_some() {
+            self.finish_scan(job.run());
+            return;
+        }
+        self.lib.scanning = true;
+        let (tx, ctx) = (self.scan.tx.clone(), self.scan.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(job.run());
+            ctx.request_repaint();
+        });
+    }
+
+    /// Start of each frame: take the library scan that finished, if it is the newest one asked for.
+    pub(super) fn poll_scan(&mut self) {
+        if let Some(done) = self.scan.take_current() {
+            self.finish_scan(done);
+        }
+    }
+
+    fn finish_scan(&mut self, done: ScanDone) {
+        // A scan of a folder that is no longer the library (it was changed meanwhile) shows nothing.
+        if done.root != self.lib.root {
+            return;
+        }
+        self.lib.apply(done.found);
+        self.lib.scanning = false;
         if let Some(n) = self.lib.notice.take() {
             self.note(LogLevel::Bad, n);
         }
-        let mut files = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(&self.library_dir) {
-            for e in rd.flatten() {
-                let p = e.path();
-                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-                if ext == "hlx" || ext == "hxpreset" {
-                    files.push(p);
-                }
-            }
-        }
-        files.sort();
-        self.library = files;
+        self.library = done.top_files;
     }
 
     pub(super) fn default_library_dir() -> PathBuf {
@@ -214,5 +237,128 @@ impl App {
             }
             None => self.note(LogLevel::Bad, "No effects list found."),
         }
+    }
+}
+
+/// One library scan to run (on a thread of its own, or at once in pictures).
+struct ScanJob {
+    gen: u64,
+    root: PathBuf,
+    skip: Vec<PathBuf>,
+    /// The library folder, for the count of preset files at its top.
+    top: PathBuf,
+    cat: Option<Arc<Catalog>>,
+}
+
+/// What a scan found.
+pub(super) struct ScanDone {
+    gen: u64,
+    root: PathBuf,
+    found: library::ScanResult,
+    top_files: Vec<PathBuf>,
+}
+
+impl ScanJob {
+    fn run(self) -> ScanDone {
+        let found = library::scan_folder(&self.root, &self.skip, self.cat.as_deref());
+        let mut top_files = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&self.top) {
+            for e in rd.flatten() {
+                let p = e.path();
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                if ext == "hlx" || ext == "hxpreset" {
+                    top_files.push(p);
+                }
+            }
+        }
+        top_files.sort();
+        ScanDone { gen: self.gen, root: self.root, found, top_files }
+    }
+}
+
+/// The background library scans: each one asked for gets a number; only the newest one's result is taken.
+pub(super) struct ScanState {
+    gen: u64,
+    tx: std::sync::mpsc::Sender<ScanDone>,
+    rx: Receiver<ScanDone>,
+    /// To wake the window when a result is ready.
+    ctx: egui::Context,
+}
+
+impl ScanState {
+    pub(super) fn new(ctx: egui::Context) -> ScanState {
+        let (tx, rx) = channel();
+        ScanState { gen: 0, tx, rx, ctx }
+    }
+
+    /// A new scan is starting: the number it carries; results of earlier ones are stale from now on.
+    fn begin(&mut self) -> u64 {
+        self.gen += 1;
+        self.gen
+    }
+
+    /// The finished scan that is still the newest one asked for (older results are dropped).
+    fn take_current(&mut self) -> Option<ScanDone> {
+        let mut found = None;
+        while let Ok(done) = self.rx.try_recv() {
+            if done.gen == self.gen {
+                found = Some(done);
+            }
+        }
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn done(gen: u64, root: &str) -> ScanDone {
+        ScanDone {
+            gen,
+            root: PathBuf::from(root),
+            found: library::ScanResult { entries: Vec::new(), setlists: Vec::new(), notice: None },
+            top_files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn only_the_newest_scan_is_taken() {
+        let mut s = ScanState::new(egui::Context::default());
+        let first = s.begin();
+        let second = s.begin();
+        s.tx.send(done(first, "old")).unwrap();
+        assert!(s.take_current().is_none(), "a result for an older scan is dropped");
+        s.tx.send(done(second, "new")).unwrap();
+        s.tx.send(done(first, "old")).unwrap();
+        let got = s.take_current().expect("the newest result");
+        assert_eq!(got.root, PathBuf::from("new"));
+        assert!(s.take_current().is_none(), "taken once");
+    }
+
+    #[test]
+    fn a_scan_job_reads_the_folder_apart_from_the_window() {
+        let dir = std::env::temp_dir().join(format!("ts_scan_job_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Gig")).unwrap();
+        std::fs::write(dir.join("a.hlx"), r#"{"version":6,"data":{"meta":{"name":"Alpha"},"device":0,"tone":{}}}"#).unwrap();
+        std::fs::write(dir.join("Gig").join("b.hlx"), r#"{"version":6,"data":{"meta":{"name":"Beta"},"device":0,"tone":{}}}"#).unwrap();
+        let job = ScanJob { gen: 7, root: dir.clone(), skip: Vec::new(), top: dir.clone(), cat: None };
+        let out = job.run();
+        assert_eq!(out.gen, 7);
+        assert_eq!(out.found.entries.len(), 2);
+        assert_eq!(out.found.setlists, vec!["Gig".to_owned()]);
+        assert_eq!(out.top_files.len(), 1);
+        // The same list as scanning in place, and a vanished folder is dropped from `current`.
+        let mut lib = Library::new(dir.clone());
+        lib.current = Some("Gone".into());
+        lib.apply(out.found);
+        assert_eq!(lib.entries.len(), 2);
+        assert!(lib.current.is_none());
+        let mut direct = Library::new(dir.clone());
+        direct.scan(None);
+        let names = |l: &Library| l.entries.iter().map(|e| (e.name.clone(), e.setlist.clone())).collect::<Vec<_>>();
+        assert_eq!(names(&lib), names(&direct));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

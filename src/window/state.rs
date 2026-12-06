@@ -52,6 +52,10 @@ pub struct App {
     pub(super) settings_tab: settings::SettingsTab,
     pub(super) usb: Vec<UsbPedal>,
     pub(super) usb_scanned: Option<Instant>,
+    /// The USB list being read on another thread (see `poll`).
+    pub(super) usb_job: Option<Receiver<Vec<UsbPedal>>>,
+    /// "Turn relay mode on" being sent to a box on another thread: the box and the answer.
+    pub(super) relay_job: Option<(String, Receiver<Result<(), String>>)>,
     pub(super) boxes: Vec<BoxInfo>,
     pub(super) box_rx: Receiver<BoxInfo>,
     pub(super) box_tx: std::sync::mpsc::Sender<BoxInfo>,
@@ -103,6 +107,8 @@ pub struct App {
     pub(super) refusal: Option<(String, Instant)>,
     pub(super) view: View,
     pub(super) lib: Library,
+    /// Library scans on another thread (see `scan_library`).
+    pub(super) scan: storage::ScanState,
     pub(super) pending_delete: Option<PathBuf>,
     /// Where the preset list on the left was drawn last frame (F2 renames what the pointer is over).
     pub(super) left_rect: egui::Rect,

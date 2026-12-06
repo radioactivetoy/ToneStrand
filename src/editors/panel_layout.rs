@@ -170,7 +170,7 @@ pub(super) fn knob_grid(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, sel: us
     let values = if cab {
         preset.paired_values(s.path, s.position)
     } else {
-        preset.slots().get(s.global).map(|x| x.values.clone()).unwrap_or_else(|| s.values.clone())
+        preset.slot_at(s.global).map(|x| x.values).unwrap_or_else(|| s.values.clone())
     };
     let model = if cab { s.paired } else { s.model };
     // For splits, merges, inputs and outputs the parameter names come from the same table.
@@ -244,7 +244,7 @@ pub(super) fn knob_grid(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, sel: us
                         let cur = if cab {
                             preset.paired_values(s.path, s.position).get(vi).cloned()
                         } else {
-                            preset.slots().get(sel).and_then(|x| x.values.get(vi).cloned())
+                            preset.slot_at(sel).and_then(|x| x.values.get(vi).cloned())
                         };
                         if let Some(value) = cur {
                             // Key 26 picks the block's own knobs (0) or its cab's (1). The Mic and Trails are not settable that way.

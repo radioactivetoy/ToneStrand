@@ -1,7 +1,7 @@
 //! Things that differ between the desktop and Android. File pickers are asynchronous: a request
 //! is started with `FileDialog::open_file` and friends, which return a request id, and the answer
-//! is collected with `poll()` each frame. On the desktop the system's dialogs (rfd) answer at
-//! once; on Android a backend installed by the android crate (`set_backend`) answers later with
+//! is collected with `poll()` each frame. On the desktop the system's dialogs (rfd) run on a thread of their own and
+//! answer when they are closed; on Android a backend installed by the android crate (`set_backend`) answers later with
 //! `deliver`.
 
 use std::path::{Path, PathBuf};
@@ -262,8 +262,15 @@ impl FileDialog {
         match backend {
             Some(b) => b(PickRequest { id, kind, title: self.title, filters: self.filters, dir: self.dir }),
             None => {
-                let result = self.run_without_backend(&kind);
-                deliver(id, result)
+                // The system's dialog blocks until it is closed: on its own thread (the window keeps drawing, and the
+                // answer is collected with `poll()` like any other). On macOS the dialogs must run on the main thread.
+                #[cfg(not(any(target_os = "macos", target_os = "android")))]
+                std::thread::spawn(move || deliver(id, self.run_without_backend(&kind)));
+                #[cfg(any(target_os = "macos", target_os = "android"))]
+                {
+                    let result = self.run_without_backend(&kind);
+                    deliver(id, result)
+                }
             }
         }
         Some(id)

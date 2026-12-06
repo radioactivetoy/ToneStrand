@@ -127,7 +127,7 @@ impl App {
         let mut history: Option<bool> = None; // Some(true) undo, Some(false) redo
         let cat = self.catalog.clone();
         let doc = &mut self.docs[i];
-        let before = doc.kind.clone();
+        let before = doc.before_edit();
 
         let header = |ui: &mut egui::Ui, doc: &mut Doc, compact: bool| {
             let w = if compact { 190.0 } else { 320.0 };

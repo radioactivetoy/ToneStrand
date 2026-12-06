@@ -195,7 +195,7 @@ Drag an effect to move it; right-click for more.",
             editors::hlx_prepare(json, &mut doc.selected, cat.as_deref());
         }
         // What the preset was before this frame's edits, for undo.
-        let before = doc.kind.clone();
+        let before = doc.before_edit();
         editors::set_part(part);
         match &mut doc.kind {
             DocKind::Hlx { json } => {

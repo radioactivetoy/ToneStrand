@@ -56,7 +56,7 @@ impl App {
         };
         let mut cmd = None;
         let doc = &mut self.docs[i];
-        let before = doc.kind.clone();
+        let before = doc.before_edit();
         match &mut doc.kind {
             DocKind::Device { preset, origin } => {
                 let other = preset.slots().into_iter().any(|s| s.path == st.path && s.position == st.position && s.model != Some(model));
@@ -136,6 +136,7 @@ mod tests {
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: None,
+            snap: None,
         }
     }
 

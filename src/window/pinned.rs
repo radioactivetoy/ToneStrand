@@ -198,7 +198,7 @@ impl App {
         let connected = self.connected.is_some();
         let mut cmd = None;
         let Some(doc) = self.docs.get_mut(i) else { return };
-        let before = doc.kind.clone();
+        let before = doc.before_edit();
         let done = match (&mut doc.kind, &original.kind) {
             (DocKind::Device { preset, origin }, DocKind::Device { preset: old, .. }) => {
                 if matches!(origin, Origin::Live { .. }) && connected {

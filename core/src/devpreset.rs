@@ -277,6 +277,26 @@ impl DevicePreset {
         out
     }
 
+    /// The slot with this number in `slots()` (`SlotView::global`), read without reading the others.
+    pub fn slot_at(&self, global: usize) -> Option<SlotView> {
+        let mut before = 0;
+        let mut path = key::PATH0;
+        while let Some(Value::Array(items, _)) = self.tone.at(&[path, key::SLOTS]) {
+            if global < before + items.len() {
+                let position = global - before;
+                let mut s = read_slot(&items[position], path, position);
+                s.global = global;
+                return Some(s);
+            }
+            before += items.len();
+            path += 1;
+            if path > 3 {
+                break;
+            }
+        }
+        None
+    }
+
     fn body_mut(&mut self, path: i64, position: usize) -> Option<&mut Value> {
         let Value::Array(items, _) = self.tone.at_mut(&[path, key::SLOTS])? else { return None };
         let raw = items.get_mut(position)?;

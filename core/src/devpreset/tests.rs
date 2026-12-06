@@ -912,3 +912,19 @@ fn a_refused_set_command_changes_nothing() {
         assert!(d.set_command(1, 15, &[1, 2, 3]), "a slot both tables have is set");
     }
 }
+
+/// `slot_at(n)` is `slots()[n]` read alone, across paths, and None past the end.
+#[test]
+fn slot_at_matches_slots() {
+    let slot = |kind: i64| Value::map(vec![(key::KIND, Value::int(kind))]);
+    let path = |kinds: &[i64]| Value::map(vec![(key::SLOTS, Value::Array(kinds.iter().map(|k| slot(*k)).collect(), crate::msgpack::AUTO))]);
+    let mut doc = tiny(&[]);
+    doc.tone = Value::map(vec![(0, path(&[7, 3, 7])), (1, path(&[7, 7]))]);
+    let all = doc.slots();
+    assert_eq!(all.len(), 5);
+    for (i, s) in all.iter().enumerate() {
+        let one = doc.slot_at(i).unwrap();
+        assert_eq!(format!("{one:?}"), format!("{s:?}"));
+    }
+    assert!(doc.slot_at(5).is_none());
+}

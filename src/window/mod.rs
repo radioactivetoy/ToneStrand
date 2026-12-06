@@ -148,6 +148,7 @@ impl eframe::App for App {
         self.guard_quit(ctx);
         self.shortcuts(ctx);
         self.drop_files(ctx);
+        self.poll_scan();
         self.poll(ctx);
         self.auto_pick();
         // The hidden Tests page.

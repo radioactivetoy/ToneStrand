@@ -7,8 +7,45 @@ impl App {
         if let Some(e) = boxes::take_save_error() {
             self.note(LogLevel::Bad, e);
         }
-        if self.usb_scanned.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
-            self.usb = wire::list_usb_pedals();
+        // The USB list is read on another thread (the call can take a while); its answer is taken here.
+        if let Some(rx) = &self.usb_job {
+            match rx.try_recv() {
+                Ok(list) => {
+                    self.usb = list;
+                    self.usb_job = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.usb_job = None,
+            }
+        }
+        if let Some((host, rx)) = &self.relay_job {
+            match rx.try_recv() {
+                Ok(done) => {
+                    let host = host.clone();
+                    self.relay_job = None;
+                    match done {
+                        Ok(()) => self.note(LogLevel::Good, "Relay mode is on."),
+                        Err(e) => self.note(LogLevel::Bad, e),
+                    }
+                    self.check_box(host);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.relay_job = None,
+            }
+        }
+        if self.usb_job.is_none() && self.usb_scanned.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
+            if self.screenshot.is_some() {
+                // Pictures read it here and now, so they are the same every time.
+                self.usb = wire::list_usb_pedals();
+            } else {
+                let (tx, rx) = channel();
+                let ctx = ctx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(wire::list_usb_pedals());
+                    ctx.request_repaint();
+                });
+                self.usb_job = Some(rx);
+            }
             self.usb_scanned = Some(Instant::now());
             // "Follow the computer": pick up a change of its light or dark setting.
             if self.settings.theme == "system" && theme::wants_light("system", ctx) != theme::is_light() {
@@ -426,6 +463,7 @@ impl App {
                                 undo: Vec::new(),
                                 redo: Vec::new(),
                                 last_edit: None,
+                                snap: None,
                             });
                             // A live tab that comes back (it was closed, or the link was made again) does not pull the
                             // person off a tab with changes they have not saved.
@@ -679,12 +717,14 @@ impl App {
                     }
                     if !st.relay_only {
                         if let Some(tok) = self.settings.token_for(b) {
-                            if ui.button("Turn relay mode on").clicked() {
-                                match boxes::set_relay(&b.host, &tok, true) {
-                                    Ok(_) => self.note(LogLevel::Good, "Relay mode is on."),
-                                    Err(e) => self.note(LogLevel::Bad, e),
-                                }
-                                self.check_box(b.host.clone());
+                            if ui.add_enabled(self.relay_job.is_none(), egui::Button::new("Turn relay mode on")).clicked() {
+                                // On another thread: the box can be slow to answer. The result is taken in `poll`.
+                                let (tx, rx) = channel();
+                                let host = b.host.clone();
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(boxes::set_relay(&host, &tok, true));
+                                });
+                                self.relay_job = Some((b.host.clone(), rx));
                             }
                         }
                     }

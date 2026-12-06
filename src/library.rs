@@ -47,6 +47,8 @@ pub struct Library {
     pub show_hxtra: bool,
     /// Something the person should hear about, kept until the window takes it (a tags file set aside).
     pub notice: Option<String>,
+    /// A scan is running in the background (the entries shown are from the one before). Set by the window.
+    pub scanning: bool,
 }
 
 pub enum Action {
@@ -59,6 +61,20 @@ pub enum Action {
     Rescan,
     /// Give a preset these tags.
     SetTags(PathBuf, Vec<String>),
+}
+
+/// What a scan found, made apart from the window (on another thread) and handed over with `Library::apply`.
+pub struct ScanResult {
+    pub entries: Vec<Entry>,
+    pub setlists: Vec<String>,
+    pub notice: Option<String>,
+}
+
+/// Read every preset under `root` (not the folders in `skip`). Touches no window state, so it can run on any thread.
+pub fn scan_folder(root: &Path, skip: &[PathBuf], cat: Option<&Catalog>) -> ScanResult {
+    let mut lib = Library { root: root.to_owned(), skip: skip.to_vec(), ..Default::default() };
+    lib.scan_entries(cat);
+    ScanResult { entries: lib.entries, setlists: lib.setlists, notice: lib.notice }
 }
 
 fn is_preset(p: &Path) -> bool {
@@ -185,7 +201,30 @@ impl Library {
         }
     }
 
+    /// Look at the folder again, here and now (the window scans on another thread: `scan_folder` and `apply`).
     pub fn scan(&mut self, cat: Option<&Catalog>) {
+        self.scan_entries(cat);
+        self.fix_current();
+    }
+
+    /// Take what a scan found (made with `scan_folder`).
+    pub fn apply(&mut self, found: ScanResult) {
+        self.entries = found.entries;
+        self.setlists = found.setlists;
+        if found.notice.is_some() {
+            self.notice = found.notice;
+        }
+        self.fix_current();
+    }
+
+    /// The folder picked on the left is gone: show every preset.
+    fn fix_current(&mut self) {
+        if self.current.as_ref().is_some_and(|c| !c.is_empty() && !self.setlists.contains(c)) {
+            self.current = None;
+        }
+    }
+
+    fn scan_entries(&mut self, cat: Option<&Catalog>) {
         let mut entries = Vec::new();
         let tag_map = self.load_tags().unwrap_or_else(|e| {
             self.notice = Some(e);
@@ -223,10 +262,8 @@ impl Library {
         entries.sort_by_key(|e| e.name.to_lowercase());
         self.entries = entries;
         self.setlists = setlists;
-        if self.current.as_ref().is_some_and(|c| !c.is_empty() && !self.setlists.contains(c)) {
-            self.current = None;
-        }
     }
+
     /// Searching looks in every folder, whichever one is picked.
     fn searching(&self) -> bool {
         !self.search.trim().is_empty()
@@ -257,6 +294,9 @@ impl Library {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Your library").size(24.0).strong());
             ui.label(RichText::new("Presets kept on this computer").color(muted()));
+            if self.scanning {
+                ui.label(RichText::new("Scanning...").small().color(accent()));
+            }
             if !can_send {
                 ui.label(RichText::new("· To send presets to the pedal, connect and pick a slot in the pedal list").small().color(muted()));
             }
@@ -334,7 +374,7 @@ impl Library {
             });            ui.separator();
             // Presets.
             ui.vertical(|ui| {
-                let mut shown: Vec<Entry> = self.entries.iter().filter(|e| self.matches(e)).cloned().collect();
+                let mut shown: Vec<&Entry> = self.entries.iter().filter(|e| self.matches(e)).collect();
                 if self.sort == 1 {
                     // Newest first; files with no date last; the name breaks ties.
                     shown.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
@@ -349,6 +389,10 @@ impl Library {
                     ui.label(RichText::new(format!("{} presets", shown.len())).color(muted()));
                 });
                 ui.add_space(6.0);
+                if shown.is_empty() && self.scanning && self.entries.is_empty() {
+                    // Nothing read yet: don't say the library is empty.
+                    return;
+                }
                 if shown.is_empty() {
                     theme::card(ui, |ui| {
                         ui.vertical_centered(|ui| {

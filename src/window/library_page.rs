@@ -197,6 +197,9 @@ impl App {
                 library::Action::SetTags(p, tags) => {
                     if let Err(e) = self.lib.set_tags(&p, tags) {
                         self.note(LogLevel::Bad, format!("Could not save the tags: {e}"));
+                    } else {
+                        // A scan still running may have read the old tags: look again.
+                        self.scan_library();
                     }
                     if let Some(n) = self.lib.notice.take() {
                         self.note(LogLevel::Bad, n);

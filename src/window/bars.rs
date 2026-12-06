@@ -80,6 +80,7 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: None,
+            snap: None,
         });
         self.active = self.docs.len() - 1;
         let shown: Vec<String> = lines.into_iter().filter(|l| !l.trim().is_empty()).map(|l| format!("   • {l}")).collect();
@@ -103,6 +104,7 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: None,
+            snap: None,
         });
         self.active = self.docs.len() - 1;
     }
@@ -321,7 +323,7 @@ impl App {
         let hxtra = self.hxtra_on();
         let cat = self.catalog.clone();
         let Some(doc) = self.docs.get_mut(i) else { return };
-        let before = doc.kind.clone();
+        let before = doc.before_edit();
         let mut cmds = Vec::new();
         match &mut doc.kind {
             DocKind::Hlx { json } => editors::studio_strip_hlx(ui, json, &mut doc.dirty),
@@ -346,7 +348,7 @@ impl App {
     pub(super) fn studio_meters(&mut self, ui: &mut egui::Ui, i: usize) {
         let cat = self.catalog.clone();
         let Some(doc) = self.docs.get_mut(i) else { return };
-        let before = doc.kind.clone();
+        let before = doc.before_edit();
         // Each path: blocks used and its DSP, stacked one above the other when there are two.
         let mut paths = doc.kind.doc().path_meters(cat.as_deref());
         // A second pedal path with nothing in it isn't shown.

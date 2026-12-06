@@ -43,6 +43,7 @@ impl App {
             undo: Vec::new(),
             redo: Vec::new(),
             last_edit: None,
+            snap: None,
         });
         self.active = self.docs.len() - 1;
         self.remember_recent(path);
@@ -218,7 +219,7 @@ impl App {
 
     /// Keep the undo history of a preset: an edit that starts after a short pause is a new
     /// step (so one knob drag is one step); `history` asks to undo (true) or redo (false).
-    pub(super) fn track_history(&mut self, i: usize, before: DocKind, history: Option<bool>) {
+    pub(super) fn track_history(&mut self, i: usize, before: Arc<DocKind>, history: Option<bool>) {
         let active = crate::editors::focus_gesture_active();
         let Some(doc) = self.docs.get_mut(i) else { return };
         if doc.is_live() {
@@ -245,7 +246,7 @@ impl App {
             }
             None => {}
         }
-        let changed = match (&before, &doc.kind) {
+        let changed = match (&*before, &doc.kind) {
             (DocKind::Hlx { json: a }, DocKind::Hlx { json: b }) => a != b,
             (DocKind::Device { preset: a, .. }, DocKind::Device { preset: b, .. }) => !a.same_as(b),
             _ => true,
@@ -264,7 +265,7 @@ impl App {
             doc.last_edit.is_none_or(|t| t.elapsed() > Duration::from_millis(700))
         };
         if new_step {
-            doc.undo.push(before);
+            doc.undo.push((*before).clone());
             if doc.undo.len() > 100 {
                 doc.undo.drain(..1);
             }
