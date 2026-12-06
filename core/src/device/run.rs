@@ -11,14 +11,14 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
         send(Event::Error(format!("Could not read the preset list: {e}")));
     }
     // Open the preset that is playing, ready to edit.
-    let last_index = match read_followed(s, send) {
+    let last = match read_followed(s, send) {
         Ok(i) => i,
         Err(e) => {
             send(Event::Error(format!("Could not read the loaded preset: {e}")));
-            -2
+            Loaded { setlist: -2, index: -2 }
         }
     };
-    let mut st = LinkState::new(last_index);
+    let mut st = LinkState::new(last);
     // A small question every so often while nothing happens keeps the pedal's editing link
     // in use (left alone for long, live edits stopped landing) and finds out early when it
     // stopped answering, to pick the loaded preset up again.
@@ -83,7 +83,7 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
             send(Event::Error(e));
             // Whatever failed, re-open the loaded preset so the next live edit has a fresh link.
             if let Ok(i) = read_followed(s, send) {
-                st.last_index = i;
+                st.last = i;
             }
             last_beat = std::time::Instant::now();
         }
@@ -104,7 +104,7 @@ fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) 
         | Cmd::Clear { .. }
         | Cmd::SaveCurrent { .. }
         | Cmd::WriteHlx { .. }
-        | Cmd::SelfTest(_)) => preset_ops(s, send, &mut st.last_index, c),
+        | Cmd::SelfTest(_)) => preset_ops(s, send, &mut st.last, c),
         c @ (Cmd::SetParam { .. }
         | Cmd::SetHidden { .. }
         | Cmd::SetEnabled { .. }
@@ -131,7 +131,7 @@ fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) 
         | Cmd::ControllerCc { .. }
         | Cmd::AssignFootswitch { .. }
         | Cmd::UnassignFootswitch { .. }) => control_ops(s, send, c),
-        c @ (Cmd::Backup { .. } | Cmd::FullBackup { .. } | Cmd::RestoreAll { .. }) => backup_ops(s, send, &mut st.last_index, c),
+        c @ (Cmd::Backup { .. } | Cmd::FullBackup { .. } | Cmd::RestoreAll { .. }) => backup_ops(s, send, &mut st.last, c),
         c @ (Cmd::ListIrs
         | Cmd::ImportIrs { .. }
         | Cmd::ExportIrs { .. }

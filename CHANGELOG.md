@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The app now notices another preset with the same number in another setlist** when it follows the pedal: the setlist is compared as well as the number, so picking preset 5 of another setlist on the unit reads that preset instead of staying on the old one.
+- **A long command can no longer pile up the pedal's own messages without end.** The messages that come while a command runs keep only the newest 256, and a flood of the same message is stored once.
+- **The self-test tells a lost connection from a refused step by what went wrong**, not by the words in the message. A reply that never comes now stops the self-test like the other signs of a lost connection (it says to check the test slots), and a refusal does not.
+- **The self-test stops before changing anything if it can't write the IR backup** (the IR list or the test IR's file); it used to carry on without a backup.
+- **A slow reply no longer costs the link to a ToneStrand Box.** While the app waits for the pedal (a flash write can take seconds) it keeps sending the box its "still here" message, as it does when idle; the box dropped a silent client after 6 seconds.
+- **A box that stops reading can no longer freeze the app.** Writes to the box give up after 10 seconds and the link is reported lost.
+
 ## 1.0.0-beta.21 - 2026-12-07
 
 ### Added

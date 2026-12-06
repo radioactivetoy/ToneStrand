@@ -22,6 +22,9 @@ pub trait Wire: Send {
 
 pub const TIMEOUT: &str = "timeout";
 
+/// How long a write to the box may block before the link counts as lost (a stalled peer, a Wi-Fi link that went away).
+const BOX_WRITE_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
+
 // ---------------------------------------------------------------------- USB ---
 
 /// Line 6's USB vendor id.
@@ -165,6 +168,7 @@ impl BoxWire {
             TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| format!("the box at {host} did not answer: {e}"))?;
         let _ = stream.set_nodelay(true);
         stream.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+        stream.set_write_timeout(Some(BOX_WRITE_TIMEOUT)).map_err(|e| e.to_string())?;
         let at = if port == 80 { url_host.clone() } else { format!("{url_host}:{port}") };
         let mut req = format!("ws://{at}/raw").into_client_request().map_err(|e| e.to_string())?;
         req.headers_mut().insert("Authorization", format!("Bearer {token}").parse().map_err(|_| "bad token")?);
@@ -261,7 +265,8 @@ impl Wire for BoxWire {
     }
 
     fn idle(&mut self) -> Result<(), String> {
-        // The box drops a client that sends nothing for 6 s; ping after 3 s of quiet.
+        // The box drops a client that sends nothing for 6 s; ping after 3 s of quiet. (The session calls this while it waits
+        // for a reply too, so a slow one doesn't cost the link.)
         if self.last_sent.elapsed() > Duration::from_secs(3) {
             self.last_sent = Instant::now();
             self.ws.send(tungstenite::Message::Text(r#"{"t":"ping"}"#.into())).map_err(|e| format!("lost the box: {e}"))?;
@@ -351,5 +356,42 @@ mod tests {
         let t = Instant::now();
         assert_eq!(wait_until(Waiting(never), t + Duration::from_millis(60)), None);
         assert!(t.elapsed() >= Duration::from_millis(60));
+    }
+}
+
+#[cfg(test)]
+mod box_tests {
+    use super::*;
+
+    /// A box that says hello and then never reads again.
+    #[test]
+    fn a_stalled_box_ends_a_write_with_an_error_instead_of_blocking() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            ws.send(tungstenite::Message::Text(r#"{"t":"hello","proto":0,"pid":1,"product":"Test"}"#.into())).unwrap();
+            // Hold the connection open without reading until the test is over.
+            let _ = done_rx.recv();
+        });
+        let mut wire = BoxWire::open(&format!("127.0.0.1:{port}"), "token", "test box").unwrap();
+        let chunk = vec![0u8; 64 * 1024];
+        let started = Instant::now();
+        let mut failed = None;
+        // Fill the socket buffers on both sides; then a write can only wait.
+        for _ in 0..4000 {
+            if let Err(e) = wire.send(&chunk) {
+                failed = Some(e);
+                break;
+            }
+        }
+        let e = failed.expect("a write to a peer that never reads must fail at some point");
+        assert!(e.contains("lost the box"), "{e}");
+        assert!(started.elapsed() < Duration::from_secs(20), "it gave up by itself ({:?})", started.elapsed());
+        let _ = done_tx.send(());
+        drop(wire);
+        server.join().unwrap();
     }
 }

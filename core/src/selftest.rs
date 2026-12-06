@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crate::device::{sanitize, Event};
 use crate::devpreset::DevicePreset;
 use crate::proto::slot_label;
-use crate::session::{Session, IR_AUDIO_BYTES};
+use crate::session::{Session, SessionError, IR_AUDIO_BYTES};
 
 #[derive(Clone, Debug)]
 pub struct Plan {
@@ -38,19 +38,62 @@ struct Run<'a> {
     lost: bool,
 }
 
+/// Why a step failed: the words for the report, and whether the connection itself is gone (not just a refused step).
+struct StepErr {
+    msg: String,
+    lost: bool,
+}
+
+impl std::fmt::Display for StepErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.msg)
+    }
+}
+
+impl From<String> for StepErr {
+    fn from(msg: String) -> Self {
+        StepErr { msg, lost: false }
+    }
+}
+
+impl From<&str> for StepErr {
+    fn from(msg: &str) -> Self {
+        StepErr { msg: msg.into(), lost: false }
+    }
+}
+
+/// The kind of the error says whether the link is gone (`SessionError::is_link_lost`), not its words.
+impl From<SessionError> for StepErr {
+    fn from(e: SessionError) -> Self {
+        StepErr { lost: e.is_link_lost(), msg: e.to_string() }
+    }
+}
+
 impl Run<'_> {
+    /// A step whose failure is a check or a file problem, never a lost link.
     fn step(&mut self, name: &str, r: Result<String, String>) -> bool {
+        self.record(name, r.map_err(StepErr::from))
+    }
+    /// A step that asked the pedal: a failure of the link stops the self-test.
+    fn step_pedal(&mut self, name: &str, r: Result<String, SessionError>) -> bool {
+        self.record(name, r.map_err(StepErr::from))
+    }
+    /// A step with a mixed result (see `StepErr`).
+    fn step_with(&mut self, name: &str, r: Result<String, StepErr>) -> bool {
+        self.record(name, r)
+    }
+    fn record(&mut self, name: &str, r: Result<String, StepErr>) -> bool {
         match r {
             Ok(detail) => {
                 (self.send)(Event::TestStep { name: name.into(), ok: Some(true), detail });
                 true
             }
-            Err(detail) => {
+            Err(e) => {
                 self.failures += 1;
-                if link_lost(&detail) {
+                if e.lost {
                     self.lost = true;
                 }
-                (self.send)(Event::TestStep { name: name.into(), ok: Some(false), detail });
+                (self.send)(Event::TestStep { name: name.into(), ok: Some(false), detail: e.msg });
                 false
             }
         }
@@ -61,14 +104,6 @@ impl Run<'_> {
     fn busy(&self, what: &str) {
         (self.send)(Event::Busy(format!("Self-test: {what}...")));
     }
-}
-
-/// Whether an error means the connection itself is gone (not just a refused step).
-fn link_lost(e: &str) -> bool {
-    let e = e.to_lowercase();
-    ["lost usb", "lost the box", "usb contact", "closed the link", "forcibly closed", "half way", "power-cycle", "disconnected", "no reply"]
-        .iter()
-        .any(|w| e.contains(w))
 }
 
 fn canon(b: &[u8]) -> Result<Vec<u8>, String> {
@@ -140,7 +175,7 @@ pub fn run(s: &mut Session, plan: Plan, send: &dyn Fn(Event)) {
     let Some(original) = t.read_test_slot() else { return finish(&mut t.r) };
     let original_name = names.get(ps as usize).cloned().unwrap_or_default();
     t.check_original(&original);
-    let (irs_before, ir_original) = t.read_irs();
+    let Some((irs_before, ir_original)) = t.read_irs() else { return finish(&mut t.r) };
     t.download_other_ir(&irs_before);
     if t.plan.live_edit {
         t.live_edit(&start);
@@ -193,7 +228,7 @@ impl Ctx<'_> {
             }
             Ok((sl, ps, name)) => (sl.max(0), ps, name),
             Err(e) => {
-                self.r.step("Read the loaded preset", Err(e.to_string()));
+                self.r.step_pedal("Read the loaded preset", Err(e));
                 return None;
             }
         };
@@ -208,7 +243,7 @@ impl Ctx<'_> {
         let names = match self.s.presets(sl) {
             Ok(n) => n,
             Err(e) => {
-                self.r.step("Read the preset list", Err(e.to_string()));
+                self.r.step_pedal("Read the preset list", Err(e));
                 return None;
             }
         };
@@ -262,7 +297,7 @@ impl Ctx<'_> {
                 a
             }
             (Err(e), _) | (_, Err(e)) => {
-                self.r.step("Read the test slot", Err(e.to_string()));
+                self.r.step_pedal("Read the test slot", Err(e));
                 return None;
             }
         };
@@ -281,69 +316,72 @@ impl Ctx<'_> {
         }
     }
 
-    /// The IR list and the test IR slot, backed up (the slot read twice).
-    fn read_irs(&mut self) -> (Option<IrList>, Option<IrBackup>) {
+    /// The IR list and the test IR slot, backed up (the slot read twice). None when a backup file can't be written: the
+    /// self-test stops before anything is overwritten on the pedal.
+    fn read_irs(&mut self) -> Option<(Option<IrList>, Option<IrBackup>)> {
         let irs_before = match self.s.list_irs() {
             Ok(l) => {
-                let _ = std::fs::write(
-                    self.plan.folder.join("ir-list.txt"),
-                    l.iter().map(|(s, n)| format!("{:03} {n}\n", s + 1)).collect::<String>(),
-                );
+                let file = self.plan.folder.join("ir-list.txt");
+                let text = l.iter().map(|(s, n)| format!("{:03} {n}\n", s + 1)).collect::<String>();
+                if let Err(e) = crate::files::write_atomic(&file, text.as_bytes()) {
+                    self.r.step("Back up the IR list", Err(format!("can't write {}: {e}; stopping before any write", file.display())));
+                    return None;
+                }
                 self.r.step("Read the IR list", Ok(format!("{} slots in use", l.len())));
                 Some(l)
             }
             Err(e) => {
-                self.r.step("Read the IR list", Err(e.to_string()));
+                self.r.step_pedal("Read the IR list", Err(e));
                 None
             }
         };
-        let ir_original: Option<(String, Vec<u8>)> =
-            match irs_before.as_ref().and_then(|l| l.iter().find(|(s, _)| *s == self.plan.ir_slot).cloned()) {
-                Some((_, name)) => match (self.s.ir_audio(self.plan.ir_slot), self.s.ir_audio(self.plan.ir_slot)) {
-                    (Ok(a), Ok(b)) => {
-                        let _ = std::fs::write(
-                            self.plan.folder.join(crate::irs::file_name(self.plan.ir_slot, &name)),
-                            crate::irs::audio_to_wav(&a),
-                        );
-                        self.r.step(
-                            "Back up the test IR (read twice)",
-                            if a == b { Ok(format!("\"{name}\" saved, both reads the same")) } else { Err("the two reads differ".into()) },
-                        );
-                        Some((name, a))
+        let ir_original: Option<(String, Vec<u8>)> = match irs_before
+            .as_ref()
+            .and_then(|l| l.iter().find(|(s, _)| *s == self.plan.ir_slot).cloned())
+        {
+            Some((_, name)) => match (self.s.ir_audio(self.plan.ir_slot), self.s.ir_audio(self.plan.ir_slot)) {
+                (Ok(a), Ok(b)) => {
+                    let file = self.plan.folder.join(crate::irs::file_name(self.plan.ir_slot, &name));
+                    if let Err(e) = crate::files::write_atomic(&file, &crate::irs::audio_to_wav(&a)) {
+                        self.r.step("Back up the test IR", Err(format!("can't write {}: {e}; stopping before any write", file.display())));
+                        return None;
                     }
-                    (Err(e), _) | (_, Err(e)) => {
-                        self.r.step("Back up the test IR", Err(e.to_string()));
-                        if self.plan.ir_writes {
-                            self.r.info("IR tests", "skipped: its IR couldn't be backed up");
-                        }
-                        None
+                    self.r.step(
+                        "Back up the test IR (read twice)",
+                        if a == b { Ok(format!("\"{name}\" saved, both reads the same")) } else { Err("the two reads differ".into()) },
+                    );
+                    Some((name, a))
+                }
+                (Err(e), _) | (_, Err(e)) => {
+                    self.r.step_pedal("Back up the test IR", Err(e));
+                    if self.plan.ir_writes {
+                        self.r.info("IR tests", "skipped: its IR couldn't be backed up");
                     }
-                },
-                None => {
-                    self.r.info("Test IR slot", "empty");
                     None
                 }
-            };
-        (irs_before, ir_original)
+            },
+            None => {
+                self.r.info("Test IR slot", "empty");
+                None
+            }
+        };
+        Some((irs_before, ir_original))
     }
 
     /// Read another IR, to test downloads even when the test slot is empty.
     fn download_other_ir(&mut self, irs_before: &Option<IrList>) {
         if let Some((slot, name)) = irs_before.as_ref().and_then(|l| l.iter().find(|(s, _)| *s != self.plan.ir_slot).cloned()) {
             self.r.busy("downloading an IR");
-            self.r.step(
+            self.r.step_pedal(
                 "Download another IR",
-                self.s
-                    .ir_audio(slot)
-                    .map(|a| {
-                        format!(
-                            "slot {} \"{name}\": {} bytes{}",
-                            slot + 1,
-                            a.len(),
-                            if crate::irs::is_nam_capture(&a) { ", a NAM capture" } else { "" }
-                        )
-                    })
-                    .map_err(|e| e.to_string()),
+                self.s.ir_audio(slot).map(|a| {
+                    format!(
+                        "slot {} \"{name}\": {} bytes{}",
+                        slot + 1,
+                        a.len(),
+                        if crate::irs::is_nam_capture(&a) { ", a NAM capture" } else { "" }
+                    )
+                }),
             );
         }
     }
@@ -351,16 +389,16 @@ impl Ctx<'_> {
     /// Change one knob to the value it already has, then load the preset again.
     fn live_edit(&mut self, start: &(i64, i64, String)) {
         self.r.busy("live edit");
-        let res = (|| -> Result<String, String> {
-            let before = self.s.read_current().map_err(|e| e.to_string())?;
+        let res = (|| -> Result<String, StepErr> {
+            let before = self.s.read_current()?;
             let doc = DevicePreset::parse(&before)?;
             let slot = doc
                 .slots()
                 .into_iter()
                 .find(|x| x.model.is_some() && !x.values.is_empty())
                 .ok_or("the loaded preset has no block with knobs")?;
-            self.s.set_param(slot.wire_block(), 0, 0, slot.values[0].clone()).map_err(|e| e.to_string())?;
-            let after = self.s.read_current().map_err(|e| e.to_string())?;
+            self.s.set_param(slot.wire_block(), 0, 0, slot.values[0].clone())?;
+            let after = self.s.read_current()?;
             let same = canon(&after)? == canon(&before)?;
             if same {
                 Ok(format!("knob 1 of block {} set to its own value; the preset reads back unchanged", slot.wire_block()))
@@ -368,13 +406,10 @@ impl Ctx<'_> {
                 Err("the preset reads back different after setting a knob to its own value".into())
             }
         })();
-        self.r.step("Live edit (no change)", res);
+        self.r.step_with("Live edit (no change)", res);
         // Put the edit buffer back exactly as stored.
         self.r.busy("reloading the loaded preset");
-        self.r.step(
-            "Reload the loaded preset",
-            self.s.select_preset(start.0, start.1).map(|_| "edit buffer discarded".into()).map_err(|e| e.to_string()),
-        );
+        self.r.step_pedal("Reload the loaded preset", self.s.select_preset(start.0, start.1).map(|_| "edit buffer discarded".into()));
         // Let the pedal finish loading before anything is written.
         let _ = self.s.settle(std::time::Duration::from_millis(1500));
     }
@@ -384,23 +419,20 @@ impl Ctx<'_> {
         let (sl, ps) = (self.sl, self.ps);
         let label = self.label.clone();
         let mut touched = false;
-        let res = (|| -> Result<(), String> {
+        let res = (|| -> Result<(), StepErr> {
             self.r.busy("writing the test preset");
             // The test document: the loaded preset, under a test name.
-            let doc = self.s.read_current().map_err(|e| e.to_string())?;
+            let doc = self.s.read_current()?;
             let expect = canon(&doc)?;
             touched = true;
-            let ok = self.r.step(
+            let ok = self.r.step_pedal(
                 "Write a test preset",
-                self.s
-                    .write_slot(sl, ps, TEST_NAME, doc.clone())
-                    .map(|_| format!("the loaded preset, as \"{TEST_NAME}\", into {label}"))
-                    .map_err(|e| e.to_string()),
+                self.s.write_slot(sl, ps, TEST_NAME, doc.clone()).map(|_| format!("the loaded preset, as \"{TEST_NAME}\", into {label}")),
             );
             if !ok {
                 return Err("write failed".into());
             }
-            let back = self.s.fetch_slot(sl, ps).map_err(|e| e.to_string())?.ok_or("the slot reads back empty")?;
+            let back = self.s.fetch_slot(sl, ps)?.ok_or("the slot reads back empty")?;
             if !self.r.step(
                 "Verify it reads back the same",
                 if canon(&back)? == expect {
@@ -411,7 +443,7 @@ impl Ctx<'_> {
             ) {
                 return Err("verify failed".into());
             }
-            let n = self.s.presets(sl).map_err(|e| e.to_string())?;
+            let n = self.s.presets(sl)?;
             self.r.step(
                 "Verify its name",
                 if n.get(ps as usize).map(String::as_str) == Some(TEST_NAME) {
@@ -421,8 +453,8 @@ impl Ctx<'_> {
                 },
             );
             self.r.busy("renaming");
-            self.r.step("Rename", self.s.rename_slot(sl, ps, TEST_NAME_2).map(|_| String::new()).map_err(|e| e.to_string()));
-            let n = self.s.presets(sl).map_err(|e| e.to_string())?;
+            self.r.step_pedal("Rename", self.s.rename_slot(sl, ps, TEST_NAME_2).map(|_| String::new()));
+            let n = self.s.presets(sl)?;
             self.r.step(
                 "Verify the new name",
                 if n.get(ps as usize).map(String::as_str) == Some(TEST_NAME_2) {
@@ -433,6 +465,9 @@ impl Ctx<'_> {
             );
             Ok(())
         })();
+        if res.as_ref().is_err_and(|e| e.lost) {
+            self.r.lost = true;
+        }
         if self.r.lost {
             return false;
         }
@@ -451,20 +486,17 @@ impl Ctx<'_> {
             && (ir_original.is_some() || !irs_before.as_ref().is_some_and(|l| l.iter().any(|(x, _)| *x == self.plan.ir_slot)));
         if self.plan.ir_writes && ir_backup_ok {
             let mut touched = false;
-            let res = (|| -> Result<(), String> {
+            let res = (|| -> Result<(), StepErr> {
                 let audio = test_ir();
                 self.r.busy("writing the test IR");
                 touched = true;
-                if !self.r.step(
+                if !self.r.step_pedal(
                     "Upload a test IR",
-                    self.s
-                        .import_ir(self.plan.ir_slot, TEST_IR_NAME, &audio)
-                        .map(|_| format!("into IR slot {}", self.plan.ir_slot + 1))
-                        .map_err(|e| e.to_string()),
+                    self.s.import_ir(self.plan.ir_slot, TEST_IR_NAME, &audio).map(|_| format!("into IR slot {}", self.plan.ir_slot + 1)),
                 ) {
                     return Err("upload failed".into());
                 }
-                let l = self.s.list_irs().map_err(|e| e.to_string())?;
+                let l = self.s.list_irs()?;
                 self.r.step(
                     "Verify the IR's name",
                     match l.iter().find(|(x, _)| *x == self.plan.ir_slot) {
@@ -473,7 +505,7 @@ impl Ctx<'_> {
                         None => Err("the slot shows empty".into()),
                     },
                 );
-                let back = self.s.ir_audio(self.plan.ir_slot).map_err(|e| e.to_string())?;
+                let back = self.s.ir_audio(self.plan.ir_slot)?;
                 if !self.r.step(
                     "Verify the IR downloads the same",
                     if back == audio {
@@ -485,11 +517,8 @@ impl Ctx<'_> {
                     return Err("verify failed".into());
                 }
                 self.r.busy("renaming the IR");
-                self.r.step(
-                    "Rename the IR",
-                    self.s.rename_ir(self.plan.ir_slot, TEST_IR_NAME_2).map(|_| String::new()).map_err(|e| e.to_string()),
-                );
-                let l = self.s.list_irs().map_err(|e| e.to_string())?;
+                self.r.step_pedal("Rename the IR", self.s.rename_ir(self.plan.ir_slot, TEST_IR_NAME_2).map(|_| String::new()));
+                let l = self.s.list_irs()?;
                 self.r.step(
                     "Verify the IR's new name",
                     match l.iter().find(|(x, _)| *x == self.plan.ir_slot) {
@@ -500,6 +529,9 @@ impl Ctx<'_> {
                 );
                 Ok(())
             })();
+            if res.as_ref().is_err_and(|e| e.lost) {
+                self.r.lost = true;
+            }
             if self.r.lost {
                 return false;
             }
@@ -527,7 +559,7 @@ impl Ctx<'_> {
                 self.r.step("Final: preset names", same_names(names, &after));
             }
             Err(e) => {
-                self.r.step("Final: preset names", Err(e.to_string()));
+                self.r.step_pedal("Final: preset names", Err(e));
             }
         }
         match self.s.preset_info() {
@@ -536,13 +568,10 @@ impl Ctx<'_> {
             }
             Ok(_) => {
                 let back = self.s.select_preset(start.0, start.1);
-                self.r.step(
-                    "Final: loaded preset",
-                    back.map(|_| "it had changed; the starting preset is loaded again".into()).map_err(|e| e.to_string()),
-                );
+                self.r.step_pedal("Final: loaded preset", back.map(|_| "it had changed; the starting preset is loaded again".into()));
             }
             Err(e) => {
-                self.r.step("Final: loaded preset", Err(e.to_string()));
+                self.r.step_pedal("Final: loaded preset", Err(e));
             }
         }
     }
@@ -567,34 +596,29 @@ fn restore_preset(s: &mut Session, r: &mut Run, plan: &Plan, original: &Option<V
     r.busy("restoring the test slot");
     match original {
         Some(doc) => {
-            let ok = r.step(
-                "Restore the test slot",
-                s.write_slot(sl, ps, name, doc.clone()).map(|_| format!("\"{name}\" written back")).map_err(|e| e.to_string()),
-            );
+            let ok =
+                r.step_pedal("Restore the test slot", s.write_slot(sl, ps, name, doc.clone()).map(|_| format!("\"{name}\" written back")));
             if ok {
-                let res = s.fetch_slot(sl, ps).map_err(|e| e.to_string()).and_then(|b| {
-                    let b = b.ok_or("the slot reads back empty")?;
+                let res = (|| -> Result<String, StepErr> {
+                    let b = s.fetch_slot(sl, ps)?.ok_or("the slot reads back empty")?;
                     if canon(&b)? == canon(doc)? {
                         Ok("the document matches the backup".to_owned())
                     } else {
-                        Err("the document differs from the backup; restore it by hand from the backup folder".to_owned())
+                        Err("the document differs from the backup; restore it by hand from the backup folder".into())
                     }
-                });
-                r.step("Verify the restore", res);
+                })();
+                r.step_with("Verify the restore", res);
             }
         }
         None => {
-            let ok = r.step(
-                "Restore the test slot",
-                s.clear_slot(sl, ps).map(|_| "emptied again (it was empty)".into()).map_err(|e| e.to_string()),
-            );
+            let ok = r.step_pedal("Restore the test slot", s.clear_slot(sl, ps).map(|_| "emptied again (it was empty)".into()));
             if ok {
-                r.step(
+                r.step_with(
                     "Verify the restore",
                     match s.fetch_slot(sl, ps) {
                         Ok(None) => Ok("it reads back empty".into()),
                         Ok(Some(_)) => Err("it still holds a preset".into()),
-                        Err(e) => Err(e.to_string()),
+                        Err(e) => Err(e.into()),
                     },
                 );
             }
@@ -606,25 +630,19 @@ fn restore_ir(s: &mut Session, r: &mut Run, plan: &Plan, original: &Option<(Stri
     r.busy("restoring the IR slot");
     match original {
         Some((name, audio)) => {
-            if r.step(
-                "Restore the IR slot",
-                s.import_ir(plan.ir_slot, name, audio).map(|_| format!("\"{name}\" written back")).map_err(|e| e.to_string()),
-            ) {
-                r.step(
+            if r.step_pedal("Restore the IR slot", s.import_ir(plan.ir_slot, name, audio).map(|_| format!("\"{name}\" written back"))) {
+                r.step_with(
                     "Verify the IR restore",
                     match s.ir_audio(plan.ir_slot) {
                         Ok(b) if &b == audio => Ok("the audio matches the backup".into()),
                         Ok(_) => Err("the audio differs from the backup; restore it by hand from the backup folder".into()),
-                        Err(e) => Err(e.to_string()),
+                        Err(e) => Err(e.into()),
                     },
                 );
             }
         }
         None => {
-            if r.step(
-                "Restore the IR slot",
-                s.delete_ir(plan.ir_slot).map(|_| "emptied again (it was empty)".into()).map_err(|e| e.to_string()),
-            ) {
+            if r.step_pedal("Restore the IR slot", s.delete_ir(plan.ir_slot).map(|_| "emptied again (it was empty)".into())) {
                 // checked with the whole list below
             }
         }
@@ -639,7 +657,7 @@ fn restore_ir(s: &mut Session, r: &mut Run, plan: &Plan, original: &Option<(Stri
             r.step("Final: IR list", res);
         }
         Err(e) => {
-            r.step("Final: IR list", Err(e.to_string()));
+            r.step_pedal("Final: IR list", Err(e));
         }
     }
 }
@@ -653,5 +671,112 @@ fn yes(b: bool) -> &'static str {
         "yes"
     } else {
         "no"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::fakepedal::{FakePedal, Reply};
+    use crate::msgpack::{Value, AUTO};
+    use crate::proto::{key, op};
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tonestrand-selftest-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A pedal with one User IR in slot 1 whose list or audio read can be made to fail.
+    fn pedal(list: fn() -> Reply, audio: fn() -> Reply) -> Session {
+        let (fake, _) = FakePedal::new(move |opcode, _| match opcode {
+            op::PRESET_INFO => Reply::Ok(Value::map(vec![
+                (key::SETLIST, Value::int(0)),
+                (key::PRESET_INDEX, Value::int(4)),
+                (key::NAME, Value::str("Clean Tone\0")),
+            ])),
+            op::LIST_IRS => list(),
+            op::IR_AUDIO => audio(),
+            _ => Reply::Ok(Value::Nil),
+        });
+        Session::open(Box::new(fake)).unwrap_or_else(|e| panic!("session didn't open: {e}"))
+    }
+
+    fn one_ir() -> Reply {
+        Reply::Ok(Value::Array(vec![Value::map(vec![(112, Value::int(0)), (key::NAME, Value::str("Cab\0"))])], AUTO))
+    }
+
+    fn audio() -> Reply {
+        Reply::Ok(Value::Bin(vec![0; IR_AUDIO_BYTES], 0xc4))
+    }
+
+    /// Run the IR backup phase; what it returned, the steps (name, ok) and whether the link counts as lost.
+    #[allow(clippy::type_complexity)]
+    fn read_irs(s: &mut Session, folder: PathBuf) -> (Option<(Option<IrList>, Option<IrBackup>)>, Vec<(String, Option<bool>)>, bool) {
+        let steps = Mutex::new(Vec::new());
+        let send = |e: Event| {
+            if let Event::TestStep { name, ok, .. } = e {
+                steps.lock().unwrap().push((name, ok));
+            }
+        };
+        let plan = Plan { setlist: 0, preset_slot: 1, ir_slot: 0, folder, preset_writes: false, live_edit: false, ir_writes: true };
+        let mut t = Ctx { s, r: Run { send: &send, failures: 0, lost: false }, plan, sl: 0, ps: 1, label: "1A".into() };
+        let got = t.read_irs();
+        let lost = t.r.lost;
+        (got, steps.into_inner().unwrap(), lost)
+    }
+
+    #[test]
+    fn an_ir_backup_that_cannot_be_written_stops_the_self_test() {
+        // The list file's name is taken by a folder, so it can't be written.
+        let dir = scratch("list");
+        std::fs::create_dir_all(dir.join("ir-list.txt")).unwrap();
+        let (got, steps, lost) = read_irs(&mut pedal(one_ir, audio), dir);
+        assert!(got.is_none(), "stop: nothing may be overwritten without the backup");
+        assert!(steps.contains(&("Back up the IR list".to_owned(), Some(false))), "{steps:?}");
+        assert!(!lost);
+
+        // The same for the IR's own audio file.
+        let dir = scratch("wav");
+        std::fs::create_dir_all(dir.join(crate::irs::file_name(0, "Cab"))).unwrap();
+        let (got, steps, _) = read_irs(&mut pedal(one_ir, audio), dir);
+        assert!(got.is_none());
+        assert!(steps.contains(&("Back up the test IR".to_owned(), Some(false))), "{steps:?}");
+
+        // Writable: the backups are made and the phase goes on.
+        let dir = scratch("ok");
+        let (got, _, lost) = read_irs(&mut pedal(one_ir, audio), dir.clone());
+        let (list, original) = got.expect("goes on");
+        assert_eq!(list.map(|l| l.len()), Some(1));
+        assert!(original.is_some());
+        assert!(dir.join("ir-list.txt").is_file() && dir.join(crate::irs::file_name(0, "Cab")).is_file());
+        assert!(!lost);
+    }
+
+    #[test]
+    fn a_lost_link_is_told_from_a_refusal_by_the_kind_of_error() {
+        // No answer is a timeout: the link counts as lost, whatever the words say.
+        let (got, _, lost) = read_irs(&mut pedal(|| Reply::Silent, audio), scratch("silent"));
+        assert!(got.is_some());
+        assert!(lost);
+        // A refusal is only a failed step.
+        let (_, steps, lost) = read_irs(&mut pedal(|| Reply::Refuse(-3), audio), scratch("refused"));
+        assert!(steps.contains(&("Read the IR list".to_owned(), Some(false))));
+        assert!(!lost);
+    }
+
+    #[test]
+    fn only_link_failures_count_as_lost() {
+        assert!(SessionError::Timeout.is_link_lost());
+        assert!(SessionError::Wire("USB write failed: unplugged".into()).is_link_lost());
+        assert!(SessionError::Lost("a transfer stopped half way".into()).is_link_lost());
+        assert!(!SessionError::Refused(-306).is_link_lost());
+        assert!(!SessionError::Protocol("the preset list was not a list".into()).is_link_lost());
+        // Words that used to match no longer decide anything.
+        assert!(!SessionError::Protocol("lost the box".into()).is_link_lost());
+        assert!(!StepErr::from("closed the link; power-cycle").lost);
     }
 }

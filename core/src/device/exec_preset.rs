@@ -4,7 +4,7 @@ use super::*;
 use crate::session::{Session, PRESET_NAME_MAX};
 
 /// Commands on whole presets: reading, writing, moving and naming slots (and the self-test, which writes a slot).
-pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last_index: &mut i64, cmd: Cmd) -> Result<(), String> {
+pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last: &mut Loaded, cmd: Cmd) -> Result<(), String> {
     match cmd {
         Cmd::Refresh => {
             refresh(s, send)?;
@@ -16,7 +16,7 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last_index: &mut
         Cmd::Select(sl, idx) => {
             send(Event::Busy("Loading preset...".into()));
             s.select_preset(sl, idx).map_err(|e| e.to_string())?;
-            *last_index = read_live(s, send)?;
+            *last = read_live(s, send)?;
             send(Event::Done("Preset loaded".into()));
         }
         Cmd::FetchSlot { setlist: sl, index, purpose } => {
@@ -25,7 +25,7 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last_index: &mut
             send(Event::Document { setlist: sl, index, live: false, purpose, blob });
             send(Event::Done("Preset read".into()));
         }
-        Cmd::WriteSlot { setlist: sl, index, name, doc, backup } => write_slot(s, send, last_index, sl, index, name, doc, backup)?,
+        Cmd::WriteSlot { setlist: sl, index, name, doc, backup } => write_slot(s, send, last, sl, index, name, doc, backup)?,
         Cmd::SlotOp { setlist: sl, from, to, op, backup } => {
             slot_op(s, send, sl, from, to, op, &backup)?;
             let p = s.presets(sl).map_err(|e| e.to_string())?;
@@ -52,9 +52,7 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last_index: &mut
             send(Event::Presets(sl, p));
             send(Event::Done(format!("Saved \"{name}\" on the pedal")));
         }
-        Cmd::WriteHlx { setlist: sl, index, name, json, cat, backup } => {
-            write_hlx(s, send, last_index, sl, index, name, json, cat, backup)?
-        }
+        Cmd::WriteHlx { setlist: sl, index, name, json, cat, backup } => write_hlx(s, send, last, sl, index, name, json, cat, backup)?,
         Cmd::SelfTest(plan) => self_test(s, send, plan),
         _ => unreachable!("`execute` sends only this group's commands here"),
     }
@@ -66,7 +64,7 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last_index: &mut
 fn write_slot(
     s: &mut Session,
     send: &dyn Fn(Event),
-    last_index: &mut i64,
+    last: &mut Loaded,
     sl: i64,
     index: i64,
     name: String,
@@ -86,7 +84,7 @@ fn write_slot(
     let sent = s.write_slot(sl, index, &name, doc).map_err(|e| e.to_string())?;
     note_name(send, &name, PRESET_NAME_MAX);
     let same = reads_back_same(s, sl, index, &sent)?;
-    follow_write(s, send, sl, index, last_index);
+    follow_write(s, send, sl, index, last);
     let p = s.presets(sl).map_err(|e| e.to_string())?;
     send(Event::Presets(sl, p));
     if same {
@@ -102,7 +100,7 @@ fn write_slot(
 fn write_hlx(
     s: &mut Session,
     send: &dyn Fn(Event),
-    last_index: &mut i64,
+    last: &mut Loaded,
     sl: i64,
     index: i64,
     name: String,
@@ -123,7 +121,7 @@ fn write_hlx(
     let sent = s.write_slot(sl, index, &name, bytes).map_err(|e| e.to_string())?;
     note_name(send, &name, PRESET_NAME_MAX);
     let same = reads_back_same(s, sl, index, &sent)?;
-    follow_write(s, send, sl, index, last_index);
+    follow_write(s, send, sl, index, last);
     for n in notes {
         send(Event::Info(n));
     }

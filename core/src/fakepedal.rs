@@ -37,6 +37,8 @@ pub struct Shared {
     pub fail_reads_after: Option<usize>,
     /// Transfers waiting to be read by the session.
     pub inbox: VecDeque<Vec<u8>>,
+    /// How many times the session called `Wire::idle` (the keepalive of a link such as the Box's).
+    pub idles: usize,
 }
 
 pub struct FakePedal {
@@ -126,6 +128,22 @@ impl FakePedal {
         }
     }
 
+    /// Queue a notification of the pedal's own (an event number and its arguments) on the events channel.
+    pub fn notify(shared: &Arc<Mutex<Shared>>, event: i64, args: Value) {
+        let v = Value::map(vec![(key::EVENT, Value::int(event)), (key::EVENT_ARGS, args)]);
+        let body = v.encode();
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&2u16.to_le_bytes());
+        stream.extend_from_slice(&4u16.to_le_bytes());
+        stream.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        stream.extend_from_slice(&body);
+        let ch = ChannelId::EVENTS;
+        let mut payload = Vec::new();
+        ChannelHeader { seq: 100, msg_type: MSG_DATA, ack: 0x1000 }.encode(&mut payload);
+        payload.extend_from_slice(&stream);
+        shared.lock().unwrap().inbox.push_back(Frame::new(ch.host, ch.device, payload).encode());
+    }
+
     /// Queue the pedal's "still there?" (type 0x10, no data) on a channel.
     pub fn ping(shared: &Arc<Mutex<Shared>>, ch: ChannelId) {
         let mut payload = Vec::new();
@@ -165,6 +183,11 @@ impl Wire for FakePedal {
         }
         std::thread::sleep(timeout.min(Duration::from_millis(2)));
         Err(TIMEOUT.into())
+    }
+
+    fn idle(&mut self) -> Result<(), String> {
+        self.shared.lock().unwrap().idles += 1;
+        Ok(())
     }
 
     fn describe(&self) -> String {
@@ -298,6 +321,44 @@ fn pings_get_acknowledged() {
     s.idle(Duration::from_millis(30)).unwrap();
     let acked = shared.lock().unwrap().frames[n..].iter().any(|(c, t, _)| *c == ChannelId::EVENTS.device && *t == MSG_ACK);
     assert!(acked, "the ping on the events channel must be answered");
+}
+
+#[test]
+fn waiting_for_a_slow_reply_keeps_the_link_alive() {
+    // A reply that never comes: the whole wait is a stretch in which the box would drop a silent client.
+    let (mut s, shared) = open(|op, args| if op == op::SET_ENABLED { Reply::Silent } else { friendly(op, args) });
+    let before = shared.lock().unwrap().idles;
+    assert!(matches!(s.set_enabled(2, true), Err(SessionError::Timeout)));
+    let during_request = shared.lock().unwrap().idles - before;
+    assert!(during_request >= 5, "the wire's keepalive is offered all through the wait ({during_request})");
+    // The same while settling.
+    let before = shared.lock().unwrap().idles;
+    s.settle(Duration::from_millis(100)).unwrap();
+    assert!(shared.lock().unwrap().idles - before >= 3);
+}
+
+#[test]
+fn a_flood_of_notifications_is_capped_to_the_newest_and_repeats_collapse() {
+    let (mut s, shared) = open(friendly);
+    for i in 0..400 {
+        FakePedal::notify(&shared, 22, Value::map(vec![(key::SNAPSHOT, Value::int(i))]));
+    }
+    let got = s.idle(Duration::from_millis(500)).unwrap();
+    assert_eq!(got.len(), 256, "only the newest are kept");
+    let last = got.last().unwrap();
+    assert_eq!(last.1.get(key::SNAPSHOT).and_then(Value::as_i64), Some(399), "the newest is the last");
+    assert_eq!(got[0].1.get(key::SNAPSHOT).and_then(Value::as_i64), Some(400 - 256), "the oldest were dropped");
+    // The same message over and over: a few are kept, then the repeats collapse.
+    for _ in 0..400 {
+        FakePedal::notify(&shared, 22, Value::map(vec![(key::SNAPSHOT, Value::int(7))]));
+    }
+    let got = s.idle(Duration::from_millis(500)).unwrap();
+    assert_eq!(got.len(), 64);
+    // Few messages are all kept as they came, repeats included.
+    for _ in 0..10 {
+        FakePedal::notify(&shared, 22, Value::map(vec![(key::SNAPSHOT, Value::int(7))]));
+    }
+    assert_eq!(s.idle(Duration::from_millis(200)).unwrap().len(), 10);
 }
 
 // ------------------------------------------------- copying, moving and swapping slots ---

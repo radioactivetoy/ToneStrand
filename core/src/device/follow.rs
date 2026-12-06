@@ -7,8 +7,8 @@ use crate::session::Session;
 
 /// What the loop remembers between rounds about the link and the pedal's own messages.
 pub(super) struct LinkState {
-    /// The index of the preset last read as the loaded one.
-    pub(super) last_index: i64,
+    /// The preset (setlist and index) last read as the loaded one.
+    pub(super) last: Loaded,
     /// The pedal's own messages, counted for a second at a time and written to the activity list as
     /// "[seconds since the link opened] message ... xN", so that a message that comes all the time can be told from one
     /// that comes when something is done on the pedal. `written` caps what one session may write.
@@ -26,9 +26,9 @@ pub(super) struct LinkState {
 }
 
 impl LinkState {
-    pub(super) fn new(last_index: i64) -> Self {
+    pub(super) fn new(last: Loaded) -> Self {
         LinkState {
-            last_index,
+            last,
             link_opened: Instant::now(),
             counted: Vec::new(),
             counted_since: Instant::now(),
@@ -136,16 +136,16 @@ impl LinkState {
         if self.reread_at.is_some_and(|t| t <= std::time::Instant::now()) {
             self.reread_at = None;
             if let Ok(i) = read_followed(s, send) {
-                self.last_index = i;
+                self.last = i;
             }
         }
         if preset_event {
             if let Ok((sl, idx, name)) = s.preset_info() {
                 send(Event::Current(sl.max(0), idx, name));
                 // Another preset was picked on the pedal: follow it.
-                if idx != self.last_index || reloaded {
+                if changed_preset(self.last, sl, idx) || reloaded {
                     if let Ok(i) = read_followed(s, send) {
-                        self.last_index = i;
+                        self.last = i;
                     }
                 }
             }
@@ -158,10 +158,10 @@ impl LinkState {
 pub(super) fn heartbeat(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState) -> bool {
     match s.preset_info() {
         Ok((sl, idx, name)) => {
-            if idx != st.last_index && idx >= 0 {
+            if changed_preset(st.last, sl, idx) && idx >= 0 {
                 send(Event::Current(sl.max(0), idx, name));
                 if let Ok(i) = read_followed(s, send) {
-                    st.last_index = i;
+                    st.last = i;
                 }
             }
         }
@@ -170,7 +170,7 @@ pub(super) fn heartbeat(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkStat
             // fails, say the link is gone so the app offers to reconnect.
             match read_followed(s, send) {
                 Ok(i) => {
-                    st.last_index = i;
+                    st.last = i;
                     send(Event::Info("The pedal stopped answering for a while; picked the loaded preset up again".into()));
                 }
                 Err(e) => {
@@ -183,9 +183,33 @@ pub(super) fn heartbeat(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkStat
     true
 }
 
+/// Whether the pedal now has another preset loaded than the one last read: another index, or the same index in another
+/// setlist (the pedal may report no setlist, -1, for the first one).
+fn changed_preset(last: Loaded, setlist: i64, index: i64) -> bool {
+    index != last.index || setlist.max(0) != last.setlist.max(0)
+}
+
 /// When to read the loaded preset again after a change on the unit: after `ms`, and never inside the two seconds after this
 /// app's own last command (its echoes come then), so a change that lands inside that window is read later, not lost.
 fn reread_time(last_own: std::time::Instant, ms: u64) -> std::time::Instant {
     let due = std::time::Instant::now() + Duration::from_millis(ms);
     due.max(last_own + Duration::from_millis(2000 + ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_setlist_with_the_same_index_is_a_change() {
+        let at = Loaded { setlist: 0, index: 4 };
+        assert!(!changed_preset(at, 0, 4));
+        assert!(changed_preset(at, 0, 5));
+        assert!(changed_preset(at, 1, 4), "same index, other setlist");
+        // A unit that reports no setlist (-1) is on the first one.
+        assert!(!changed_preset(at, -1, 4));
+        assert!(!changed_preset(Loaded { setlist: -1, index: 4 }, 0, 4));
+        // Nothing read yet (the loop's start-up value): any preset is a change.
+        assert!(changed_preset(Loaded { setlist: -2, index: -2 }, 0, 0));
+    }
 }

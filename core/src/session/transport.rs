@@ -23,7 +23,10 @@ impl Session {
                 self.warnings.push(format!("the pedal answered the start of the write with code {code}; went ahead"));
                 Ok(())
             }
-            Err(e) => Err(SessionError::Protocol(format!("the pedal didn't answer the start of the write ({e}); nothing was written"))),
+            Err(e) => {
+                let msg = format!("the pedal didn't answer the start of the write ({e}); nothing was written");
+                Err(if e.is_link_lost() { SessionError::Lost(msg) } else { SessionError::Protocol(msg) })
+            }
         }
     }
 
@@ -191,7 +194,7 @@ impl Session {
 
     fn send_stream(&mut self, id: ChannelId, service: u16, body: &Value) -> Result<()> {
         if let Some(why) = &self.broken {
-            return Err(SessionError::Protocol(why.clone()));
+            return Err(SessionError::Lost(why.clone()));
         }
         let encoded = body.encode();
         let mut stream = Vec::with_capacity(encoded.len() + 8);
@@ -239,7 +242,7 @@ impl Session {
             }
             for v in ch.reader.take_messages() {
                 if let Message::Notification { event, args } = Message::from_value(v) {
-                    self.notifications.push((event, args));
+                    queue_notification(&mut self.notifications, event, args);
                 }
             }
         }
@@ -277,6 +280,8 @@ impl Session {
         let give_up = Instant::now() + REPLY_MAX;
         let mut idle_until = Instant::now() + REPLY_IDLE;
         while Instant::now() < give_up && Instant::now() < idle_until {
+            // A slow reply (a flash write) can take longer than the box waits for a silent client: keep the link alive.
+            self.wire.idle().map_err(SessionError::Wire)?;
             let before = self.channels.get(&id.device).map_or(0, |c| c.rx_bytes);
             self.read_once(Duration::from_millis(30))?;
             let after = self.channels.get(&id.device).map_or(0, |c| c.rx_bytes);
@@ -302,7 +307,7 @@ impl Session {
                             answer = Some(Ok((status, result)));
                         }
                     }
-                    Message::Notification { event, args } => self.notifications.push((event, args)),
+                    Message::Notification { event, args } => queue_notification(&mut self.notifications, event, args),
                     _ => {}
                 }
             }
@@ -326,6 +331,7 @@ impl Session {
         while Instant::now() < until {
             self.read_once(Duration::from_millis(20))?;
             self.ack_others(None)?;
+            self.wire.idle().map_err(SessionError::Wire)?;
         }
         self.collect_notifications(None);
         self.wire.idle().map_err(SessionError::Wire)?;
@@ -346,6 +352,24 @@ impl Session {
         self.collect_notifications(None);
         self.wire.idle().map_err(SessionError::Wire)?;
         Ok(std::mem::take(&mut self.notifications))
+    }
+}
+
+/// The newest notifications kept while a long command runs (the oldest are dropped past this).
+const NOTIFICATIONS_KEEP: usize = 256;
+/// Once this many are waiting, a message identical to the one just before it is not queued again (a flood of the same
+/// message, such as a knob turned fast, would only be replayed as one batch later).
+const NOTIFICATIONS_COLLAPSE_AT: usize = 64;
+
+/// Queue a notification for the next `idle`, within bounds: repeats of the last message collapse in a flood, and only the
+/// newest `NOTIFICATIONS_KEEP` are kept, so a command that runs for long can't grow the queue without end.
+fn queue_notification(queue: &mut Vec<(i64, Value)>, event: i64, args: Value) {
+    if queue.len() >= NOTIFICATIONS_COLLAPSE_AT && queue.last().is_some_and(|(e, a)| *e == event && *a == args) {
+        return;
+    }
+    queue.push((event, args));
+    if queue.len() > NOTIFICATIONS_KEEP {
+        queue.drain(..queue.len() - NOTIFICATIONS_KEEP);
     }
 }
 

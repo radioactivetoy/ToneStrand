@@ -70,6 +70,16 @@ pub enum SessionError {
     Timeout,
     Refused(i64),
     Protocol(String),
+    /// The link is gone, or a transfer stopped half way and nothing more may be sent on it.
+    Lost(String),
+}
+
+impl SessionError {
+    /// Whether the connection itself failed (no answer in time, a failed read or write, a broken transfer), as opposed to
+    /// the pedal refusing a request or a document being wrong. Decided by the kind of error, never by its words.
+    pub fn is_link_lost(&self) -> bool {
+        matches!(self, SessionError::Wire(_) | SessionError::Timeout | SessionError::Lost(_))
+    }
 }
 
 impl std::fmt::Display for SessionError {
@@ -82,7 +92,7 @@ impl std::fmt::Display for SessionError {
             SessionError::Refused(-3) => write!(f, "the pedal has no such block or setting there"),
             SessionError::Refused(-46) => write!(f, "the pedal has no such snapshot"),
             SessionError::Refused(code) => write!(f, "the pedal refused the request (code {code})"),
-            SessionError::Protocol(e) => write!(f, "{e}"),
+            SessionError::Protocol(e) | SessionError::Lost(e) => write!(f, "{e}"),
         }
     }
 }

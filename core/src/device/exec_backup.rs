@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 use crate::session::Session;
 
 /// Backing up the pedal to a folder and restoring from one.
-pub(super) fn backup_ops(s: &mut Session, send: &dyn Fn(Event), last_index: &mut i64, cmd: Cmd) -> Result<(), String> {
+pub(super) fn backup_ops(s: &mut Session, send: &dyn Fn(Event), last: &mut Loaded, cmd: Cmd) -> Result<(), String> {
     match cmd {
         Cmd::Backup { setlist: sl, count, folder, names } => backup_presets(s, send, sl, count, folder, names)?,
         Cmd::FullBackup { folder } => full_backup(s, send, folder)?,
-        Cmd::RestoreAll { presets, irs, backup } => restore_all(s, send, last_index, presets, irs, backup)?,
+        Cmd::RestoreAll { presets, irs, backup } => restore_all(s, send, last, presets, irs, backup)?,
         _ => unreachable!("`execute` sends only this group's commands here"),
     }
     Ok(())
@@ -98,7 +98,7 @@ fn full_backup(s: &mut Session, send: &dyn Fn(Event), folder: PathBuf) -> Result
 fn restore_all(
     s: &mut Session,
     send: &dyn Fn(Event),
-    last_index: &mut i64,
+    last: &mut Loaded,
     presets: Vec<(i64, i64, String, Vec<u8>)>,
     irs: Vec<(i64, String, Vec<u8>)>,
     backup: PathBuf,
@@ -144,7 +144,7 @@ fn restore_all(
     }
     // The loaded preset may be one of those written.
     if let Ok(i) = read_live(s, send) {
-        *last_index = i;
+        *last = i;
     }
     let summary = format!("{written} of {np} presets and {irs_written} of {ni} IRs restored");
     if stopped {
