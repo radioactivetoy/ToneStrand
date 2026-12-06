@@ -137,6 +137,21 @@ Handy when working on formats or the protocol; none of them writes to the pedal.
 Run `tonestrand --help` for the full list. In release builds on Windows the output appears in
 the terminal the tool was started from.
 
+## Releases
+
+`.github/workflows/release.yml` runs on a `v*` tag (or by hand, which builds without publishing). The `windows` job
+builds the zip and the installer and creates the release as a pre-release (a version with a dash) with these assets:
+
+- `ToneStrand-<version>-windows.zip` and `ToneStrand-Setup-<version>.exe`;
+- `ToneStrand-Setup-<version>.exe.sha256`: the installer's SHA-256 as `<64 hex digits>  <file name>` (the `sha256sum`
+  format; check it with `sha256sum -c` or `Get-FileHash`). "Update now" in the app downloads this file, compares it with
+  the installer it downloaded and refuses to run the installer on a mismatch, or when a release has no such file.
+
+The `android` job attaches the signed APK on a tag push, and the last job, `promote`, makes the release the latest one
+(which is what the update check reads) once the Windows files are there, noting in the release text if the Android app
+was not attached. The Android signing secrets are only read on a tag push; moving them into an Environment limited to
+tags is a repository setting for the owner.
+
 ## Where things are stored
 
 - Settings: `<config dir>/ToneStrand/settings.json` (Windows: `%APPDATA%\ToneStrand`).

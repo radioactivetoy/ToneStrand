@@ -884,11 +884,15 @@ pub fn blank(name: &str) -> Value {
         "data": {
             "device": 2162694,
             "tone": {
+                // As HX Edit writes an HX Stomp preset: its own I/O models, a second input and the send output, an empty dsp1.
                 "dsp0": {
-                    "inputA": { "@input": 1, "@model": "HD2_AppDSPFlow1Input", "noiseGate": false, "threshold": -48.0, "decay": 0.1 },
-                    "outputA": { "@model": "HD2_AppDSPFlowOutput", "@output": 1, "gain": 0.0, "pan": 0.5 }
+                    "inputA": { "@input": 1, "@model": "HelixStomp_AppDSPFlowInput", "noiseGate": false, "threshold": -48.0, "decay": 0.5 },
+                    "inputB": { "@input": 0, "@model": "HelixStomp_AppDSPFlowInput", "noiseGate": false, "threshold": -48.0, "decay": 0.5 },
+                    "outputA": { "@output": 1, "@model": "HelixStomp_AppDSPFlowOutputMain", "gain": 0.0, "pan": 0.5 },
+                    "outputB": { "@output": 0, "@model": "HelixStomp_AppDSPFlowOutputSend", "Type": true, "gain": 0.0, "pan": 0.5 }
                 },
-                "global": { "@tempo": 120.0, "@topology0": "A", "@current_snapshot": 0 },
+                "dsp1": {},
+                "global": { "@model": "@global_params", "@tempo": 120.0, "@topology0": "A", "@topology1": "A", "@current_snapshot": 0 },
                 "snapshot0": { "@name": "SNAPSHOT 1", "@valid": true },
                 "snapshot1": { "@name": "SNAPSHOT 2", "@valid": true },
                 "snapshot2": { "@name": "SNAPSHOT 3", "@valid": true }

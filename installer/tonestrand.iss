@@ -1,6 +1,9 @@
 ; Inno Setup script for the Windows installer. Built by .github/workflows/release.yml:
 ;   ISCC /DAppVersion=1.0.0-beta.20 installer\tonestrand.iss     (output: installer\Output\)
 ; It installs for the current user only (no administrator rights) and adds an uninstaller.
+; When the person chooses an all-users install in the dialog, Setup runs elevated; both [Run] entries use
+; runasoriginaluser so the app itself is then started as the user who started Setup, not as administrator.
+; (Not tested: the flag is documented for [Run] entries; check it on a real all-users install.)
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -38,8 +41,8 @@ Name: "{group}\ToneStrand"; Filename: "{app}\tonestrand.exe"
 Name: "{autodesktop}\ToneStrand"; Filename: "{app}\tonestrand.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\tonestrand.exe"; Flags: nowait; Check: Relaunch
-Filename: "{app}\tonestrand.exe"; Description: "Start ToneStrand"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\tonestrand.exe"; Flags: nowait runasoriginaluser; Check: Relaunch
+Filename: "{app}\tonestrand.exe"; Description: "Start ToneStrand"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 { The app's "Update now" starts this installer with /relaunch=1: it opens the new version when done. }

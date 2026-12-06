@@ -7,6 +7,10 @@
 - Following the unit on a Helix (issue #9): the tempo (a Helix sends it under another number), the block picked on the unit's screen, and a block added or removed on the unit (the preset is read again). Not yet checked on a Helix.
 
 ### Fixed
+- **A new HX Stomp .hlx is written the way HX Edit writes one**: the Stomp's own input and output models (`HelixStomp_AppDSPFlow...`), the send output and an empty second path, instead of the bigger Helix's names.
+- **"Update now" checks the installer's SHA-256.** Each release now has `ToneStrand-Setup-<version>.exe.sha256` beside the installer; the app downloads it, compares the installer with it and deletes the installer without running it on a mismatch, or when a release has no checksum. The download folder also gets a unique name instead of the process number.
+- **Release workflow:** a release becomes the latest one (the one the update check sees) in a last job that no longer depends on the Android build succeeding (the release text says when the Android app is missing); the Android signing secrets are only read on a tag push, so a manual run builds unsigned.
+- **The installer starts ToneStrand as the user who ran Setup**, not as administrator, after an all-users install (not tested yet).
 - **A paired ToneStrand Box seen at a new address is no longer followed automatically.** The app keeps the old address, sends nothing to the new one, and asks "Use this address?" ("Use it" remembers the address; "Not now" waits until the app restarts), so a rogue device on the network can't get the saved pairing token by advertising a box's id. Boxes are for trusted networks only; elsewhere use the direct connection (the box's own network).
 - **Android: saving over an existing file no longer risks emptying it.** The old contents are kept aside and put back if the write fails or comes out the wrong size. The picker now honours the requested file type, and a picked file over 64 MB (256 MB for backups) is refused with a clear message instead of filling the app's storage.
 - The pairing code for a ToneStrand Box is escaped before it is sent in the address.

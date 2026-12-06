@@ -17,6 +17,8 @@ pub struct Release {
     pub version: String,
     /// The Windows installer to download, when the release has one.
     pub installer: Option<String>,
+    /// The `.sha256` file published beside the installer, when the release has one.
+    pub checksum: Option<String>,
     /// What is new in it, as plain lines (empty when the release says nothing).
     pub notes: Vec<Note>,
 }
@@ -81,15 +83,31 @@ pub fn read_release(json: &str, current: &str) -> Found {
     if !is_newer(&version, current) {
         return Found::Current;
     }
-    let installer = v.get("assets").and_then(|a| a.as_array()).and_then(|a| {
-        a.iter().find_map(|x| {
-            let name = x.get("name")?.as_str()?;
-            (name.starts_with("ToneStrand-Setup-") && name.ends_with(".exe"))
-                .then(|| x.get("browser_download_url")?.as_str().map(String::from))?
-        })
-    });
+    let assets = v.get("assets").and_then(|a| a.as_array()).map(Vec::as_slice).unwrap_or_default();
+    let (installer, checksum) = read_assets(assets);
     let notes = read_notes(v.get("body").and_then(|b| b.as_str()).unwrap_or(""));
-    Found::Newer(Release { version, installer, notes })
+    Found::Newer(Release { version, installer, checksum, notes })
+}
+
+/// The installer's download address and the address of its `<installer>.sha256` file, from the release's asset list.
+fn read_assets(assets: &[serde_json::Value]) -> (Option<String>, Option<String>) {
+    let url_of = |x: &serde_json::Value| x.get("browser_download_url").and_then(|u| u.as_str()).map(String::from);
+    let name_of = |x: &serde_json::Value| x.get("name").and_then(|n| n.as_str()).map(String::from);
+    let Some((name, installer)) = assets.iter().find_map(|x| {
+        let name = name_of(x)?;
+        (name.starts_with("ToneStrand-Setup-") && name.ends_with(".exe")).then(|| url_of(x).map(|u| (name, u)))?
+    }) else {
+        return (None, None);
+    };
+    let sum_name = format!("{name}.sha256");
+    let checksum = assets.iter().find(|x| name_of(x).as_deref() == Some(sum_name.as_str())).and_then(url_of);
+    (Some(installer), checksum)
+}
+
+/// The hex digest in a `.sha256` file: `<hex>  <name>` (what `sha256sum` writes) or just `<hex>`.
+fn read_checksum(text: &str) -> Option<String> {
+    let first = text.split_whitespace().next()?;
+    (first.len() == 64 && first.chars().all(|c| c.is_ascii_hexdigit())).then(|| first.to_ascii_lowercase())
 }
 
 /// The release's text up to its install instructions (the release workflow puts the changelog
@@ -169,10 +187,33 @@ pub fn install(r: &Release) -> Result<(), String> {
     if r.version.is_empty() || !r.version.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
         return Err("the release has an odd version name".into());
     }
-    let dir: PathBuf = std::env::temp_dir().join(format!("tonestrand-update-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make a folder for the download: {e}"))?;
-    let file = dir.join(format!("ToneStrand-Setup-{}.exe", r.version));
+    // The installer is only run when it matches the checksum published with the release; a release without one is refused.
+    let sum_url = r.checksum.as_ref().ok_or("this release has no checksum file for the installer, so it is not installed from here")?;
+    if !sum_url.starts_with(DOWNLOADS) {
+        return Err("the checksum is not on this project's releases page".into());
+    }
+    // A folder of its own that nobody else can have guessed (time and process), made fresh (never reused).
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir: PathBuf = std::env::temp_dir().join(format!("tonestrand-update-{nanos}-{}", std::process::id()));
+    std::fs::create_dir(&dir).map_err(|e| format!("could not make a folder for the download: {e}"))?;
+    let result = download_and_run(&dir, url, sum_url, &r.version);
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    result
+}
+
+fn download_and_run(dir: &std::path::Path, url: &str, sum_url: &str, version: &str) -> Result<(), String> {
+    let s = curl()
+        .args(["--proto", "=https", "--proto-redir", "=https", "--max-filesize", "1024"])
+        .arg(sum_url)
+        .output()
+        .map_err(|_| "could not run curl".to_string())?;
+    if !s.status.success() || s.stdout.len() > 1024 {
+        return Err("the installer's checksum could not be downloaded".into());
+    }
+    let want = read_checksum(&String::from_utf8_lossy(&s.stdout)).ok_or("the installer's checksum file is not readable")?;
+    let file = dir.join(format!("ToneStrand-Setup-{version}.exe"));
     let o = curl()
         .args(["--proto", "=https", "--proto-redir", "=https", "--max-time", "300", "-o"])
         .arg(&file)
@@ -187,6 +228,11 @@ pub fn install(r: &Release) -> Result<(), String> {
     if std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0) < 1_000_000 {
         let _ = std::fs::remove_file(&file);
         return Err("the download was incomplete".into());
+    }
+    let got = std::fs::File::open(&file).and_then(crate::sha256::hex_of_reader);
+    if got.as_deref().ok() != Some(want.as_str()) {
+        let _ = std::fs::remove_file(&file);
+        return Err("the downloaded installer does not match its checksum, so it was deleted and not run".into());
     }
     Command::new(&file)
         .args(["/SILENT", "/CLOSEAPPLICATIONS", "/relaunch=1"])
@@ -238,5 +284,39 @@ mod tests {
         }
         assert_eq!(read_release(json, "1.0.0-beta.13"), Found::Current);
         assert!(matches!(read_release("nope", "1.0.0"), Found::Failed(_)));
+    }
+
+    #[test]
+    fn a_release_answer_names_the_checksum_of_that_installer() {
+        let json = r#"{"tag_name":"v1.0.0-beta.13","assets":[
+            {"name":"ToneStrand-Setup-1.0.0-beta.13.exe.sha256","browser_download_url":"https://x/setup.exe.sha256"},
+            {"name":"ToneStrand-Setup-1.0.0-beta.13.exe","browser_download_url":"https://x/setup.exe"},
+            {"name":"other.sha256","browser_download_url":"https://x/other"}]}"#;
+        match read_release(json, "1.0.0-beta.12") {
+            Found::Newer(r) => {
+                assert_eq!(r.installer.as_deref(), Some("https://x/setup.exe"));
+                assert_eq!(r.checksum.as_deref(), Some("https://x/setup.exe.sha256"));
+            }
+            other => panic!("{other:?}"),
+        }
+        // A checksum of some other file does not count; neither does one with no installer.
+        let none = r#"{"tag_name":"v1.0.0-beta.13","assets":[
+            {"name":"ToneStrand-Setup-1.0.0-beta.13.exe","browser_download_url":"https://x/setup.exe"},
+            {"name":"other.sha256","browser_download_url":"https://x/other"}]}"#;
+        assert!(matches!(read_release(none, "1.0.0-beta.12"), Found::Newer(r) if r.installer.is_some() && r.checksum.is_none()));
+        let lone = r#"{"tag_name":"v1.0.0-beta.13","assets":[{"name":"x.exe.sha256","browser_download_url":"https://x/s"}]}"#;
+        assert!(matches!(read_release(lone, "1.0.0-beta.12"), Found::Newer(r) if r.installer.is_none() && r.checksum.is_none()));
+    }
+
+    #[test]
+    fn the_checksum_file_is_read_with_or_without_a_name() {
+        let hex = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(read_checksum(&format!("{hex}  ToneStrand-Setup-1.0.0.exe\n")).as_deref(), Some(hex));
+        assert_eq!(read_checksum(&format!("{hex}\r\n")).as_deref(), Some(hex));
+        assert_eq!(read_checksum(&format!("{}  x.exe", hex.to_uppercase())).as_deref(), Some(hex));
+        assert_eq!(read_checksum("abc  x.exe"), None);
+        assert_eq!(read_checksum(&format!("{}zz", &hex[..62])), None);
+        assert_eq!(read_checksum(""), None);
+        assert_eq!(read_checksum("<html>Not found</html>"), None);
     }
 }

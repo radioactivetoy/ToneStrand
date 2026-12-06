@@ -739,7 +739,10 @@ mod unit_tests {
         let helix = hlx::blank_for("h", 2162689);
         assert!(helix.pointer("/data/tone/dsp1").is_some(), "Helix has two paths");
         let stomp = hlx::blank_for("s", 2162694);
-        assert!(stomp.pointer("/data/tone/dsp1").is_none(), "HX Stomp has one path");
+        assert!(
+            stomp.pointer("/data/tone/dsp1").is_none_or(|d| d.as_object().is_some_and(|o| o.is_empty())),
+            "HX Stomp has one path (HX Edit keeps an empty dsp1)"
+        );
         assert_eq!(list(&stomp).len(), 1, "a new preset starts with one snapshot");
         let mut s = stomp.clone();
         assert_eq!(add(&mut s), Some(1));

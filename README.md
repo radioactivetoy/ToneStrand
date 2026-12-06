@@ -110,7 +110,8 @@ Get the latest build (a beta is marked as a pre-release) from the [Releases](htt
 page. For Windows, in either form:
 
 - **`ToneStrand-Setup-<version>.exe`**: the installer. It installs for your user only (no
-  administrator rights), adds a Start menu entry and an uninstaller.
+  administrator rights), adds a Start menu entry and an uninstaller. Beside it is
+  `ToneStrand-Setup-<version>.exe.sha256`, its SHA-256 checksum (the app's "Update now" checks it for you).
 - **`ToneStrand-<version>-windows.zip`**: portable. Unzip anywhere and run `tonestrand.exe`.
 - **`ToneStrand-<version>-android-arm64.apk`**: the Android app, a work in progress for arm64 tablets and phones. The
   author has tried it on one tablet only; its main use is editing through the ToneStrand Box. It is not on the Play

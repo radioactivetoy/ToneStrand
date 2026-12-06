@@ -227,7 +227,22 @@ impl App {
                     // The pill only when there is room left for it and the controls on the right.
                     if let (Some((_, idx, name)), true) = (&self.current, ui.available_width() > 620.0) {
                         ui.add_space(8.0);
-                        theme::pill(ui, &format!("Playing {} {}", slot_label((*idx).max(0) as usize), name), accent());
+                        // Same look and size as the pedal button next to it; the triangle says it is what is playing.
+                        let label = format!("     {} {}", slot_label((*idx).max(0) as usize), name);
+                        let r = ui.button(RichText::new(label).color(ink()));
+                        let c = egui::pos2(r.rect.left() + 14.0, r.rect.center().y);
+                        ui.painter().add(egui::Shape::convex_polygon(
+                            vec![c + Vec2::new(-3.5, -5.0), c + Vec2::new(-3.5, 5.0), c + Vec2::new(5.0, 0.0)],
+                            accent(),
+                            Stroke::NONE,
+                        ));
+                        let r = r.on_hover_text("The preset playing on the pedal. Click to open its live tab");
+                        if r.clicked() {
+                            if let Some(i) = self.docs.iter().position(Doc::is_live) {
+                                self.active = i;
+                                self.view = View::Editor;
+                            }
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.open_controls(ui);
