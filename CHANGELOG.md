@@ -7,6 +7,7 @@
 - Following the unit on a Helix (issue #9): the tempo (a Helix sends it under another number), the block picked on the unit's screen, and a block added or removed on the unit (the preset is read again). Not yet checked on a Helix.
 
 ### Fixed
+- **A paired ToneStrand Box seen at a new address is no longer followed automatically.** The app keeps the old address, sends nothing to the new one, and asks "Use this address?" ("Use it" remembers the address; "Not now" waits until the app restarts), so a rogue device on the network can't get the saved pairing token by advertising a box's id. Boxes are for trusted networks only; elsewhere use the direct connection (the box's own network).
 - **Android: saving over an existing file no longer risks emptying it.** The old contents are kept aside and put back if the write fails or comes out the wrong size. The picker now honours the requested file type, and a picked file over 64 MB (256 MB for backups) is refused with a clear message instead of filling the app's storage.
 - The pairing code for a ToneStrand Box is escaped before it is sent in the address.
 - **The live tab behaves after a reconnect or a close.** Copies of the preset marked "(offline)" from an earlier link are replaced by the new live tab (unless they have unsaved changes) instead of piling up, a live tab you closed and the follow brings back no longer takes the focus, and a failed edit or an unrelated error no longer throws off which copy of the preset is shown.

@@ -75,6 +75,9 @@ pub struct Settings {
     /// Write the messages the pedal sends on its own (a footswitch pressed, a knob turned on it) to the
     /// activity list, to find out what a pedal says.
     pub record_pedal_messages: bool,
+    /// Addresses the person agreed a paired box may move to, per box id. A paired box seen at any other
+    /// address is not followed (and sent nothing) until they agree.
+    pub trusted_hosts: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Settings {
@@ -115,6 +118,7 @@ impl Default for Settings {
             pin_effects: false,
             record_pedal_messages: false,
             editor_layout: 0,
+            trusted_hosts: BTreeMap::new(),
         }
     }
 }
@@ -173,6 +177,19 @@ impl Settings {
     pub fn token_for(&self, b: &BoxInfo) -> Option<String> {
         self.tokens.get(&box_key(b)).cloned()
     }
+
+    /// The addresses the person agreed this box id may move to.
+    pub fn trusted_for(&self, id: &str) -> &[String] {
+        self.trusted_hosts.get(id).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+
+    /// Remember that a box id may be found at this address.
+    pub fn trust_host(&mut self, id: &str, host: &str) {
+        let list = self.trusted_hosts.entry(id.to_owned()).or_default();
+        if !list.iter().any(|h| h == host) {
+            list.push(host.to_owned());
+        }
+    }
 }
 
 /// Move a settings file that can't be used out of the way, keeping it for the person.
@@ -201,6 +218,16 @@ mod tests {
         assert!(back.focus_default);
         assert_eq!(back.focus_models.get("HD2_AmpA"), Some(&false));
         assert_eq!(back.focus_models.get("HD2_DelayB"), Some(&true));
+    }
+
+    #[test]
+    fn trusted_hosts_default_empty_and_round_trip() {
+        let mut s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(s.trusted_hosts.is_empty() && s.trusted_for("box1").is_empty());
+        s.trust_host("box1", "192.168.1.9");
+        s.trust_host("box1", "192.168.1.9");
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.trusted_for("box1"), ["192.168.1.9".to_string()]);
     }
 
     #[test]

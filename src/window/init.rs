@@ -37,6 +37,8 @@ impl App {
             box_rx,
             box_tx: tx_local.clone(),
             box_lookup_at: None,
+            moved_boxes: Vec::new(),
+            moved_declined: Vec::new(),
             _mdns: mdns,
             pick: None,
             pick_manual: false,

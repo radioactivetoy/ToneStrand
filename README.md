@@ -155,6 +155,9 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 - It is a fork: it starts from the [Helrig Box](https://github.com/maveric1977/helrig-box) by maveric1977, whose firmware is
   [ToneRelay](https://github.com/maveric1977/ToneRelay) by Mark Peskett and maveric1977. The box repository says what is theirs and what we changed
   (`PROVENANCE.md`). ToneStrand also still works with a Helrig Box.
+- A box that appears at a **new address** is not followed by itself once it is paired: the app asks ("Box ... is now at ... Use this address?")
+  before it sends that address the saved pairing token. The box talks plain HTTP, so use it on **trusted networks only** (home, studio).
+  Anywhere else, use the direct connection: the box's own network (hold BOOT for 2 to 4 seconds), address 192.168.4.1.
 - Tested so far on one board with an HX Stomp (Wi-Fi and direct mode). See the box repository's `docs/status.md` for what is and is not verified.
 
 ## Documentation

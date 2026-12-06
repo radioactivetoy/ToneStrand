@@ -17,6 +17,14 @@ pub(super) struct Pairing {
     pub(super) started: Instant,
 }
 
+/// A paired box seen at an address other than the one we know. Nothing is sent there until the person agrees.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MovedBox {
+    pub(super) name: String,
+    pub(super) id: String,
+    pub(super) host: String,
+}
+
 #[derive(PartialEq, Clone, Copy)]
 pub(super) enum View {
     Editor,
@@ -48,6 +56,10 @@ pub struct App {
     pub(super) box_rx: Receiver<BoxInfo>,
     pub(super) box_tx: std::sync::mpsc::Sender<BoxInfo>,
     pub(super) box_lookup_at: Option<Instant>,
+    /// Paired boxes seen at a new address, waiting for the person's answer.
+    pub(super) moved_boxes: Vec<MovedBox>,
+    /// New addresses the person said "Not now" to (id, host), until the app restarts.
+    pub(super) moved_declined: Vec<(String, String)>,
     pub(super) _mdns: Option<mdns_sd::ServiceDaemon>,
     pub(super) pick: Option<Pick>,
     /// The person picked a pedal or box themselves (otherwise one is picked for them).

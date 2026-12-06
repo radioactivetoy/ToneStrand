@@ -26,12 +26,26 @@ impl App {
         }
         let mut moved: Option<String> = None;
         while let Ok(b) = self.box_rx.try_recv() {
-            if let Some(existing) = self.boxes.iter_mut().find(|x| (!b.id.is_empty() && x.id == b.id) || x.host == b.host) {
-                if existing.host != b.host {
-                    // The same box at another address: follow it and ask it again.
-                    moved = Some(b.host.clone());
+            if let Some(pos) = self.boxes.iter().position(|x| (!b.id.is_empty() && x.id == b.id) || x.host == b.host) {
+                let known = self.boxes[pos].clone();
+                let paired = self.settings.token_for(&known).is_some();
+                match follow_decision(&known, &b, paired, self.settings.trusted_for(&known.id)) {
+                    Follow::Automatic => {
+                        // The same box at another address: follow it and ask it again.
+                        moved = Some(b.host.clone());
+                        self.boxes[pos].host = b.host.clone();
+                    }
+                    Follow::Ask => {
+                        // A paired box at an address we don't know: it would be sent the saved token, so wait for a yes.
+                        let key = (known.id.clone(), b.host.clone());
+                        if !self.moved_declined.contains(&key) && !self.moved_boxes.iter().any(|m| m.id == key.0 && m.host == key.1) {
+                            self.moved_boxes.retain(|m| m.id != key.0);
+                            self.moved_boxes.push(MovedBox { name: known.name.clone(), id: key.0, host: key.1 });
+                        }
+                    }
+                    Follow::Ignore => {}
                 }
-                existing.host = b.host.clone();
+                let existing = &mut self.boxes[pos];
                 if existing.id.is_empty() {
                     existing.id = b.id.clone();
                 }
@@ -551,6 +565,7 @@ impl App {
             if self.boxes.is_empty() {
                 ui.label(RichText::new("Looking for boxes on your network...").color(muted()).italics());
             }
+            self.moved_notice(ui);
             for (i, b) in self.boxes.clone().iter().enumerate() {
                 let sel = self.pick == Some(Pick::Box(i));
                 let paired = self.settings.token_for(b).is_some();
@@ -1059,9 +1074,103 @@ impl App {
         ui.label(RichText::new("More options are in the pedal menu at the top.").small().color(muted()));
     }
 }
+
+/// What to do when a box we know is seen at an address.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(super) enum Follow {
+    /// Take the new address and ask the box again.
+    Automatic,
+    /// A paired box at an address nobody agreed to: keep the old one and ask the person.
+    Ask,
+    /// Nothing to do (it is where we knew it).
+    Ignore,
+}
+
+/// Whether to follow `seen` (a box found on the network) to its new address. A paired box is sent its saved token, so it
+/// only moves by itself to an address the person agreed to; a box without a token, or one added by typing its address
+/// (no id), has nothing to leak.
+pub(super) fn follow_decision(known: &BoxInfo, seen: &BoxInfo, paired: bool, trusted: &[String]) -> Follow {
+    if known.host == seen.host {
+        Follow::Ignore
+    } else if known.id.is_empty() || seen.id.is_empty() || !paired || trusted.contains(&seen.host) {
+        Follow::Automatic
+    } else {
+        Follow::Ask
+    }
+}
+
+impl App {
+    /// "Box X is now at Y. Use this address?" for every paired box seen at a new address.
+    pub(super) fn moved_notice(&mut self, ui: &mut egui::Ui) {
+        enum Answer {
+            Use(MovedBox),
+            NotNow(MovedBox),
+        }
+        let mut answer = None;
+        for m in &self.moved_boxes {
+            let name = if m.name.is_empty() { "The box" } else { m.name.as_str() };
+            egui::Frame::new().fill(card_hi()).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(format!("Box {name} is now at {}. Use this address?", m.host)).small().color(orange()));
+                ui.horizontal(|ui| {
+                    let btn = egui::Button::new(RichText::new("Use it").strong().color(on_accent())).fill(accent_fill());
+                    if ui.add(btn).on_hover_text("Trust this address for the box and ask it again").clicked() {
+                        answer = Some(Answer::Use(m.clone()));
+                    }
+                    if ui.button("Not now").clicked() {
+                        answer = Some(Answer::NotNow(m.clone()));
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        }
+        match answer {
+            Some(Answer::Use(m)) => {
+                self.moved_boxes.retain(|x| *x != m);
+                self.settings.trust_host(&m.id, &m.host);
+                for s in self.settings.saved.iter_mut().filter(|s| s.id == m.id) {
+                    s.host = m.host.clone();
+                }
+                self.settings.save();
+                if let Some(b) = self.boxes.iter_mut().find(|b| b.id == m.id) {
+                    b.host = m.host.clone();
+                }
+                self.note(LogLevel::Info, format!("The box is now at {}", m.host));
+                self.check_box(m.host);
+            }
+            Some(Answer::NotNow(m)) => {
+                self.moved_boxes.retain(|x| *x != m);
+                self.moved_declined.push((m.id, m.host));
+            }
+            None => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bx(id: &str, host: &str) -> BoxInfo {
+        BoxInfo { name: "Studio".into(), host: host.into(), id: id.into() }
+    }
+
+    #[test]
+    fn follow_decision_cases() {
+        let known = bx("abc", "192.168.1.5");
+        // Not paired: nothing to leak, follow as before.
+        assert_eq!(follow_decision(&known, &bx("abc", "192.168.1.9"), false, &[]), Follow::Automatic);
+        // Paired, same address: nothing to do.
+        assert_eq!(follow_decision(&known, &bx("abc", "192.168.1.5"), true, &[]), Follow::Ignore);
+        // Paired, new address: ask.
+        assert_eq!(follow_decision(&known, &bx("abc", "192.168.1.9"), true, &[]), Follow::Ask);
+        assert_eq!(follow_decision(&known, &bx("abc", "192.168.1.9"), true, &["192.168.1.7".to_string()]), Follow::Ask);
+        // Paired, but the person agreed to this address before.
+        assert_eq!(follow_decision(&known, &bx("abc", "192.168.1.9"), true, &["192.168.1.9".to_string()]), Follow::Automatic);
+        // A box added by typing its address has no id: never asks.
+        assert_eq!(follow_decision(&bx("", "192.168.1.5"), &bx("abc", "192.168.1.9"), true, &[]), Follow::Automatic);
+        assert_eq!(follow_decision(&known, &bx("", "192.168.1.9"), true, &[]), Follow::Automatic);
+    }
 
     #[test]
     fn selection_keeps_only_slots_that_still_exist() {
