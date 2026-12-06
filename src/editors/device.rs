@@ -69,7 +69,10 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
             let fam = snapshots::family_of_device(crate::nam::unit());
             let have = preset.layout().len();
             if have != fam.paths && have > 0 {
-                ui.label(
+                // Narrower than the row: the Maximize button floats over its right end.
+                ui.scope(|ui| {
+                    ui.set_max_width((ui.available_width() - 230.0).max(200.0));
+                    ui.label(
                     RichText::new(format!(
                         "This pedal preset has {have} path{}; the unit is set to {}, which has {}. A pedal preset can't change unit here: it keeps its own layout. To fit it to {}, use 'Make .hlx' in the top bar (a new tab with the preset made for that unit, with a list of what changed), or start a new preset for it.",
                         if have == 1 { "" } else { "s" },
@@ -79,7 +82,8 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
                     ))
                     .small()
                     .color(orange()),
-                );
+                    );
+                });
             }
         }
         let slots = preset.slots();
@@ -174,10 +178,9 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
             }
             let terminal = |(label, tip): &(String, String)| chain::Terminal { label: label.clone(), tip: tip.clone() };
             ui.horizontal(|ui| {
-                if is_fed {
-                    ui.add_space(chain::FED_TITLE_INDENT);
-                }
-                ui.label(RichText::new(format!("PATH {}", path + 1)).small().strong().color(muted()));
+                // Every path's title starts at the same place, clear of the line that feeds path 2.
+                ui.add_space(chain::FED_TITLE_INDENT);
+                ui.label(RichText::new(format!("Path {}", path + 1)).strong().color(muted()));
             });
             let in_global = in_path.iter().find(|s| s.kind == Kind::Input).map(|s| s.global);
             let out_global = in_path.iter().find(|s| s.kind == Kind::Output).map(|s| s.global);
@@ -478,7 +481,7 @@ pub fn device_editor(ui: &mut egui::Ui, ed: DeviceEdit, selected: &mut Option<us
     } else {
         None
     };
-    theme::card(ui, |ui| {
+    theme::flat(ui, |ui| {
         // Header: the effect, its switch, and swapping or removing it.
         ui.horizontal(|ui| {
             if s.kind == Kind::Empty {
@@ -795,7 +798,7 @@ pub fn device_controllers(
         .collect();
     let mut changed = false;
     let mut remove: Option<usize> = None;
-    theme::card(ui, |ui| {
+    theme::flat(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Controllers").size(17.0).strong());
             theme::help(

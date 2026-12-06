@@ -4,7 +4,9 @@ use super::*;
 
 /// One snapshot chip of the Studio top bar ("1 CLEAN"); `on` when it is the current one.
 fn snap_chip(ui: &mut egui::Ui, n: usize, name: &str, on: bool) -> egui::Response {
-    let label = if name.trim().is_empty() { format!("{n}") } else { format!("{n}  {}", name.trim()) };
+    // A snapshot still called by the pedal's own "SNAPSHOT 3" shows just its number.
+    let plain = name.trim().is_empty() || name.trim().eq_ignore_ascii_case(&format!("snapshot {n}"));
+    let label = if plain { format!("{n}") } else { format!("{n}  {}", name.trim()) };
     let text = RichText::new(label).monospace().size(12.5).color(if on { on_accent() } else { ink() });
     ui.add(
         egui::Button::new(text)

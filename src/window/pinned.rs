@@ -77,12 +77,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Effects").strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                unpin = ui.button("Unpin").on_hover_text("Close the list; \"Change effect...\" opens it as before").clicked();
                 theme::help(
                     ui,
                     "Click an effect to put it in the selected block, or click in this list and step with Up and Down. \
                      \"Back to\" returns the effect that was there before, with its knobs and assignments.",
                 );
+                unpin = ui.button("Unpin").on_hover_text("Close the list; \"Change effect...\" opens it as before").clicked();
             });
         });
         if unpin {

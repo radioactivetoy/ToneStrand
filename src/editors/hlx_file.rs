@@ -314,10 +314,8 @@ pub fn hlx_editor(
             }
             let terminal = |(label, tip): &(String, String)| chain::Terminal { label: label.clone(), tip: tip.clone() };
             ui.horizontal(|ui| {
-                if is_fed {
-                    ui.add_space(chain::FED_TITLE_INDENT);
-                }
-                ui.label(RichText::new(format!("PATH {}", di + 1)).small().strong().color(muted()));
+                ui.add_space(chain::FED_TITLE_INDENT);
+                ui.label(RichText::new(format!("Path {}", di + 1)).strong().color(muted()));
             });
             let cell_of = |lane: i64, col: i64| -> chain::Cell {
                 match blocks.iter().find(|b| &b.dsp == dsp && b.path == lane && b.position == col && b.key.starts_with("block")) {
@@ -752,7 +750,7 @@ pub fn hlx_editor(
         let model = focus_pad::model_for(&symbol)?;
         Some((symbol, model, c.default_values(number)))
     });
-    theme::card(ui, |ui| {
+    theme::flat(ui, |ui| {
         ui.horizontal(|ui| {
             let kind = crate::icons::kind_label(&cname, hlx::block(json, &b).and_then(|o| o.get("@cab")).is_some());
             block_header_icon(ui, col, &kind, &b.model, &name, &based_line(&name, crate::modelinfo::based_on(&b.model)));

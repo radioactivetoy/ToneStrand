@@ -185,6 +185,8 @@ impl App {
             .frame(egui::Frame::new().fill(panel()).inner_margin(egui::Margin::symmetric(12, 8)).stroke(Stroke::new(1.0_f32, line())))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    // As tall as the page tabs, so that what comes first is centred on the same line.
+                    ui.set_min_height(34.0);
                     if let Some(t) = theme::logo(ui.ctx(), theme::Logo::MarkSquare) {
                         ui.add(egui::Image::new(&t).fit_to_exact_size(Vec2::new(38.0, 21.0)));
                     }
@@ -203,9 +205,14 @@ impl App {
                     }
                     // The pedal: one click opens the connection options (USB, ToneStrand Boxes, pairing).
                     ui.add_space(8.0);
+                    // The unit, New preset and Open need about 330 points on the right: in a narrow window
+                    // the words shrink so that the two ends don't run into each other.
+                    let room = ui.available_width();
                     let (dot, text) = match (&self.connected, self.connecting) {
                         (Some(n), _) => (good(), n.clone()),
                         (None, true) => (orange(), "Connecting...".to_owned()),
+                        _ if room < 430.0 => (muted(), "Pedal".to_owned()),
+                        _ if room < 580.0 => (muted(), "Not connected".to_owned()),
                         _ => (muted(), format!("{} · not connected", crate::units::unit_name(self.unit))),
                     };
                     // A status light (painted: the font has no round bullet), then the menu.
@@ -220,7 +227,7 @@ impl App {
                     // The pill only when there is room left for it and the controls on the right.
                     if let (Some((_, idx, name)), true) = (&self.current, ui.available_width() > 620.0) {
                         ui.add_space(8.0);
-                        theme::pill(ui, &format!("playing {}  {}", slot_label((*idx).max(0) as usize), name), accent());
+                        theme::pill(ui, &format!("Playing {} {}", slot_label((*idx).max(0) as usize), name), accent());
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.open_controls(ui);
@@ -267,17 +274,29 @@ impl App {
             self.doc_bar(ui, i, 1);
             ui.add(egui::Separator::default().vertical().spacing(10.0));
             self.doc_bar(ui, i, 2);
-            // The snapshot chips are one block the row cannot split: start a new row when
-            // they would run past the edge (a live preset has the extra "Save on pedal").
-            let room = ui.ctx().screen_rect().right() - 14.0 - ui.cursor().min.x;
-            if room < 300.0 {
+            // The snapshot chips and the meters are blocks the row cannot split: each starts a new row when it
+            // would run past the edge (a live preset has the extra "Save on pedal"; eight long names are wide).
+            // How wide each was is kept from the last frame.
+            let strip_id = egui::Id::new("studio-strip-width");
+            let meters_id = egui::Id::new("studio-meters-width");
+            let short = |ui: &egui::Ui, id: egui::Id| {
+                let need: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(300.0);
+                ui.max_rect().right() - ui.cursor().min.x < need + 16.0
+            };
+            if short(ui, strip_id) {
                 ui.end_row();
             } else {
                 ui.add(egui::Separator::default().vertical().spacing(10.0));
             }
-            self.studio_strip(ui, i);
-            ui.add(egui::Separator::default().vertical().spacing(10.0));
-            self.studio_meters(ui, i);
+            let strip = ui.scope(|ui| self.studio_strip(ui, i));
+            ui.data_mut(|d| d.insert_temp(strip_id, strip.response.rect.width()));
+            if short(ui, meters_id) {
+                ui.end_row();
+            } else {
+                ui.add(egui::Separator::default().vertical().spacing(10.0));
+            }
+            let meters = ui.scope(|ui| self.studio_meters(ui, i));
+            ui.data_mut(|d| d.insert_temp(meters_id, meters.response.rect.width()));
         });
     }
 
@@ -329,15 +348,19 @@ impl App {
                 doc.kind.doc_mut().set_tempo(t);
                 doc.dirty = true;
             }
-            ui.add_space(10.0);
+            // A line as tall as the meters beside it (a separator would take the height of its row).
+            ui.add_space(5.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, if paths.len() > 1 { 36.0 } else { 22.0 }), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 0.0, line());
+            ui.add_space(5.0);
         }
         let n = paths.len();
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             for (pi, (count, max, used)) in paths.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    let label = if n > 1 { format!("PATH {}", pi + 1) } else { "PATH 1".into() };
-                    ui.label(RichText::new(label).small().strong().color(muted()));
+                    let label = if n > 1 { format!("Path {}", pi + 1) } else { "Path 1".into() };
+                    ui.label(RichText::new(label).strong().color(muted()));
                     let bcol = if count >= max { orange() } else { muted() };
                     ui.label(RichText::new(format!("{count}/{max} blocks")).small().monospace().color(bcol));
                     if let Some(d) = used {

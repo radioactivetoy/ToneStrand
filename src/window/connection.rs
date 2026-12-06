@@ -396,7 +396,7 @@ impl App {
     }
 
     pub(super) fn devices_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        side_section(ui, "CONNECT", |ui| {
+        side_section(ui, "Connect", |ui| {
             ui.add_space(2.0);
             let locked = self.link.is_some();
             // Connected: one line, the rest is in the DEVICE box above.
@@ -665,7 +665,7 @@ impl App {
     }
 
     pub(super) fn pedal_card(&mut self, ui: &mut egui::Ui) {
-        side_section(ui, "PRESETS", |ui| {
+        side_section(ui, "Presets", |ui| {
             if self.connected.is_none() {
                 self.connect_prompt(ui);
                 return;
@@ -721,14 +721,16 @@ impl App {
                         self.open_restore_all();
                     }
                 });
-                theme::help(
-                    ui,
-                    if theme::touch() {
-                        "Press, hold and move a preset onto another slot to copy, swap or move it; press and hold without moving for more. Whatever it replaces is backed up first."
-                    } else {
-                        "Drag a preset onto another slot to copy, swap or move it. Whatever it replaces is backed up first."
-                    },
-                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    theme::help(
+                        ui,
+                        if theme::touch() {
+                            "Press, hold and move a preset onto another slot to copy, swap or move it; press and hold without moving for more. Whatever it replaces is backed up first."
+                        } else {
+                            "Drag a preset onto another slot to copy, swap or move it. Whatever it replaces is backed up first."
+                        },
+                    );
+                });
             });
             ui.add_space(4.0);
             let current_idx = self.current.as_ref().filter(|c| c.0 == self.setlist).map(|c| c.1);

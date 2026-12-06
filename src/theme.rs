@@ -375,6 +375,18 @@ pub fn window_icon() -> Option<egui::IconData> {
     Some(egui::IconData { rgba, width: w as u32, height: h as u32 })
 }
 
+/// Content on the page itself, as wide as the page, with no card around it (the effects list on the right is
+/// like this too).
+pub fn flat<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(4, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
 /// A rounded card around some content.
 pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
@@ -389,9 +401,9 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
-/// A small upper-case section title.
+/// A small section title.
 pub fn section(ui: &mut egui::Ui, text: &str) {
-    ui.label(egui::RichText::new(text.to_uppercase()).small().strong().color(muted()));
+    ui.label(egui::RichText::new(text).small().strong().color(muted()));
 }
 
 /// A small round "?" that explains something when hovered, instead of a line of text on screen.

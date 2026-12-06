@@ -94,7 +94,7 @@ fn io_tile(ui: &mut egui::Ui, input: bool, width: f32) {
             p.text(
                 egui::pos2(rect.center().x, rect.bottom() - 8.0),
                 egui::Align2::CENTER_CENTER,
-                if input { "INPUT" } else { "OUTPUT" },
+                if input { "Input" } else { "Output" },
                 egui::FontId::proportional(11.0),
                 muted(),
             );
@@ -211,9 +211,20 @@ fn block_header(ui: &mut egui::Ui, colour: Color32, title: &str, extra: &str) {
     ui.painter().rect_filled(r, CornerRadius::same(2), colour);
     ui.add_space(2.0);
     ui.label(RichText::new(title).size(19.0).strong().color(ink()));
-    if !extra.is_empty() {
-        ui.label(RichText::new(extra).color(muted()));
+    block_extra(ui, extra);
+}
+
+/// The "based on ..." line after a block's name: cut short, with "...", before it reaches the buttons that
+/// share the row (Focus, Change effect, Remove and on/off need about this much).
+fn block_extra(ui: &mut egui::Ui, extra: &str) {
+    if extra.is_empty() {
+        return;
     }
+    let room = (ui.available_width() - 470.0).max(60.0);
+    ui.scope(|ui| {
+        ui.set_max_width(room);
+        ui.add(egui::Label::new(RichText::new(extra).color(muted())).truncate()).on_hover_text(extra);
+    });
 }
 
 /// A block panel's title with the effect type's icon (or its colour bar when the type has none).
@@ -221,9 +232,7 @@ fn block_header_icon(ui: &mut egui::Ui, colour: Color32, category: &str, symbol:
     if crate::icons::show_model(ui, category, symbol, title, 34.0) {
         ui.add_space(4.0);
         ui.label(RichText::new(title).size(19.0).strong().color(ink()));
-        if !extra.is_empty() {
-            ui.label(RichText::new(extra).color(muted()));
-        }
+        block_extra(ui, extra);
     } else {
         block_header(ui, colour, title, extra);
     }

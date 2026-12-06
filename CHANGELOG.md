@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **A tidier editor** (GitHub issues 6, 7 and 8). The preset list and the block and controllers panels sit on the page like the effects list, without a card around them. The "?" button is always the last thing in its row. Titles are in sentence case ("Path 1", "Presets"). "LIVE" is no longer shown a second time next to the preset name (the tab says it), and a snapshot still named "SNAPSHOT 3" shows just its number. Maximize sits in line with the first path's title instead of in a row of its own, and the logo is in line with the buttons. The path titles start at the same place and are the size of the other text, and a line separates BPM from the path meters.
+### Fixed
+- With many or long snapshot names, the snapshot chips and the BPM and DSP readout move to their own row instead of running off the window.
+- In a narrow window the top bar's pedal name no longer runs into "Unit", and a block's "based on ..." line no longer runs under its buttons.
+
 ## 1.0.0-beta.18 - 2026-12-05
 
 ### Added

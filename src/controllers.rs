@@ -170,7 +170,7 @@ pub fn panel(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catal
             _ => Tab::Footswitches,
         }
     });
-    theme::card(ui, |ui| {
+    theme::flat(ui, |ui| {
         ui.label(RichText::new("Controllers").size(17.0).strong());
         ui.add_space(4.0);
         ui.horizontal(|ui| {

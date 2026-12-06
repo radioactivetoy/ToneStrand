@@ -1735,8 +1735,9 @@ impl App {
             let chain_h: f32 = ui.data(|d| d.get_temp(h_id)).unwrap_or(260.0);
             let hdr_id = egui::Id::new("studio-canvas-hdr");
             let hdr_h: f32 = ui.data(|d| d.get_temp(hdr_id)).unwrap_or(ui.spacing().interact_size.y);
-            // The maximize button makes the header row taller than the bare row it used to be.
-            let hdr_extra = (hdr_h - ui.spacing().interact_size.y).max(0.0);
+            // A line of note above the chain, when there is one; the Maximize button floats over the chain's
+            // top right, in line with the first path's title, and takes no row of its own.
+            let hdr_extra = if editors::current_note(ui.ctx()).is_some() { hdr_h } else { 0.0 };
             let dock_id = egui::Id::new("studio-dock-h");
             let dock_h: f32 = ui.data(|d| d.get_temp(dock_id)).unwrap_or(56.0);
             let strip_id = egui::Id::new("studio-strip-h");
@@ -1744,7 +1745,7 @@ impl App {
             let canvas_h = match layout {
                 1 => (avail - dock_h).max(220.0),
                 2 => strip_h + 16.0,
-                _ => chain_h.min(canvas_max) + 44.0 + hdr_extra,
+                _ => chain_h.min(canvas_max) + 18.0 + hdr_extra,
             };
             egui::TopBottomPanel::top("studio-canvas")
                 .resizable(false)
@@ -1757,10 +1758,10 @@ impl App {
                         // are below), with the help and restore button at the right of the first row.
                         let row = ui.horizontal_top(|ui| {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                theme::help(ui, "The blocks of the chain, a line per path and lane: tap one to edit its knobs below. Restore brings the chain back.");
                                 if layout_button(ui, "Restore", "Back to the normal layout") {
                                     new_layout = Some(0);
                                 }
-                                theme::help(ui, "The blocks of the chain, a line per path and lane: tap one to edit its knobs below. Restore brings the chain back.");
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                                     self.editor(ui, i, 4);
                                 });
@@ -1773,35 +1774,39 @@ impl App {
                         }
                         return;
                     }
-                    let header = ui.horizontal(|ui| {
-                        if let Some(n) = editors::current_note(ui.ctx()) {
+                    if let Some(n) = editors::current_note(ui.ctx()) {
+                        let header = ui.horizontal(|ui| {
                             ui.label(RichText::new(n).color(orange()));
-                            ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                        });
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                        let h = header.response.rect.height();
+                        if (h - hdr_h).abs() > 1.0 {
+                            ui.data_mut(|d| d.insert_temp(hdr_id, h));
+                            ui.ctx().request_repaint();
                         }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            theme::help(
-                                ui,
-                                "Click the line between two effects to split there or add an effect, FX loop, send or return.
+                    }
+                    let top = ui.cursor().min.y;
+                    let right = ui.max_rect().right();
+                    let out = egui::ScrollArea::vertical().id_salt("studio-canvas").auto_shrink([false, false]).show(ui, |ui| {
+                        self.editor(ui, i, 1);
+                    });
+                    // Over the chain's top right, where only the first path's title is on the other side.
+                    let corner = egui::Rect::from_min_max(egui::pos2(right - 220.0, top), egui::pos2(right - 12.0, top + 30.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(corner).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                        theme::help(
+                            ui,
+                            "Click the line between two effects to split there or add an effect, FX loop, send or return.
 Click an effect to edit it; click its light or press Space to switch it on or off.
 Enter changes the selected effect, Delete removes it, the arrow keys pick the next one.
 Drag an effect to move it; right-click for more.",
-                            );
-                            if layout == 0 {
-                                if layout_button(ui, "Maximize", "Give the chain the whole page") {
-                                    new_layout = Some(1);
-                                }
-                            } else if layout_button(ui, "Restore", "Back to the normal layout") {
-                                new_layout = Some(0);
+                        );
+                        if layout == 0 {
+                            if layout_button(ui, "Maximize", "Give the chain the whole page") {
+                                new_layout = Some(1);
                             }
-                        });
-                    });
-                    let h = header.response.rect.height();
-                    if (h - hdr_h).abs() > 1.0 {
-                        ui.data_mut(|d| d.insert_temp(hdr_id, h));
-                        ui.ctx().request_repaint();
-                    }
-                    let out = egui::ScrollArea::vertical().id_salt("studio-canvas").auto_shrink([false, false]).show(ui, |ui| {
-                        self.editor(ui, i, 1);
+                        } else if layout_button(ui, "Restore", "Back to the normal layout") {
+                            new_layout = Some(0);
+                        }
                     });
                     let h = out.content_size.y;
                     if (h - chain_h).abs() > 1.0 {
@@ -1823,15 +1828,15 @@ Drag an effect to move it; right-click for more.",
                         if let Some(t) = theme::segmented(ui, &["Block", "Controllers"], tab) {
                             tab = t;
                         }
-                        theme::help(
-                            ui,
-                            if tab == 0 {
-                                "Block: the knobs of the effect picked in the chain."
-                            } else {
-                                "Controllers: what footswitches, expression pedals, snapshots and MIDI change in this preset."
-                            },
-                        );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            theme::help(
+                                ui,
+                                if tab == 0 {
+                                    "Block: the knobs of the effect picked in the chain."
+                                } else {
+                                    "Controllers: what footswitches, expression pedals, snapshots and MIDI change in this preset."
+                                },
+                            );
                             if layout == 0 {
                                 if layout_button(ui, "Maximize", "Give the knobs the whole page") {
                                     new_layout = Some(2);
@@ -1927,7 +1932,7 @@ Drag an effect to move it; right-click for more.",
                         doc.dirty = true;
                     }
                     match origin {
-                        Origin::Live { index, .. } => theme::pill(ui, &format!("LIVE · {}", slot_label((*index).max(0) as usize)), good()),
+                        Origin::Live { .. } => {}
                         Origin::Slot { index, .. } => {
                             theme::pill(ui, &format!("from pedal · {}", slot_label((*index).max(0) as usize)), accent())
                         }
@@ -2555,19 +2560,10 @@ fn focus_if_asked(ui: &egui::Ui, r: &egui::Response, len: usize) {
 
 /// A sidebar section: a card under a small capital heading.
 fn side_section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.add_space(4.0);
-    ui.label(RichText::new(title).small().strong().color(muted()));
-    ui.add_space(4.0);
-    let r = egui::Frame::new()
-        .fill(card_bg())
-        .corner_radius(CornerRadius::same(8))
-        .stroke(Stroke::new(1.0_f32, line()))
-        .inner_margin(egui::Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
-        .inner;
+    ui.add_space(2.0);
+    ui.label(RichText::new(title).strong());
+    ui.add_space(6.0);
+    let r = add(ui);
     ui.add_space(6.0);
     r
 }
