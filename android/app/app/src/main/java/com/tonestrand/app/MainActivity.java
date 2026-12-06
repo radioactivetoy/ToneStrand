@@ -40,6 +40,9 @@ public class MainActivity extends GameActivity {
     private static final int PERMISSION_CODE = 7001;
     private static final int FIRST_CODE = 100;
     private static final int LAST_CODE = 60000;
+    /** Same as the core limit for an IR / NAM file. */
+    private static final long MAX_FILE_BYTES = 64L * 1024 * 1024;
+    private static final long MAX_BACKUP_BYTES = 256L * 1024 * 1024;
 
     private static final class Req {
         final long id;
@@ -123,7 +126,14 @@ public class MainActivity extends GameActivity {
             try {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
+                if (mimeTypes != null && mimeTypes.length == 1 && mimeTypes[0] != null && !mimeTypes[0].isEmpty()) {
+                    intent.setType(mimeTypes[0]);
+                } else {
+                    intent.setType("*/*");
+                    if (mimeTypes != null && mimeTypes.length > 1) {
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+                    }
+                }
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
                 startForResult(intent, new Req(id, false));
             } catch (Throwable e) {
@@ -164,14 +174,52 @@ public class MainActivity extends GameActivity {
             if (!temp.isFile() || !temp.canRead()) {
                 error = "The file to save is missing";
             } else {
-                try (InputStream in = new FileInputStream(temp);
-                     OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
-                    if (out == null) {
-                        throw new IOException("Cannot open the file");
+                // Opening with "wt" empties the target at once. Keep the old contents aside first, and put
+                // them back if the write fails or comes out short, so a failed save never leaves the
+                // user's file empty or cut off.
+                File backup = null;
+                if (existed) {
+                    backup = new File(getCacheDir(), "save-old-" + id);
+                    try (InputStream old = getContentResolver().openInputStream(target);
+                         OutputStream os = new FileOutputStream(backup)) {
+                        if (old == null) {
+                            throw new IOException("Cannot read the file to replace");
+                        }
+                        copy(old, os, MAX_BACKUP_BYTES);
+                    } catch (Throwable e) {
+                        error = "Not saved: the existing file could not be kept safe (" + e.getMessage() + ")";
                     }
-                    copy(in, out);
-                } catch (Throwable e) {
-                    error = String.valueOf(e.getMessage());
+                }
+                if (error == null) {
+                    try (InputStream in = new FileInputStream(temp);
+                         OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+                        if (out == null) {
+                            throw new IOException("Cannot open the file");
+                        }
+                        copy(in, out, Long.MAX_VALUE);
+                    } catch (Throwable e) {
+                        error = String.valueOf(e.getMessage());
+                    }
+                    if (error == null) {
+                        long written = sizeOf(target);
+                        if (written >= 0 && written != temp.length()) {
+                            error = "The saved file has the wrong size";
+                        }
+                    }
+                    if (error != null && backup != null && backup.isFile()) {
+                        try (InputStream in = new FileInputStream(backup);
+                             OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+                            if (out != null) {
+                                copy(in, out, Long.MAX_VALUE);
+                            }
+                        } catch (Throwable e) {
+                            error = error + " (and the old contents could not be put back: " + e.getMessage() + ")";
+                        }
+                    }
+                }
+                if (backup != null && error == null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    backup.delete();
                 }
             }
             deleteRecursively(temp.getParentFile(), true);
@@ -267,7 +315,7 @@ public class MainActivity extends GameActivity {
                     if (in == null) {
                         throw new IOException("Cannot open " + name);
                     }
-                    copy(in, os);
+                    copy(in, os, limitFor(name));
                 }
                 paths.add(out.getAbsolutePath());
             }
@@ -340,10 +388,21 @@ public class MainActivity extends GameActivity {
         return candidate;
     }
 
-    private static void copy(InputStream in, OutputStream out) throws IOException {
+    /** Most a picked file may be: backups and setlists are bigger than a single IR or NAM capture. */
+    private static long limitFor(String name) {
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        return (n.endsWith(".hxb") || n.endsWith(".zip") || n.endsWith(".hxs")) ? MAX_BACKUP_BYTES : MAX_FILE_BYTES;
+    }
+
+    private static void copy(InputStream in, OutputStream out, long limit) throws IOException {
         byte[] buf = new byte[64 * 1024];
+        long total = 0;
         int n;
         while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > limit) {
+                throw new IOException("The file is too big (the limit is " + (limit / (1024 * 1024)) + " MB)");
+            }
             out.write(buf, 0, n);
         }
         out.flush();

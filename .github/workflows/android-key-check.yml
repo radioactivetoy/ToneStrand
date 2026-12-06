@@ -40,7 +40,7 @@ jobs:
             exit 1
           fi
           echo "keystore file size: $(stat -c %s "$F") bytes"
-          if ! LIST=$(keytool -list -keystore "$F" -storepass "$KEYSTORE_PASSWORD" 2>&1); then
+          if ! LIST=$(keytool -list -keystore "$F" -storepass:env KEYSTORE_PASSWORD 2>&1); then
             echo "RESULT: the keystore opens only with the right password, and ANDROID_KEYSTORE_PASSWORD is NOT it (or the file is damaged)."
             echo "keytool said (no secrets in it):"
             echo "$LIST" | sed 's/^/  /' | head -5
@@ -68,7 +68,7 @@ jobs:
           fi
           cd "$RUNNER_TEMP"
           printf x > f.txt && jar cf dummy.jar f.txt
-          if jarsigner -keystore "$F" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" -sigalg SHA256withRSA -digestalg SHA-256 dummy.jar "$REAL" >/dev/null 2>&1; then
+          if jarsigner -keystore "$F" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 dummy.jar "$REAL" >/dev/null 2>&1; then
             echo "key password: OK"
             echo "RESULT: all four secrets fit together. Signing should work."
           else

@@ -1,3 +1,5 @@
+> Historical: written for 0.2.0 and out of date; kept for reference only. See docs/REVIEW-2026-12.md for the current state.
+
 # Code review — ToneStrand 0.2.0 (2026-11-16)
 
 Scope: the whole crate (~20k lines of Rust in `src/`), docs, build setup and assets.

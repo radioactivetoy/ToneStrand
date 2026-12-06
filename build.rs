@@ -11,6 +11,9 @@ fn main() {
             rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.to_ascii_lowercase().ends_with(".png")).collect()
         })
         .unwrap_or_default();
+    if names.is_empty() {
+        println!("cargo:warning=no model photos found in {} (or the folder is missing): the program is built without them", dir.display());
+    }
     #[cfg(windows)]
     {
         println!("cargo:rerun-if-changed=assets/logos/tonestrand.ico");

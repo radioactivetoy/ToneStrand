@@ -113,7 +113,7 @@ What the emulator reports (one debug-level line at start-up in `android/src/lib.
 4. Settings > Display > Light, screenshot again: top bar (1500,60) within 3 of #f6f7fa, background (1900,600) within 3 of #eceef3.
 5. If off, try in this order, stopping at the first that fixes it:
    a. In `android/src/lib.rs`, before painting, turn `FRAMEBUFFER_SRGB` (0x8DB9) off through `frame.gl()` when the extension list has `GL_EXT_sRGB_write_control` (the start-up log line shows whether it does).
-   b. A vendored eframe under `android/vendor/eframe`, changed only to ask for a plain (non-sRGB) window surface, wired through `[patch.crates-io]` in `android/Cargo.toml`. Never touch the root `Cargo.toml`.
+   b. A vendored eframe (not there yet: `vendor/` at the repository root holds only `webbrowser` and `autocfg`), copied to `vendor/eframe`, changed only to ask for a plain (non-sRGB) window surface, and added to the existing `[patch.crates-io]` in `android/Cargo.toml`. Never touch the root `Cargo.toml`.
    c. eframe's `wgpu` renderer, for the Android build only.
 
 ## Releasing the Android app

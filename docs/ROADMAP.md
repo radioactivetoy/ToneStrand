@@ -1,3 +1,5 @@
+> Historical: written after 1.0.0-beta.3 and out of date; kept for reference only.
+
 # Roadmap
 
 What is left after 1.0.0-beta.3, in the order I would do it. "Needs a unit" means it cannot be finished without

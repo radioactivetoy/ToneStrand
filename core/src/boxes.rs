@@ -151,9 +151,22 @@ pub enum PairPoll {
     Closed,
 }
 
+/// Escapes everything but unreserved characters (RFC 3986) so a value is safe in a query string.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// `GET /api/pair?nonce=...`: has the BOOT button been pressed yet?
 pub fn pair_poll(host: &str, nonce: &str) -> Result<PairPoll, String> {
-    let r = agent().get(&format!("http://{}/api/pair?nonce={nonce}", url_host(host))).call();
+    let r = agent().get(&format!("http://{}/api/pair?nonce={}", url_host(host), percent_encode(nonce))).call();
     let (code, v) = read_json(r)?;
     if code == 403 {
         return Err("the box rejected the pairing request".into());
@@ -217,6 +230,13 @@ fn lookup_pass(tx: &Sender<BoxInfo>) -> bool {
 
 #[cfg(test)]
 mod url_tests {
+    #[test]
+    fn query_values_are_escaped() {
+        use super::percent_encode;
+        assert_eq!(percent_encode("aZ09-_.~"), "aZ09-_.~");
+        assert_eq!(percent_encode("a b&c=d#e/é"), "a%20b%26c%3Dd%23e%2F%C3%A9");
+    }
+
     #[test]
     fn ipv6_hosts_get_brackets() {
         use super::url_host;

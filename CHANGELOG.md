@@ -7,6 +7,8 @@
 - Following the unit on a Helix (issue #9): the tempo (a Helix sends it under another number), the block picked on the unit's screen, and a block added or removed on the unit (the preset is read again). Not yet checked on a Helix.
 
 ### Fixed
+- **Android: saving over an existing file no longer risks emptying it.** The old contents are kept aside and put back if the write fails or comes out the wrong size. The picker now honours the requested file type, and a picked file over 64 MB (256 MB for backups) is refused with a clear message instead of filling the app's storage.
+- The pairing code for a ToneStrand Box is escaped before it is sent in the address.
 - **The live tab behaves after a reconnect or a close.** Copies of the preset marked "(offline)" from an earlier link are replaced by the new live tab (unless they have unsaved changes) instead of piling up, a live tab you closed and the follow brings back no longer takes the focus, and a failed edit or an unrelated error no longer throws off which copy of the preset is shown.
 - **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
 - **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.

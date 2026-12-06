@@ -57,7 +57,7 @@ jobs:
             echo "### Install"
             echo "- **ToneStrand-Setup-$VERSION.exe**: installer (current user, no administrator rights)."
             echo "- **ToneStrand-$VERSION-windows.zip**: portable, just unzip and run."
-            echo "- Needs Line 6's HX Edit installed on the same computer."
+            echo "- HX Edit is optional: ToneStrand has a built-in effects list and uses HX Edit's own files when it is installed."
             echo "- Windows SmartScreen may warn because the program is not code-signed: choose More info, then Run anyway."
           } >> notes.md
 
