@@ -572,7 +572,12 @@ pub fn device_defaults(id: i64) -> Vec<i64> {
 /// A command type's `.hlx` field names in the pedal's argument order (`@channel`, `@cc`, ...), for the
 /// kind of trigger it sits on.
 pub fn hlx_arg_keys(kind: SlotKind, id: i64) -> Vec<&'static str> {
-    specs_for(kind, crate::nam::unit(), 3)
+    hlx_arg_keys_for(crate::nam::unit(), kind, id)
+}
+
+/// `hlx_arg_keys` for a given unit (a document's own, not the one the app is set up for).
+pub fn hlx_arg_keys_for(device: i64, kind: SlotKind, id: i64) -> Vec<&'static str> {
+    specs_for(kind, device, 3)
         .into_iter()
         .find(|s| s.id == id)
         .map(|s| {

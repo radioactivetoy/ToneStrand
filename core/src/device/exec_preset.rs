@@ -1,0 +1,151 @@
+use std::path::PathBuf;
+
+use super::*;
+use crate::session::{Session, PRESET_NAME_MAX};
+
+/// Commands on whole presets: reading, writing, moving and naming slots (and the self-test, which writes a slot).
+pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last_index: &mut i64, cmd: Cmd) -> Result<(), String> {
+    match cmd {
+        Cmd::Refresh => {
+            refresh(s, send)?;
+        }
+        Cmd::Presets(sl) => {
+            let p = s.presets(sl).map_err(|e| e.to_string())?;
+            send(Event::Presets(sl, p));
+        }
+        Cmd::Select(sl, idx) => {
+            send(Event::Busy("Loading preset...".into()));
+            s.select_preset(sl, idx).map_err(|e| e.to_string())?;
+            *last_index = read_live(s, send)?;
+            send(Event::Done("Preset loaded".into()));
+        }
+        Cmd::FetchSlot { setlist: sl, index, purpose } => {
+            send(Event::Busy("Reading preset from the pedal...".into()));
+            let blob = s.fetch_slot(sl, index).map_err(|e| e.to_string())?;
+            send(Event::Document { setlist: sl, index, live: false, purpose, blob });
+            send(Event::Done("Preset read".into()));
+        }
+        Cmd::WriteSlot { setlist: sl, index, name, doc, backup } => write_slot(s, send, last_index, sl, index, name, doc, backup)?,
+        Cmd::SlotOp { setlist: sl, from, to, op, backup } => {
+            slot_op(s, send, sl, from, to, op, &backup)?;
+            let p = s.presets(sl).map_err(|e| e.to_string())?;
+            send(Event::Presets(sl, p));
+        }
+        Cmd::Rename { setlist: sl, index, name } => {
+            s.rename_slot(sl, index, &name).map_err(|e| e.to_string())?;
+            note_name(send, &name, PRESET_NAME_MAX);
+            let p = s.presets(sl).map_err(|e| e.to_string())?;
+            send(Event::Presets(sl, p));
+            send(Event::Done(format!("Renamed to \"{name}\"")));
+        }
+        Cmd::Clear { setlist: sl, index } => {
+            s.clear_slot(sl, index).map_err(|e| e.to_string())?;
+            let p = s.presets(sl).map_err(|e| e.to_string())?;
+            send(Event::Presets(sl, p));
+            send(Event::Done("Slot cleared".into()));
+        }
+        Cmd::SaveCurrent { setlist: sl, index, name } => {
+            send(Event::Busy("Saving on the pedal...".into()));
+            s.save_current(sl, index, &name).map_err(|e| e.to_string())?;
+            note_name(send, &name, PRESET_NAME_MAX);
+            let p = s.presets(sl).map_err(|e| e.to_string())?;
+            send(Event::Presets(sl, p));
+            send(Event::Done(format!("Saved \"{name}\" on the pedal")));
+        }
+        Cmd::WriteHlx { setlist: sl, index, name, json, cat, backup } => {
+            write_hlx(s, send, last_index, sl, index, name, json, cat, backup)?
+        }
+        Cmd::SelfTest(plan) => self_test(s, send, plan),
+        _ => unreachable!("`execute` sends only this group's commands here"),
+    }
+    Ok(())
+}
+
+/// Write a document into a slot after backing the slot up, then check it reads back the same.
+#[allow(clippy::too_many_arguments)]
+fn write_slot(
+    s: &mut Session,
+    send: &dyn Fn(Event),
+    last_index: &mut i64,
+    sl: i64,
+    index: i64,
+    name: String,
+    doc: Vec<u8>,
+    backup: PathBuf,
+) -> Result<(), String> {
+    // A document for another unit has other paths and slots: the pedal's own loaded
+    // preset shows the shape this one has to have.
+    // Fails closed: if either can't be read, nothing is written.
+    let now = loaded_preset(s)?;
+    check_doc_layout(&now, &name, index, &doc)?;
+    send(Event::Busy("Backing up the slot...".into()));
+    if let Some(note) = backup_slot(s, &backup, sl, index)? {
+        send(Event::Info(note));
+    }
+    send(Event::Busy("Writing preset to the pedal...".into()));
+    let sent = s.write_slot(sl, index, &name, doc).map_err(|e| e.to_string())?;
+    note_name(send, &name, PRESET_NAME_MAX);
+    let same = reads_back_same(s, sl, index, &sent)?;
+    follow_write(s, send, sl, index, last_index);
+    let p = s.presets(sl).map_err(|e| e.to_string())?;
+    send(Event::Presets(sl, p));
+    if same {
+        send(Event::Done(format!("Wrote \"{name}\" to the pedal (read back the same)")));
+    } else {
+        send(Event::Error(format!("Wrote \"{name}\", but it reads back different from what was sent: check it on the pedal")));
+    }
+    Ok(())
+}
+
+/// Convert a `.hlx` preset with the loaded preset as the template, then write it like `write_slot`.
+#[allow(clippy::too_many_arguments)]
+fn write_hlx(
+    s: &mut Session,
+    send: &dyn Fn(Event),
+    last_index: &mut i64,
+    sl: i64,
+    index: i64,
+    name: String,
+    json: serde_json::Value,
+    cat: std::sync::Arc<crate::catalog::Catalog>,
+    backup: PathBuf,
+) -> Result<(), String> {
+    send(Event::Busy("Converting the .hlx preset...".into()));
+    let template = s.read_current().map_err(|e| e.to_string())?;
+    let template = crate::devpreset::DevicePreset::parse(&template)?;
+    let (doc, notes) = crate::devpreset::DevicePreset::from_hlx(&template, &json, &cat).map_err(|e| format!("Can't convert it: {e}"))?;
+    let bytes = doc.encode_checked()?;
+    send(Event::Busy("Backing up the slot...".into()));
+    if let Some(note) = backup_slot(s, &backup, sl, index)? {
+        send(Event::Info(note));
+    }
+    send(Event::Busy("Writing preset to the pedal...".into()));
+    let sent = s.write_slot(sl, index, &name, bytes).map_err(|e| e.to_string())?;
+    note_name(send, &name, PRESET_NAME_MAX);
+    let same = reads_back_same(s, sl, index, &sent)?;
+    follow_write(s, send, sl, index, last_index);
+    for n in notes {
+        send(Event::Info(n));
+    }
+    let p = s.presets(sl).map_err(|e| e.to_string())?;
+    send(Event::Presets(sl, p));
+    if same {
+        send(Event::Done(format!("Wrote \"{name}\" to the pedal (converted from .hlx; read back the same)")));
+    } else {
+        send(Event::Error(format!("Wrote \"{name}\", but it reads back different from what was sent: check it on the pedal")));
+    }
+    Ok(())
+}
+
+/// Run the self-test, then show the slots and IRs as it left them.
+fn self_test(s: &mut Session, send: &dyn Fn(Event), plan: crate::selftest::Plan) {
+    let sl = plan.setlist;
+    crate::selftest::run(s, plan, send);
+    if let Ok(p) = s.presets(sl) {
+        send(Event::Presets(sl, p));
+    }
+    if let Ok(l) = s.list_irs() {
+        send(Event::Irs(l));
+    }
+    send(Event::Done("Self-test finished".into()));
+}

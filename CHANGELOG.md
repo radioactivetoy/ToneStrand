@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Following the unit on a Helix (issue #9): the tempo (a Helix sends it under another number), the block picked on the unit's screen, and a block added or removed on the unit (the preset is read again). Not yet checked on a Helix.
+
+### Fixed
+- **The live tab behaves after a reconnect or a close.** Copies of the preset marked "(offline)" from an earlier link are replaced by the new live tab (unless they have unsaved changes) instead of piling up, a live tab you closed and the follow brings back no longer takes the focus, and a failed edit or an unrelated error no longer throws off which copy of the preset is shown.
+- **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
+- **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.
+- **Moving a block to another footswitch keeps its LED colour, label and momentary setting.**
+- `--send-hlx` reads a .hlx that starts with a byte-order mark.
+- **Following the unit is harder to knock off course.** A change on the unit that arrives just after something this app sent is read a moment later instead of being dropped; knob and footswitch messages are held while the chain is about to be read again; picking the same preset again on the unit (to drop edits) is noticed; the live tab takes the pedal's own preset name.
+- **A block taken out of a preset leaves its footswitch, knob controllers and snapshot settings behind no more.** In a .hlx the next effect added reused them; on a pedal preset a block moved along the chain left its assignments on the old slot, and a block taken out left them for the next one.
+- **"Write back" and "Send to pedal" check the preset before sending it**, and "Write back" no longer marks the tab saved before the pedal has it (cancelling or a failed write used to lose the changes without a warning).
+- **The pedal link no longer loses a message that arrives together with a reply**, and the pauses before a write really wait.
+- **Following the unit:** a change on the unit that came right after a snapshot pick or one of ToneStrand's own edits is read a moment later instead of being skipped, a footswitch press no longer makes a needless re-read, and a preset that was switched while it was being read is read again.
+- **The self-test refuses to start when the pedal doesn't say which preset is loaded**, and never writes over the loaded preset on units that report no setlist.
+- **"Update now" is refused while a preset has unsaved changes**, and only installs from this project's releases over https.
+- A preset opened from a pedal slot no longer replaces a tab of that slot that has unsaved changes (it opens next to it), a live tab that comes back doesn't pull you off a tab you are editing, and unplugging the pedal clears the confirmations and the self-test that were waiting.
+- Typing or reading a value like "Low 3.0" no longer reads it as negative (only "Left" does).
+- **Backups and files are never written over a file that is there.** Backing up into a folder again keeps the earlier copies, two setlists whose names come out the same get folders of their own, and converting NAM captures with the same name no longer replaces one with the other. File names can't be `..` or one of Windows' reserved names (CON, NUL ...), and are cut at 100 characters.
+- A whole-pedal backup folder with two files for one slot restores the first and says the other was left out; a backup file (.hxb) that claims far more data than a backup holds is refused; a WAV with NaN or infinite samples plays as silence, and one over 64 MB is refused.
+- A .hlx converted for another unit asks where to save instead of replacing the original; a library file moved or deleted while open in a tab is followed (or becomes an unsaved copy) instead of coming back on the next save; sending more IR files than free slots no longer puts the extras in slot 1; the self-test can't be started on the slot that has become the loaded preset.
+- **A write to a pedal slot refuses to go ahead when the check can't be made.** If the pedal's loaded preset can't be read, or the document can't be read, nothing is written (before, the unit-shape check was skipped). A slot is only treated as empty when the pedal answers with an empty document; any other odd answer stops the write instead of skipping the backup. A failed read in the middle of a transfer now stops it, so no further piece is sent.
+- **The effect list can no longer put its pick into another preset.** A pick goes to the tab the list was opened for (or is dropped with a note if that tab is gone), and unplugging the pedal closes the list.
+- **A damaged tags file no longer wipes your tags.** It is set aside as `.tonestrand-tags.json.bad` (with a note) before new tags are written, and if that can't be done nothing is written.
+- **Dropping a NAM capture on a folder moves its converted .wav only if the capture itself moved**, and a failed move is reported in the folder list.
+- **The window notices when the link to the pedal has stopped** ("The link to the pedal stopped") instead of sitting on a dead link, and starts reconnecting if that is on.
+- **A knob turned on the unit while you are editing now shows up.** Only the pedal's repeat of a value this window just sent is skipped (the same knob and value); the tempo from the unit is always shown.
+- Selecting IR slots on the pedal no longer keeps slots that are gone after the list is read again.
+- The command-line tools now exit with status 1 when they fail (the messages are unchanged).
+- The ToneStrand Box relay tool (`--box-proxy`) closes a connection that announces an impossible frame size instead of crashing.
+- **Two tabs no longer share the Focus pad's memory** (puck, Revert, Undo): each tab keeps its own, so Revert in one tab can't write values into the other.
+- **Just selecting a block in a .hlx file is no longer an edit.** Bringing the block's values into range and adding the knobs the file lacked used to add an undo step (and a difference from the saved file) without the tab being marked changed; it is now done quietly, with no undo step.
+- **Decimal numbers keep their stored width.** A 64-bit value moved by the Focus pad or typed in a knob cell stays 64-bit (a .hlx no longer shows 0.30000001192092896), and values from the pedal, the pad and the BPM box are stored in the type the pedal document already has (whole numbers stay whole, 32-bit stays 32-bit).
+- **"Save as" no longer marks the tab saved if you changed the preset while the save dialog was open.** The file is written as it was when you pressed Save; the tab keeps its path but stays marked as changed.
+- **A refused Command Center change leaves the preset untouched** (before, a slot the preset did not fully have could be half changed).
+- **EXP 3 on a Helix is read as EXP 3** (the third expression pedal was shown as an unknown controller).
+- A NAM capture whose converted values come out as NaN or infinite is refused instead of making a broken IR.
+- **Writing, renaming, clearing or saving to a preset slot number the pedal does not have (below 0 or above 127) is refused** before anything is sent.
+- A damaged document or backup that announces a huge length is refused cleanly on 32-bit devices; a number above 9.2 quintillion, and the width of an extension value, now come back in the same bytes they were read in.
+- Two saves of the same file at once no longer share a temporary file name.
+
 ## 1.0.0-beta.20 - 2026-12-06
 
 ### Added
@@ -13,6 +57,10 @@
 - **A tidier editor** (GitHub issues 6, 7 and 8). The preset list and the block and controllers panels sit on the page like the effects list, without a card around them. The "?" button is always the last thing in its row. Titles are in sentence case ("Path 1", "Presets"). "LIVE" is no longer shown a second time next to the preset name (the tab says it), and a snapshot still named "SNAPSHOT 3" shows just its number. Maximize sits in line with the first path's title instead of in a row of its own, and the logo is in line with the buttons. The path titles start at the same place and are the size of the other text, and a line separates BPM from the path meters.
 
 ### Fixed
+- **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
+- **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.
+- **Moving a block to another footswitch keeps its LED colour, label and momentary setting.**
+- `--send-hlx` reads a .hlx that starts with a byte-order mark.
 - With many or long snapshot names, the snapshot chips and the BPM and DSP readout move to their own row instead of running off the window.
 - In a narrow window the top bar's pedal name no longer runs into "Unit", and a block's "based on ..." line no longer runs under its buttons.
 
@@ -29,6 +77,10 @@
 - **Settings is rearranged**: categories on the left (General, Display, Editor, Libraries, Pedal, Effects, About), and only the chosen one on the right. In a narrow window the categories are a row above. The settings themselves are unchanged.
 
 ### Fixed
+- **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
+- **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.
+- **Moving a block to another footswitch keeps its LED colour, label and momentary setting.**
+- `--send-hlx` reads a .hlx that starts with a byte-order mark.
 - **Knobs move in fine steps.** The wheel and the arrows change the shown value by one step (1 ms, 1%, 0.1 dB) instead of a fiftieth of the whole range, which was 160 ms on an 8 s delay time. This is so on every effect. Dragging a long range is slower for the same reason, also on the low and high ends of a controller; Page Up and Down still jump a tenth.
 - Adding or changing an effect from the picker can be undone in a preset opened from a file or slot.
 - Changing an effect for a different one no longer leaves the old effect's knob assignments on it; its on/off footswitch stays.
@@ -42,6 +94,10 @@
 - **Focus keeps each snapshot's sound.** On a pedal preset, the knobs the pad moves are put on snapshots, so a click or drag changes the current snapshot only, as in the `.hlx` editor.
 
 ### Fixed
+- **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
+- **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.
+- **Moving a block to another footswitch keeps its LED colour, label and momentary setting.**
+- `--send-hlx` reads a .hlx that starts with a byte-order mark.
 - Focus on a pedal preset: the puck, Revert and Undo belong to one snapshot, so they no longer carry one snapshot's values into another.
 - A knob that is on snapshots or a footswitch, turned in a pedal preset opened from a file or slot, is kept in the current snapshot.
 
@@ -65,6 +121,10 @@
 - **The update notice shows what is new.** "What's new" beside "Update now" lists the changes of the release that is waiting.
 
 ### Fixed
+- **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
+- **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.
+- **Moving a block to another footswitch keeps its LED colour, label and momentary setting.**
+- `--send-hlx` reads a .hlx that starts with a byte-order mark.
 - **Opening an HX Stomp `.hlx` no longer moves its blocks.** A preset with one path showed only one or two of its blocks, stacked on each other, and a parallel preset could have a block pulled from after the merge into the parallel part. Saving such a tab would have written the moved positions. Opening a file now changes nothing.
 - **Sending a `.hlx` to the pedal keeps the split and merge settings.** The split's type (A/B, Crossover, Dynamic) and the split and merge knobs were dropped; the pedal kept what the target preset had.
 
@@ -253,6 +313,10 @@ No changes to the program: this release exists to try the in-app update from bet
   fit a Stomp XL and a Helix Floor. Command line: `--to-hlx`.
 
 ### Fixed
+- **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
+- **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.
+- **Moving a block to another footswitch keeps its LED colour, label and momentary setting.**
+- `--send-hlx` reads a .hlx that starts with a byte-order mark.
 - Several edits sent to the pedal in a row could still show an older copy of the preset for a moment; the choice of which copy to
   show is now one small tested piece, and a Command Center write that falls back to the whole preset no longer
   triggers a refresh for differences the pedal keeps by its own rules.
@@ -276,6 +340,10 @@ No changes to the program: this release exists to try the in-app update from bet
   the pedal), `--dump-loaded`, `--send-hlx`, `--cc-snap`, `--put-slot` (see docs/BUILDING.md).
 
 ### Fixed
+- **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
+- **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.
+- **Moving a block to another footswitch keeps its LED colour, label and momentary setting.**
+- `--send-hlx` reads a .hlx that starts with a byte-order mark.
 - A pedal document's Command Center was read from the first element of each row; the pedal's own rows start with 0
   and keep the type in a separate list, so every command except HX Preset showed as empty. Both are now read and
   written as the pedal does.
@@ -328,6 +396,10 @@ documented layouts and panels and have not been tried on real hardware.
 - A connect prompt in the empty pedal list; a plainer conversion dialog.
 
 ### Fixed
+- **Converting a preset to another unit also carries the knobs on its input, output, split and merge**, and a preset left on a snapshot the new unit doesn't have moves to its last one instead of editing a hidden snapshot. Narrowing a preset to a unit with fewer places can no longer slide lane B left of the split, and a split beyond the unit's last place no longer crashes.
+- **A .hlx sent to a pedal keeps its own current snapshot, its tempo in every snapshot and the controllers on an amp's cab**, and the Command Center and routes follow the pedal preset's own unit.
+- **Moving a block to another footswitch keeps its LED colour, label and momentary setting.**
+- `--send-hlx` reads a .hlx that starts with a byte-order mark.
 - Removing a split no longer puts parallel-lane effects beyond the unit's last place (or deletes them);
   it refuses with a note when the main lane is full.
 - The Send / Return picker follows the unit of the open file, not the connected pedal; a return is only

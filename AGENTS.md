@@ -81,7 +81,7 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 | Want to change | Look at |
 |---|---|
 | Chain drawing, gap menu, keyboard | `chain.rs` |
-| Block panel, knobs, pickers | `editors/mod.rs` (shared widgets, picker), `editors/device.rs` (pedal documents + controllers card), `editors/hlx_file.rs` (.hlx), `editors/studio.rs` (top-bar strips) |
+| Block panel, knobs, pickers | `editors/mod.rs` (shared widgets, picker), `editors/device.rs` + `editors/device/{paths,block}.rs` (pedal documents + controllers card), `editors/hlx_file.rs` + `editors/hlx_file/{paths,panels,block}.rs` (.hlx), `editors/studio.rs` (top-bar strips) |
 | Window layout, tabs, dialogs, saving | `window/mod.rs` |
 | The pinned effects list ("Pin" in the picker) | `window/pinned.rs`, `editors/mod.rs` (`picker_panel`, `can_pin`) |
 | Top bars, status bar, left panel | `window/bars.rs` |

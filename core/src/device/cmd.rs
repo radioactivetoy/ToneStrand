@@ -1,0 +1,321 @@
+use super::*;
+use crate::msgpack::Value;
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub enum Target {
+    Usb { pid: u16 },
+    Box { host: String, token: String, label: String },
+}
+
+pub enum Cmd {
+    Refresh,
+    Presets(i64),
+    Select(i64, i64),
+    FetchSlot {
+        setlist: i64,
+        index: i64,
+        purpose: Purpose,
+    },
+    /// `backup`: the folder the slot is kept in before it is written over.
+    WriteSlot {
+        setlist: i64,
+        index: i64,
+        name: String,
+        doc: Vec<u8>,
+        backup: PathBuf,
+    },
+    /// Copy, move or swap two preset slots (each slot that changes is backed up first).
+    SlotOp {
+        setlist: i64,
+        from: i64,
+        to: i64,
+        op: SlotOp,
+        backup: PathBuf,
+    },
+    Rename {
+        setlist: i64,
+        index: i64,
+        name: String,
+    },
+    Clear {
+        setlist: i64,
+        index: i64,
+    },
+    SaveCurrent {
+        setlist: i64,
+        index: i64,
+        name: String,
+    },
+    SetParam {
+        block: i64,
+        path: i64,
+        index: i64,
+        value: Value,
+    },
+    /// A value the pedal keeps after the parameters it can address one by one (a single cab's Mic, a delay's Trails): it refuses
+    /// a parameter change for it ("no such block or setting"), so the document is read, changed and written back.
+    SetHidden {
+        block: i64,
+        cab: bool,
+        index: i64,
+        value: Value,
+    },
+    SetEnabled {
+        block: i64,
+        enabled: bool,
+    },
+    SetModel {
+        block: i64,
+        model: i64,
+        paired: Option<i64>,
+    },
+    ReplaceBlock {
+        block: i64,
+        slot: Value,
+    },
+    ClearBlock {
+        block: i64,
+    },
+    AddBlock {
+        block: i64,
+        body: Value,
+    },
+    MoveBlock {
+        from: i64,
+        to: i64,
+    },
+    MoveSplit {
+        block: i64,
+    },
+    MoveJoin {
+        block: i64,
+    },
+    SetRoute {
+        block: i64,
+        input: bool,
+        value: i64,
+    },
+    Snapshot(i64),
+    RenameSnapshot {
+        index: i64,
+        name: String,
+    },
+    /// Change a whole-number preset setting of the loaded preset (guitar impedance 30, guitar pad 134): the
+    /// pedal's current document with that setting changed is written back to its edit buffer (not saved to a slot).
+    SetSetting {
+        field: i64,
+        value: i64,
+    },
+    /// Set a Command Center slot of the loaded preset: the pedal's current document with that slot
+    /// changed is written back to its edit buffer (not saved to a slot).
+    SetCommand {
+        slot: usize,
+        id: i64,
+        args: Vec<i64>,
+    },
+    /// Change a command's values in one snapshot of the loaded preset (the other snapshots keep theirs).
+    SetCommandValues {
+        snapshot: usize,
+        slot: usize,
+        args: Vec<i64>,
+    },
+    /// Make a Command Center footswitch momentary or latching on the loaded preset.
+    SetMomentary {
+        slot: usize,
+        momentary: bool,
+    },
+    /// Make a snapshot of the loaded preset the same as another (the pedal's own copy and paste).
+    CopySnapshot {
+        from: i64,
+        to: i64,
+        /// The destination's name, kept.
+        keep_name: String,
+    },
+    Backup {
+        setlist: i64,
+        count: usize,
+        folder: std::path::PathBuf,
+        names: Vec<String>,
+    },
+    /// Save every setlist's presets and all User IRs into a new folder inside `folder`.
+    FullBackup {
+        folder: std::path::PathBuf,
+    },
+    /// Write a whole-pedal backup back: presets as (setlist, slot, name, document) and IRs as
+    /// (slot, name, audio). Every slot replaced is backed up into `backup` first.
+    RestoreAll {
+        presets: Vec<(i64, i64, String, Vec<u8>)>,
+        irs: Vec<(i64, String, Vec<u8>)>,
+        backup: PathBuf,
+    },
+    /// Read the names of the pedal's User IRs.
+    ListIrs,
+    /// Write IRs into slots: (slot from 0, name, 8,192 bytes of audio).
+    /// `backup`: the folder replaced IRs are kept in first.
+    ImportIrs {
+        items: Vec<(i64, String, Vec<u8>)>,
+        backup: PathBuf,
+    },
+    /// Save IRs from slots as .wav files in a folder: (slot, name).
+    ExportIrs {
+        slots: Vec<(i64, String)>,
+        folder: std::path::PathBuf,
+    },
+    RenameIr {
+        slot: i64,
+        name: String,
+    },
+    DeleteIrs {
+        slots: Vec<i64>,
+        backup: PathBuf,
+    },
+    /// Look at slots' audio to tell IRs from NAM captures: (slot, name).
+    IrKinds(Vec<(i64, String)>),
+    /// Convert a .hlx preset to the pedal's format (using the loaded preset as the
+    /// template) and write it into a slot, then read it back to check.
+    WriteHlx {
+        setlist: i64,
+        index: i64,
+        name: String,
+        json: serde_json::Value,
+        cat: std::sync::Arc<crate::catalog::Catalog>,
+        backup: PathBuf,
+    },
+    /// Live controller and footswitch changes on the loaded preset.
+    AssignController {
+        block: i64,
+        cab: bool,
+        index: i64,
+        controller: i64,
+        cc: i64,
+    },
+    UnassignController {
+        block: i64,
+        cab: bool,
+        index: i64,
+    },
+    /// Put one slot of the loaded preset back as it is in `saved` (an earlier copy of it), through the edit
+    /// buffer: the effect, its knobs, controllers, footswitches and snapshot values.
+    RestoreBlock {
+        saved: Vec<u8>,
+        path: i64,
+        position: usize,
+    },
+    /// Put several knobs of a block on snapshots at once (Focus). The window has made the same change to its
+    /// copy, so no fresh copy is sent back: one would put the knobs back mid-drag.
+    SnapshotKnobs {
+        block: i64,
+        controller: i64,
+        indices: Vec<i64>,
+    },
+    ControllerBound {
+        max: bool,
+        block: i64,
+        cab: bool,
+        index: i64,
+        value: Value,
+    },
+    ControllerCc {
+        block: i64,
+        cab: bool,
+        index: i64,
+        cc: i64,
+    },
+    AssignFootswitch {
+        block: i64,
+        fs: i64,
+    },
+    UnassignFootswitch {
+        block: i64,
+        fs: i64,
+    },
+    /// The hidden Tests page's careful run of every operation.
+    SelfTest(crate::selftest::Plan),
+    Disconnect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Purpose {
+    /// The copy an edit sent from this app brings back (the window counts them, see `RefreshGuard`).
+    Edit,
+    /// A copy nobody asked for with an edit: the unit changed, or the link was picked up again. Always shown.
+    Follow,
+    SaveToFile,
+}
+
+pub enum Event {
+    Connected(String),
+    Failed(String),
+    Disconnected(String),
+    Busy(String),
+    Info(String),
+    Error(String),
+    /// An edit that was to bring a copy of the preset back failed, so none comes.
+    EditFailed,
+    /// The pedal refused a request (sent with the `Error` that says the same, for a message the person can't miss).
+    Refused {
+        code: i64,
+        action: RefusedAction,
+    },
+    Setlists(Vec<String>),
+    Presets(i64, Vec<String>),
+    Current(i64, i64, String),
+    /// A block was switched on or off on the pedal itself: (wire block, on).
+    BlockEnabled(i64, bool),
+    /// A knob was turned on the pedal itself: (wire block, 1 when it is the paired cab's, value index, value).
+    ParamChanged(i64, i64, usize, Value),
+    /// Another snapshot was picked on the pedal itself (0-based).
+    SnapshotPicked(usize),
+    /// The tempo was changed on the pedal itself (BPM).
+    TempoChanged(f64),
+    /// A block was picked on the pedal's own screen (wire block).
+    BlockSelected(i64),
+    Document {
+        setlist: i64,
+        index: i64,
+        live: bool,
+        purpose: Purpose,
+        blob: Option<Vec<u8>>,
+    },
+    Done(String),
+    /// The pedal's User IRs that hold something: (slot from 0, name).
+    Irs(Vec<(i64, String)>),
+    /// Which slots hold NAM captures: (slot, name, is a NAM capture).
+    IrKinds(Vec<(i64, String, bool)>),
+    /// A self-test step: passed (Some(true)), failed (Some(false)) or a note (None).
+    TestStep {
+        name: String,
+        ok: Option<bool>,
+        detail: String,
+    },
+    TestDone {
+        failures: usize,
+    },
+}
+
+impl Cmd {
+    /// Whether the pedal thread answers this command with a fresh copy of the loaded preset. The window
+    /// counts these so that an older copy, still on its way when the next edit is made, doesn't put the
+    /// previous state back on screen.
+    pub fn refreshes_live(&self) -> bool {
+        matches!(
+            self,
+            Cmd::SetModel { .. }
+                | Cmd::ReplaceBlock { .. }
+                | Cmd::AddBlock { .. }
+                | Cmd::MoveBlock { .. }
+                | Cmd::MoveSplit { .. }
+                | Cmd::MoveJoin { .. }
+                | Cmd::ClearBlock { .. }
+                | Cmd::Snapshot(_)
+                | Cmd::SetSetting { .. }
+                | Cmd::RestoreBlock { .. }
+                | Cmd::CopySnapshot { .. }
+                | Cmd::AssignController { .. }
+                | Cmd::UnassignController { .. }
+                | Cmd::AssignFootswitch { .. }
+                | Cmd::UnassignFootswitch { .. }
+        )
+    }
+}

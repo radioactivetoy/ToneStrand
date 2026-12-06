@@ -1,0 +1,395 @@
+//! Controller assignments, footswitch assignments and the knob values snapshots keep for them.
+
+use super::*;
+
+/// One controller assignment of a pedal preset (tone key 4), with the values each
+/// snapshot keeps for it (each snapshot's field 2).
+#[derive(Clone, Debug)]
+pub struct Ctl {
+    /// Controller number (EXP 1 = 1, footswitches from `fs_first`, snapshots, MIDI CC...).
+    pub controller: i64,
+    /// 0 a knob, 1 a global setting, 2 a block's on/off (only knobs are edited here).
+    pub kind: i64,
+    /// The slot's wire number (`20 * path + slot`).
+    pub wire: i64,
+    /// Which knob, in the pedal's order; and whether it's the paired cab's.
+    pub index: usize,
+    pub cab: bool,
+    pub min: Value,
+    pub max: Value,
+    pub cc: i64,
+    pub snapshot_disable: bool,
+    /// The record as read, so fields this app doesn't edit stay as they were.
+    pub(super) raw: Value,
+    /// Per snapshot: (footswitch on, value), when stored.
+    pub snaps: Vec<Option<(bool, Value)>>,
+}
+
+impl Ctl {
+    /// A new knob assignment with no range, CC or snapshot values yet; set those next.
+    pub fn knob(controller: i64, wire: i64, index: usize) -> Ctl {
+        Ctl {
+            controller,
+            kind: 0,
+            wire,
+            index,
+            cab: false,
+            min: Value::Nil,
+            max: Value::Nil,
+            cc: 0,
+            snapshot_disable: false,
+            raw: Value::Nil,
+            snaps: Vec::new(),
+        }
+    }
+}
+
+/// How many knob assignments a preset holds (each snapshot has this many value records).
+const MAX_ASSIGNMENTS: usize = 64;
+
+/// A footswitch record while sorting: (primary flag, kind order, ordinal) and the record.
+pub(super) type FootswitchEntry = ((i64, i64, i64), Vec<(i64, Value)>);
+
+impl DevicePreset {
+    /// Put a knob (not the paired cab's) on snapshots, every snapshot keeping the value it has now, so a change
+    /// made next belongs to the current one alone. False when there is nothing to do: one snapshot only, the
+    /// knob is on a controller already, or the preset has no room for another assignment.
+    pub fn put_on_snapshots(&mut self, wire: i64, index: usize, min: Value, max: Value) -> bool {
+        let snapshots = self.snapshot_names().len();
+        let mut list = self.controllers();
+        let taken = list.iter().any(|c| c.kind == 0 && c.wire == wire && c.index == index && !c.cab);
+        let Some(now) = self.knob_value(wire, index, false) else { return false };
+        if snapshots < 2 || taken || list.len() >= MAX_ASSIGNMENTS {
+            return false;
+        }
+        let fam = crate::snapshots::family_of_device(self.guess_device());
+        let mut new = Ctl::knob(fam.snapshots_ctrl, wire, index);
+        (new.min, new.max, new.cc, new.snaps) = (min, max, 4, vec![Some((false, now)); snapshots]);
+        // The pedal's order: by controller, then slot, then knob.
+        let at = list.iter().position(|c| (c.controller, c.wire, c.index) > (new.controller, wire, index)).unwrap_or(list.len());
+        list.insert(at, new);
+        self.set_controllers(&list);
+        true
+    }
+
+    /// A knob a controller drives also has a value in each snapshot: keep the current one's up to date, so
+    /// switching away and back shows what was set.
+    pub(super) fn keep_in_snapshot(&mut self, path: i64, position: usize, cab: bool, index: usize, value: &Value) {
+        let wire = 20 * path + position as i64;
+        let orders: Vec<i64> = self
+            .controllers_raw()
+            .filter_map(|e| {
+                let inner = e.get(1)?;
+                let target = inner.get(6)?;
+                let int = |v: Option<&Value>| v.and_then(Value::as_i64);
+                let ours = int(inner.get(4)) == Some(0)
+                    && int(inner.get(5)) == Some(wire)
+                    && int(target.get(29)) == Some(index as i64)
+                    && (int(target.get(28)).unwrap_or(0) != 0) == cab
+                    && !matches!(target.get(41), Some(Value::Bool(true)));
+                int(e.get(0)).filter(|_| ours)
+            })
+            .collect();
+        if orders.is_empty() {
+            return;
+        }
+        let cur = self.current_snapshot();
+        let Some(Value::Array(snaps, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) else { return };
+        let Some(Value::Array(records, _)) = snaps.get_mut(cur).and_then(|s| s.get_mut(2)) else { return };
+        for rec in records.iter_mut() {
+            let Value::Array(items, _) = rec else { continue };
+            if !items.get(1).and_then(Value::as_i64).is_some_and(|t| orders.contains(&t)) {
+                continue;
+            }
+            if let Some(v) = items.get_mut(2).filter(|v| **v != Value::Nil) {
+                *v = super::like(v, value.clone());
+            }
+        }
+    }
+
+    /// The records of the controller table (tone key 4).
+    fn controllers_raw(&self) -> impl Iterator<Item = &Value> {
+        self.tone.get(4).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_array).flatten()
+    }
+}
+
+impl DevicePreset {
+    /// Every controller assignment, in the pedal's own order.
+    pub fn controllers(&self) -> Vec<Ctl> {
+        let mut out: Vec<(i64, Ctl)> = Vec::new();
+        let Some(table) = self.tone.get(4).and_then(Value::as_array) else { return Vec::new() };
+        let snap_records: Vec<Vec<Value>> = self
+            .tone
+            .at(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS])
+            .and_then(Value::as_array)
+            .map(|s| s.iter().map(|x| x.get(2).and_then(Value::as_array).cloned().unwrap_or_default()).collect())
+            .unwrap_or_default();
+        for row in table.iter().filter_map(Value::as_array) {
+            for e in row {
+                let (Some(t), Some(inner)) = (e.get(0).and_then(Value::as_i64), e.get(1)) else { continue };
+                let target = inner.get(6);
+                let snaps = snap_records
+                    .iter()
+                    .map(|recs| {
+                        recs.iter()
+                            .filter_map(Value::as_array)
+                            .find(|r| r.get(1).and_then(Value::as_i64) == Some(t))
+                            .map(|r| (matches!(r.first(), Some(Value::Bool(true))), r.get(2).cloned().unwrap_or(Value::Nil)))
+                    })
+                    .collect();
+                out.push((
+                    t,
+                    Ctl {
+                        controller: inner.get(0).and_then(Value::as_i64).unwrap_or(0),
+                        kind: inner.get(4).and_then(Value::as_i64).unwrap_or(0),
+                        wire: inner.get(5).and_then(Value::as_i64).unwrap_or(0),
+                        index: target.and_then(|x| x.get(29)).and_then(Value::as_i64).unwrap_or(0).max(0) as usize,
+                        cab: target.and_then(|x| x.get(28)).and_then(Value::as_i64).unwrap_or(0) != 0,
+                        min: inner.get(2).cloned().unwrap_or(Value::Nil),
+                        max: inner.get(3).cloned().unwrap_or(Value::Nil),
+                        cc: inner.get(1).and_then(Value::as_i64).unwrap_or(4),
+                        snapshot_disable: matches!(inner.get(13), Some(Value::Bool(true))),
+                        raw: inner.clone(),
+                        snaps,
+                    },
+                ));
+            }
+        }
+        out.sort_by_key(|(t, _)| *t);
+        out.into_iter().map(|(_, c)| c).collect()
+    }
+
+    /// Write the controller list back: the table (tone key 4) and each snapshot's values,
+    /// renumbering the assignments in list order.
+    pub fn set_controllers(&mut self, list: &[Ctl]) {
+        let Some(len) = self.tone.get(4).and_then(Value::as_array).map(|a| a.len()) else { return };
+        let fmt = match self.tone.get(4) {
+            Some(Value::Array(_, f)) => *f,
+            _ => crate::msgpack::AUTO,
+        };
+        let mut table: Vec<Value> = vec![Value::Nil; len];
+        for (t, c) in list.iter().enumerate() {
+            let Some(row) = table.get_mut(c.controller.max(0) as usize) else { continue };
+            let mut inner = match &c.raw {
+                Value::Map(..) => c.raw.clone(),
+                _ => Value::map(vec![
+                    (0, Value::int(c.controller)),
+                    (1, Value::int(c.cc)),
+                    (2, c.min.clone()),
+                    (3, c.max.clone()),
+                    (4, Value::int(0)),
+                    (5, Value::int(c.wire)),
+                    (6, Value::map(vec![(28, Value::int(c.cab as i64)), (29, Value::int(c.index as i64)), (41, Value::Bool(false))])),
+                    (7, Value::int(0)),
+                    (13, Value::Bool(c.snapshot_disable)),
+                ]),
+            };
+            for (k, v) in [
+                (0, Value::int(c.controller)),
+                (1, Value::int(c.cc)),
+                (2, c.min.clone()),
+                (3, c.max.clone()),
+                (13, Value::Bool(c.snapshot_disable)),
+            ] {
+                if let Some(slot) = inner.get_mut(k) {
+                    *slot = v;
+                }
+            }
+            let rec = Value::map(vec![(0, Value::int(t as i64)), (1, inner)]);
+            match row {
+                Value::Array(items, _) => items.push(rec),
+                _ => *row = Value::Array(vec![rec], crate::msgpack::AUTO),
+            }
+        }
+        if let Some(slot) = self.tone.get_mut(4) {
+            *slot = Value::Array(table, fmt);
+        }
+        if let Some(Value::Array(snaps, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+            for (s, snap) in snaps.iter_mut().enumerate() {
+                let Some(Value::Array(old, f2)) = snap.get(2).cloned() else { continue };
+                let blank = || Value::Array(vec![Value::Bool(false), Value::int(64), Value::Nil], crate::msgpack::AUTO);
+                let mut recs: Vec<Value> = (0..old.len().max(64)).map(|_| blank()).collect();
+                let mut p = 0;
+                for (t, c) in list.iter().enumerate() {
+                    if c.kind == 2 || p >= recs.len() {
+                        continue;
+                    }
+                    let (on, v) = c.snaps.get(s).cloned().flatten().unwrap_or((false, Value::Nil));
+                    recs[p] = Value::Array(vec![Value::Bool(on), Value::int(t as i64), v], crate::msgpack::AUTO);
+                    p += 1;
+                }
+                if let Some(slot) = snap.get_mut(2) {
+                    *slot = Value::Array(recs, f2);
+                }
+            }
+        }
+    }
+
+    /// Take a slot's knobs off their controllers and footswitches (its on/off assignment stays). For a slot
+    /// that gets another effect: the old one's knob numbers mean nothing there.
+    pub fn drop_knob_controllers(&mut self, wire: i64) {
+        let list = self.controllers();
+        let kept: Vec<Ctl> = list.iter().filter(|c| !(c.kind == 0 && c.wire == wire)).cloned().collect();
+        if kept.len() != list.len() {
+            self.set_controllers(&kept);
+        }
+        let is_knob = |r: &Value| {
+            r.get(11).is_some_and(|i| i.get(0).and_then(Value::as_i64) == Some(2) && i.get(8).and_then(Value::as_i64) == Some(wire))
+        };
+        if let Some(Value::Array(table, _)) = self.tone.at_mut(&[3, 8]) {
+            for sw in table.iter_mut() {
+                if let Value::Array(recs, _) = sw {
+                    if recs.iter().any(is_knob) {
+                        recs.retain(|r| !is_knob(r));
+                        if recs.is_empty() {
+                            *sw = Value::Nil;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Put one slot back as it is in `from`, an earlier copy of this preset: the effect with its knobs, its
+    /// on/off in each snapshot, its knobs' controllers with their snapshot values, and its footswitches.
+    /// Everything else stays as it is now. False when either copy has no such slot.
+    pub fn restore_block(&mut self, from: &DevicePreset, path: i64, position: usize) -> bool {
+        let wire = 20 * path + position as i64;
+        let Some(old) = from.tone.at(&[path, key::SLOTS]).and_then(Value::as_array).and_then(|a| a.get(position)).cloned() else {
+            return false;
+        };
+        let Some(slot) = self.slot_mut(path, position) else { return false };
+        *slot = old;
+        for s in 0..self.snapshot_names().len() {
+            if let Some(on) = from.snapshot_enabled(s, wire.max(0) as usize) {
+                self.set_snapshot_enabled(s, wire.max(0) as usize, on);
+            }
+        }
+        let theirs = |c: &Ctl| c.kind != 1 && c.wire == wire;
+        let now = self.controllers();
+        let then: Vec<Ctl> = from.controllers().into_iter().filter(|c| theirs(c)).collect();
+        if now.iter().any(theirs) || !then.is_empty() {
+            let mut list: Vec<Ctl> = now.into_iter().filter(|c| !theirs(c)).collect();
+            for c in then {
+                let order = (c.controller, c.wire, c.index);
+                let at = list.iter().position(|x| (x.controller, x.wire, x.index) > order).unwrap_or(list.len());
+                list.insert(at, c);
+            }
+            self.set_controllers(&list);
+        }
+        let ours = |r: &Value| r.get(11).and_then(|i| i.get(8)).and_then(Value::as_i64) == Some(wire);
+        let old_switches = from.tone.at(&[3, 8]).and_then(Value::as_array).cloned().unwrap_or_default();
+        if let Some(Value::Array(table, _)) = self.tone.at_mut(&[3, 8]) {
+            for (n, sw) in table.iter_mut().enumerate() {
+                let had: Vec<Value> =
+                    old_switches.get(n).and_then(Value::as_array).into_iter().flatten().filter(|r| ours(r)).cloned().collect();
+                let has: Vec<Value> = sw.as_array().into_iter().flatten().filter(|r| ours(r)).cloned().collect();
+                if had == has {
+                    continue;
+                }
+                let mut recs: Vec<Value> = sw.as_array().into_iter().flatten().filter(|r| !ours(r)).cloned().collect();
+                recs.extend(had);
+                *sw = match (&*sw, recs.is_empty()) {
+                    (_, true) => Value::Nil,
+                    (Value::Array(_, f), false) => Value::Array(recs, *f),
+                    _ => Value::Array(recs, crate::msgpack::AUTO),
+                };
+            }
+        }
+        self.sync_split_active(path);
+        true
+    }
+
+    /// The footswitch (1-based) that switches a slot on and off, if any (tone key 3).
+    pub fn block_footswitch(&self, wire: i64) -> Option<usize> {
+        let table = self.tone.at(&[3, 8])?.as_array()?;
+        table
+            .iter()
+            .position(|sw| {
+                sw.as_array().is_some_and(|recs| {
+                    recs.iter().any(|r| {
+                        r.get(11)
+                            .is_some_and(|i| i.get(0).and_then(Value::as_i64) == Some(1) && i.get(8).and_then(Value::as_i64) == Some(wire))
+                    })
+                })
+            })
+            .map(|i| i + 1)
+    }
+
+    /// Put a slot's on/off on a footswitch (1-based), or take it off (None).
+    pub fn set_block_footswitch(&mut self, wire: i64, fs: Option<usize>, label: &str, enabled: bool) {
+        let Some(Value::Array(table, _)) = self.tone.at_mut(&[3, 8]) else { return };
+        let is_this = |r: &Value| {
+            r.get(11).is_some_and(|i| i.get(0).and_then(Value::as_i64) == Some(1) && i.get(8).and_then(Value::as_i64) == Some(wire))
+        };
+        // The record it had, so a move to another footswitch keeps its LED colour, label and momentary flag.
+        let mut old: Option<Value> = None;
+        for sw in table.iter_mut() {
+            if let Value::Array(recs, _) = sw {
+                if old.is_none() {
+                    old = recs.iter().find(|r| is_this(r)).cloned();
+                }
+                recs.retain(|r| !is_this(r));
+                if recs.is_empty() {
+                    *sw = Value::Nil;
+                }
+            }
+        }
+        if let Some(n) = fs.filter(|n| *n >= 1 && *n <= table.len()) {
+            let label: String = label.chars().filter(|c| (' '..='~').contains(c)).take(16).collect();
+            let rec = if let Some(mut rec) = old {
+                if let Some(inner) = rec.get_mut(11) {
+                    if let Some(v) = inner.get_mut(7) {
+                        *v = Value::Bool(enabled);
+                    }
+                }
+                rec
+            } else {
+                Value::map(vec![
+                    (10, Value::int(0)),
+                    (
+                        11,
+                        Value::map(vec![
+                            (0, Value::int(1)),
+                            (5, Value::str(&format!("{label}\0"))),
+                            (6, Value::int(0)),
+                            (7, Value::Bool(enabled)),
+                            (8, Value::int(wire)),
+                            (2, Value::int(0)),
+                        ]),
+                    ),
+                    (12, Value::Bool(false)),
+                    (13, Value::Bool(false)),
+                    (14, Value::str("\0")),
+                    (15, Value::Bool(false)),
+                    (16, Value::int(0)),
+                ])
+            };
+            let sw = &mut table[n - 1];
+            match sw {
+                Value::Array(recs, _) => recs.push(rec),
+                _ => *sw = Value::Array(vec![rec], crate::msgpack::AUTO),
+            }
+        }
+        // Keep each switch's records numbered in order (field 10).
+        for sw in table.iter_mut() {
+            if let Value::Array(recs, _) = sw {
+                for (i, r) in recs.iter_mut().enumerate() {
+                    if let Some(v) = r.get_mut(10) {
+                        *v = Value::int(i as i64);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The live value of a knob of a slot (for a new snapshot assignment).
+    pub fn knob_value(&self, wire: i64, index: usize, cab: bool) -> Option<Value> {
+        let s = self.slots().into_iter().find(|s| s.wire_block() == wire)?;
+        if cab {
+            self.paired_values(s.path, s.position).get(index).cloned()
+        } else {
+            s.values.get(index).cloned()
+        }
+    }
+}

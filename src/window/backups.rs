@@ -24,6 +24,14 @@ pub(super) struct RestoreState {
 }
 
 /// A slot label such as "01A" back to its zero-based index.
+/// A preset's file name without the slot label it was saved with ("01A Name" gives "Name"); anything else as it is.
+pub(super) fn strip_slot_label(stem: &str) -> &str {
+    match stem.split_once(' ') {
+        Some((a, b)) if parse_slot_label(a).is_some() => b,
+        _ => stem,
+    }
+}
+
 pub(super) fn parse_slot_label(label: &str) -> Option<usize> {
     let b = label.as_bytes();
     if b.len() != 3 || !b[0].is_ascii_digit() || !b[1].is_ascii_digit() {

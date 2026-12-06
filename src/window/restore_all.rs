@@ -69,6 +69,16 @@ pub(super) fn scan_full_backup(folder: &Path, setlists: &[String]) -> (Vec<FullP
             }
         }
     }
+    // Two files for one slot would be written one after the other, the later replacing the first: only the first
+    // is kept, and the rest are said to be left out.
+    let mut seen = std::collections::HashSet::new();
+    presets.retain(|p| {
+        let first = seen.insert((p.setlist, p.slot));
+        if !first {
+            problems.push(format!("{}: another file already fills this slot; left out", p.path.display()));
+        }
+        first
+    });
     (presets, irs, problems)
 }
 

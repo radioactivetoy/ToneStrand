@@ -348,6 +348,11 @@ fn silence(w: &[f64]) -> (Vec<f32>, Vec<Vec<f32>>) {
     (hs, xs)
 }
 
+/// Whether every word fits a User IR: a finite number below the limit (NaN fails every comparison, so it is checked on its own).
+fn fits_ir(words: &[f64]) -> bool {
+    words.iter().all(|v| v.is_finite() && v.abs() < IR_LIMIT)
+}
+
 fn level_word(dbu: Option<f64>) -> Result<f64, String> {
     let Some(dbu) = dbu else { return Ok(0.0) };
     let g = 10f64.powf(-dbu / 20.0) as f32 as f64;
@@ -411,7 +416,7 @@ pub fn convert(text: &str, opts: Options) -> Result<Converted, String> {
     let lw = loud_word(loud);
     let mut out: Vec<f64> = vec![0.5, -0.5, C as f64, div, N_WEIGHTS as f64 / 1024.0, level_word(dbu)?, lw, 0.0];
     out.extend(stream.iter().map(|v| v / div));
-    if out.len() >= IR_SAMPLES || out.iter().any(|v| v.abs() >= IR_LIMIT) {
+    if out.len() >= IR_SAMPLES || !fits_ir(&out) {
         return Err("its values don't fit in a User IR".into());
     }
     let mut samples: Vec<f32> = out.iter().map(|&v| v as f32).collect();
@@ -452,7 +457,8 @@ pub fn convert_file(src: &Path, out_dir: &Path, opts: Options) -> Result<String,
     let text = std::fs::read_to_string(src).map_err(|e| format!("can't read it ({e})"))?;
     let c = convert(&text, opts)?;
     let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("capture");
-    let out = out_dir.join(format!("{stem} NAM.wav"));
+    // Never over a file that is there (another capture of the same name, or an IR with this name).
+    let out = crate::files::unique_path(out_dir, &format!("{stem} NAM.wav"));
     crate::files::write_atomic(&out, &wav_bytes(&c.samples)).map_err(|e| format!("can't write {} ({e})", out.display()))?;
     let mut notes = Vec::new();
     match c.input_level_dbu {
@@ -479,6 +485,16 @@ pub fn convert_file(src: &Path, out_dir: &Path, opts: Options) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_finite_words_below_the_limit_fit_a_user_ir() {
+        assert!(fits_ir(&[0.5, -15.0, 0.0]));
+        assert!(!fits_ir(&[0.5, f64::NAN]));
+        assert!(!fits_ir(&[f64::INFINITY]));
+        assert!(!fits_ir(&[f64::NEG_INFINITY]));
+        assert!(!fits_ir(&[IR_LIMIT]));
+        assert!(!fits_ir(&[-16.0]));
+    }
 
     /// A made-up A2 Lite capture with the right shape.
     fn fake_nam(level: Option<f64>, loud: Option<f64>) -> String {

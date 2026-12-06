@@ -24,6 +24,9 @@ fn u32le(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
+/// The largest WAV file read for an IR.
+const MAX_WAV: u64 = 64 * 1024 * 1024;
+
 /// A name the pedal can show: printable ASCII, at most 26 characters.
 pub fn clean_name(s: &str) -> String {
     let t: String = s.chars().map(|c| if (' '..='~').contains(&c) { c } else { ' ' }).collect();
@@ -52,7 +55,7 @@ pub fn wav_to_audio(b: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
         } else if id == b"data" {
             data = Some((body, size.min(b.len().saturating_sub(body))));
         }
-        at = body + size + (size & 1);
+        at = body.saturating_add(size).saturating_add(size & 1);
     }
     let (format, channels, rate, align, bits) = fmt.ok_or("it has no format chunk")?;
     let (start, size) = data.filter(|d| d.1 > 0).ok_or("it has no audio in it")?;
@@ -75,13 +78,19 @@ pub fn wav_to_audio(b: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
     }
     let sample = |i: usize, c: usize| -> f64 {
         let p = start + i * frame + c * width;
-        match (float, bits) {
+        // A float file can hold NaN or infinity: those play as silence, not as a burst.
+        let v = match (float, bits) {
             (true, 32) => f32::from_le_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]]) as f64,
             (true, _) => f64::from_le_bytes(b[p..p + 8].try_into().unwrap_or([0; 8])),
             (false, 8) => (b[p] as f64 - 128.0 + 0.5) / 127.5,
             (false, 16) => (i16::from_le_bytes([b[p], b[p + 1]]) as f64 + 0.5) / 32767.5,
             (false, 24) => ((((b[p + 2] as i8 as i32) << 16) | ((b[p + 1] as i32) << 8) | b[p] as i32) as f64 + 0.5) / 8_388_607.5,
             (false, _) => (i32::from_le_bytes([b[p], b[p + 1], b[p + 2], b[p + 3]]) as f64 + 0.5) / 2_147_483_647.5,
+        };
+        if v.is_finite() {
+            v
+        } else {
+            0.0
         }
     };
     let mut notes = Vec::new();
@@ -158,6 +167,9 @@ pub fn load_file(path: &Path, nam_opts: crate::nam::Options) -> Result<Loaded, S
         let mut notes = vec!["NAM capture converted for the NAM A2 Lite block".to_owned()];
         notes.extend(c.warnings);
         return Ok(Loaded { audio, name: clean_name(stem), notes });
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_WAV) {
+        return Err("it is far larger than an impulse response (over 64 MB)".into());
     }
     let bytes = std::fs::read(path).map_err(|e| format!("can't read it ({e})"))?;
     let (audio, notes) = wav_to_audio(&bytes)?;

@@ -114,19 +114,27 @@ pub fn convert(doc: &mut Value, target: i64, cat: Option<&Catalog>) -> Result<Ve
 
     // Knob controllers: the numbers differ per unit, so each is renumbered.
     let mut renumber = Vec::new();
-    for b in hlx::blocks(&work) {
-        let Some(knobs) = work.pointer(&format!("/data/tone/controller/{}/{}", b.dsp, b.key)).and_then(Value::as_object) else { continue };
+    // Every section that can carry one: blocks, and also input, output, split and join.
+    let mut owners: Vec<(String, String)> = Vec::new();
+    for dsp in hlx::dsps(&work) {
+        if let Some(sections) = work.pointer(&format!("/data/tone/controller/{dsp}")).and_then(Value::as_object) {
+            owners.extend(sections.keys().map(|k| (dsp.clone(), k.clone())));
+        }
+    }
+    for (dsp, key) in owners {
+        let Some(knobs) = work.pointer(&format!("/data/tone/controller/{dsp}/{key}")).and_then(Value::as_object) else { continue };
+        let model = work.pointer(&format!("/data/tone/{dsp}/{key}/@model")).and_then(Value::as_str).unwrap_or(&key).to_owned();
         for (knob, c) in knobs {
             let Some(code) = c.get("@controller").and_then(Value::as_i64) else { continue };
             match Source::from_code(code, from) {
                 Some(Source::Footswitch(n)) if !to.has_footswitch(n) => {
-                    errors.push(format!("{} › {knob} is on footswitch {n}; the {to_name} has {}.", name_of(&b.model), to.fs_count))
+                    errors.push(format!("{} › {knob} is on footswitch {n}; the {to_name} has {}.", name_of(&model), to.fs_count))
                 }
                 Some(Source::Exp(n)) if n > to.exp_count => {
-                    errors.push(format!("{} › {knob} is on EXP {n}; the {to_name} takes {}.", name_of(&b.model), to.exp_count))
+                    errors.push(format!("{} › {knob} is on EXP {n}; the {to_name} takes {}.", name_of(&model), to.exp_count))
                 }
-                Some(src) => renumber.push((b.dsp.clone(), b.key.clone(), knob.clone(), src.code(to))),
-                None => changes.push(format!("{} › {knob}: a controller this app does not know was left as it is.", name_of(&b.model))),
+                Some(src) => renumber.push((dsp.clone(), key.clone(), knob.clone(), src.code(to))),
+                None => changes.push(format!("{} › {knob}: a controller this app does not know was left as it is.", name_of(&model))),
             }
         }
     }
@@ -146,6 +154,12 @@ pub fn convert(doc: &mut Value, target: i64, cat: Option<&Catalog>) -> Result<Ve
                 s.insert("@valid".into(), json!(false));
             }
             changes.push(format!("Snapshot \"{name}\" was set aside: the {to_name} has {} snapshots.", to.snapshot_count));
+        }
+    }
+    // The current snapshot must exist on the new unit, or edits would go to a hidden one.
+    if snapshots::current(&work) >= to.snapshot_count {
+        if let Some(g) = work.pointer_mut("/data/tone/global").and_then(Value::as_object_mut) {
+            g.insert("@current_snapshot".into(), json!(to.snapshot_count.saturating_sub(1)));
         }
     }
     if let Some(d) = work.pointer_mut("/data").and_then(Value::as_object_mut) {
@@ -451,5 +465,24 @@ mod range_tests {
             assert!(snapshots::family_of_device(target).name.starts_with("HX Stomp"));
         }
         assert!(!snapshots::family_of_device(2162693).name.starts_with("HX Stomp"));
+    }
+}
+
+#[cfg(test)]
+mod carry_tests {
+    use super::*;
+
+    #[test]
+    fn the_current_snapshot_and_controllers_on_input_and_split_follow_the_unit() {
+        let mut doc = hlx::blank_for("t", 2162689); // Helix: 8 snapshots
+        doc["data"]["tone"]["global"]["@current_snapshot"] = json!(6);
+        // A knob on footswitch 2 of a split (Helix numbering), and one on the input.
+        doc["data"]["tone"]["controller"] = json!({
+            "dsp0": { "split": { "Balance": { "@controller": 7 } }, "inputA": { "threshold": { "@controller": 7 } } }
+        });
+        convert(&mut doc, 2162694, None).unwrap(); // HX Stomp: 3 snapshots
+        assert_eq!(doc["data"]["tone"]["global"]["@current_snapshot"], json!(2));
+        assert_eq!(doc["data"]["tone"]["controller"]["dsp0"]["split"]["Balance"]["@controller"], json!(4));
+        assert_eq!(doc["data"]["tone"]["controller"]["dsp0"]["inputA"]["threshold"]["@controller"], json!(4));
     }
 }

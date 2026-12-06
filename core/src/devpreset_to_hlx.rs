@@ -531,13 +531,15 @@ mod tests {
                     }
                 }
             }
-            // Only knobs of a block count: the other direction leaves controllers on a cab, the input and output and global
+            // Only knobs of a block (and its cab) count: the other direction leaves controllers on the input and output and global
             // settings out (reported), so a trip back has nothing to compare them with.
             let block_wires: Vec<i64> = sa.iter().filter(|s| s.kind == Kind::Block).map(|s| s.wire_block()).collect();
-            let (ca, cb) = (
-                original.controllers().into_iter().filter(|c| c.kind == 0 && !c.cab && block_wires.contains(&c.wire)).collect::<Vec<_>>(),
+            let (mut ca, mut cb) = (
+                original.controllers().into_iter().filter(|c| c.kind == 0 && block_wires.contains(&c.wire)).collect::<Vec<_>>(),
                 back.controllers(),
             );
+            ca.sort_by_key(|c| (c.controller, c.wire, c.cab, c.index));
+            cb.sort_by_key(|c| (c.controller, c.wire, c.cab, c.index));
             if ca.len() != cb.len() {
                 problems.push(format!(
                     "{file}: {} controllers became {}: {:?} notes {:?}",
@@ -548,7 +550,7 @@ mod tests {
                 ));
             } else {
                 for (a, b) in ca.iter().zip(&cb) {
-                    if (a.controller, a.wire, a.index, a.cc) != (b.controller, b.wire, b.index, b.cc)
+                    if (a.controller, a.wire, a.index, a.cab, a.cc) != (b.controller, b.wire, b.index, b.cab, b.cc)
                         || !close(&a.min, &b.min)
                         || !close(&a.max, &b.max)
                         || a.snaps.len() != b.snaps.len()

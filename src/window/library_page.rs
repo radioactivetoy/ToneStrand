@@ -148,12 +148,15 @@ impl App {
                     let Some(slot) = self.chosen else { continue };
                     match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)) {
                         Ok(preset) => {
-                            let doc = preset.encode();
-                            let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset");
-                            let name = match name.split_once(' ') {
-                                Some((a, b)) if a.len() == 3 && a.ends_with(['A', 'B', 'C']) => b.to_owned(),
-                                _ => name.to_owned(),
+                            let doc = match preset.encode_checked() {
+                                Ok(d) => d,
+                                Err(e) => {
+                                    self.note(LogLevel::Bad, e);
+                                    continue;
+                                }
                             };
+                            let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset");
+                            let name = super::backups::strip_slot_label(name).to_owned();
                             let now = self.presets.get(slot).cloned().unwrap_or_default();
                             self.confirm = Some((
                                 format!("Write \"{name}\" into {} (now \"{now}\")?", slot_label(slot)),
@@ -175,8 +178,16 @@ impl App {
                     let dir = if setlist.is_empty() { self.lib.root.clone() } else { self.lib.root.join(&setlist) };
                     if p.parent() != Some(dir.as_path()) {
                         match crate::folders::move_into(&p, &dir) {
-                            Ok(_) => self
-                                .note(LogLevel::Good, format!("Moved to {}", if setlist.is_empty() { "the top folder" } else { &setlist })),
+                            Ok(to) => {
+                                // A tab open on this file follows it: saving must not recreate the old file.
+                                for d in self.docs.iter_mut().filter(|d| d.path.as_deref() == Some(p.as_path())) {
+                                    d.path = Some(to.clone());
+                                }
+                                self.note(
+                                    LogLevel::Good,
+                                    format!("Moved to {}", if setlist.is_empty() { "the top folder" } else { &setlist }),
+                                )
+                            }
                             Err(e) => self.note(LogLevel::Bad, format!("Could not move: {e}")),
                         }
                     }
@@ -186,6 +197,9 @@ impl App {
                 library::Action::SetTags(p, tags) => {
                     if let Err(e) = self.lib.set_tags(&p, tags) {
                         self.note(LogLevel::Bad, format!("Could not save the tags: {e}"));
+                    }
+                    if let Some(n) = self.lib.notice.take() {
+                        self.note(LogLevel::Bad, n);
                     }
                 }
                 library::Action::Import => {
@@ -234,7 +248,14 @@ impl App {
     /// Delete a library preset: to the Recycle Bin where there is one.
     fn delete_library_file(&mut self, p: &Path) {
         match crate::files::delete_file(p) {
-            Ok(_) => self.note(LogLevel::Good, if crate::files::HAS_RECYCLE_BIN { "Moved to the Recycle Bin" } else { "Deleted" }),
+            Ok(_) => {
+                // A tab open on it is now an unsaved copy: saving asks where, and doesn't bring the file back.
+                for d in self.docs.iter_mut().filter(|d| d.path.as_deref() == Some(p)) {
+                    d.path = None;
+                    d.dirty = true;
+                }
+                self.note(LogLevel::Good, if crate::files::HAS_RECYCLE_BIN { "Moved to the Recycle Bin" } else { "Deleted" });
+            }
             Err(e) => self.note(LogLevel::Bad, format!("Could not delete: {e}")),
         }
         self.scan_library();

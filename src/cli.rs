@@ -34,6 +34,33 @@ pub const CLI_FLAGS: [&str; 26] = [
     "--find-boxes",
 ];
 
+/// Set when any tool reported a problem: the program then exits with status 1 (the messages are unchanged).
+static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn fail() {
+    FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn failed() -> bool {
+    FAILED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `eprintln!` for a problem: also makes the tool exit with status 1.
+macro_rules! bad {
+    ($($a:tt)*) => {{
+        fail();
+        eprintln!($($a)*)
+    }};
+}
+
+/// `println!` for a problem (some tools print their failures on standard output).
+macro_rules! bad_println {
+    ($($a:tt)*) => {{
+        fail();
+        println!($($a)*)
+    }};
+}
+
 /// Release builds are windowed programs on Windows, with no console: borrow the console of
 /// the shell that started us so the tools' output shows up there.
 fn attach_console() {
@@ -56,7 +83,7 @@ fn need<T, E: std::fmt::Display>(r: Result<T, E>, what: &str) -> Option<T> {
     match r {
         Ok(v) => Some(v),
         Err(e) => {
-            eprintln!("{what}: {e}");
+            bad!("{what}: {e}");
             None
         }
     }
@@ -66,7 +93,7 @@ fn need<T, E: std::fmt::Display>(r: Result<T, E>, what: &str) -> Option<T> {
 fn tool_catalog() -> Option<catalog::Catalog> {
     let cat = catalog::load_best(boxes::Settings::load().hx_edit.as_deref());
     if cat.is_none() {
-        eprintln!("no effects list found; install HX Edit or set its folder in Settings");
+        bad!("no effects list found; install HX Edit or set its folder in Settings");
     }
     cat
 }
@@ -88,14 +115,14 @@ fn open_session(host: Option<&str>) -> Option<session::Session> {
             settings.tokens.get(*h).cloned().or_else(|| settings.saved.iter().find(|b| b.host == *h).and_then(|b| settings.token_for(b)))
         });
         let Some(token) = token else {
-            eprintln!("no saved pairing for {host}");
+            bad!("no saved pairing for {host}");
             return None;
         };
         Box::new(need(wire::BoxWire::open(host, &token, "box"), "the box")?)
     } else {
         let pedals = wire::list_usb_pedals();
         let Some(p) = pedals.first() else {
-            eprintln!("no USB pedal found (name a ToneStrand Box address as the last argument to use one)");
+            bad!("no USB pedal found (name a ToneStrand Box address as the last argument to use one)");
             return None;
         };
         Box::new(need(wire::UsbWire::open(p.pid), "the pedal")?)
@@ -109,13 +136,13 @@ fn load_source(src: &str, host: Option<&str>) -> Option<devpreset::DevicePreset>
         return read_preset(src);
     }
     let Some(slot) = crate::cmdtool::slot_index(src) else {
-        eprintln!("{src}: not a .hxpreset file or a slot like 42B");
+        bad!("{src}: not a .hxpreset file or a slot like 42B");
         return None;
     };
     let mut s = open_session(host)?;
     let blob = need(s.fetch_slot(0, slot as i64), "reading the slot")?;
     let Some(blob) = blob else {
-        eprintln!("slot {src} is empty");
+        bad!("slot {src} is empty");
         return None;
     };
     need(devpreset::DevicePreset::parse(&blob), "the slot's document")
@@ -124,7 +151,7 @@ fn load_source(src: &str, host: Option<&str>) -> Option<devpreset::DevicePreset>
 /// `--commands <file|slot> [box address]`
 fn commands_tool(rest: &[String]) {
     let Some(src) = rest.first() else {
-        eprintln!("usage: --commands <file.hxpreset | slot like 42B> [box address]");
+        bad!("usage: --commands <file.hxpreset | slot like 42B> [box address]");
         return;
     };
     let Some(p) = load_source(src, rest.get(1).map(String::as_str)) else { return };
@@ -136,7 +163,7 @@ fn commands_tool(rest: &[String]) {
 /// `--cc-compare <file|slot> <file.hlx> [box address]`
 fn cc_compare_tool(rest: &[String]) {
     let (Some(src), Some(hlx_path)) = (rest.first(), rest.get(1)) else {
-        eprintln!("usage: --cc-compare <file.hxpreset | slot like 42B> <file.hlx> [box address]");
+        bad!("usage: --cc-compare <file.hxpreset | slot like 42B> <file.hlx> [box address]");
         return;
     };
     let Some(text) = need(std::fs::read_to_string(hlx_path), hlx_path) else { return };
@@ -165,7 +192,7 @@ fn cc_compare_tool(rest: &[String]) {
 /// pedal's edit buffer (nothing is saved to a slot; `--cc-reload` or loading the preset drops it).
 fn cc_raw_tool(rest: &[String]) {
     let (Some(host), Some(slot), Some(id)) = (rest.first(), rest.get(1), rest.get(2)) else {
-        eprintln!("usage: --cc-raw <box address> <slot 0-12> <command id> [arg1 .. arg6]");
+        bad!("usage: --cc-raw <box address> <slot 0-12> <command id> [arg1 .. arg6]");
         return;
     };
     let (Some(slot), Some(id)) = (need(slot.parse::<usize>(), "slot"), need(id.parse::<i64>(), "command id")) else { return };
@@ -174,7 +201,7 @@ fn cc_raw_tool(rest: &[String]) {
     let Some(blob) = need(s.read_current(), "reading the loaded preset") else { return };
     let Some(mut doc) = need(devpreset::DevicePreset::parse(&blob), "the loaded preset") else { return };
     if !doc.set_command(slot, id, &args) {
-        eprintln!("the loaded preset has no Command Center slot {slot}");
+        bad!("the loaded preset has no Command Center slot {slot}");
         return;
     }
     let Some(bytes) = need(doc.encode_checked(), "the document") else { return };
@@ -192,7 +219,7 @@ fn cc_raw_tool(rest: &[String]) {
 /// snapshot of the loaded preset into the pedal's edit buffer (not saved), as the app's snapshot selector does.
 fn cc_snap_tool(rest: &[String]) {
     let (Some(host), Some(snap), Some(slot)) = (rest.first(), rest.get(1), rest.get(2)) else {
-        eprintln!("usage: --cc-snap <box address> <snapshot 1-based> <slot 0-12> [arg1 .. arg6]");
+        bad!("usage: --cc-snap <box address> <snapshot 1-based> <slot 0-12> [arg1 .. arg6]");
         return;
     };
     let (Some(snap), Some(slot)) = (need(snap.parse::<usize>(), "snapshot"), need(slot.parse::<usize>(), "slot")) else { return };
@@ -201,7 +228,7 @@ fn cc_snap_tool(rest: &[String]) {
     let Some(blob) = need(s.read_current(), "reading the loaded preset") else { return };
     let Some(mut doc) = need(devpreset::DevicePreset::parse(&blob), "the loaded preset") else { return };
     if !doc.set_command_values(snap.saturating_sub(1), slot, &args) {
-        eprintln!("the loaded preset has no command in slot {slot}");
+        bad!("the loaded preset has no command in slot {slot}");
         return;
     }
     let Some(bytes) = need(doc.encode_checked(), "the document") else { return };
@@ -219,11 +246,11 @@ fn cc_snap_tool(rest: &[String]) {
 /// slot (to undo a test). Reads the slot back and says whether it came back the same.
 fn put_slot_tool(rest: &[String]) {
     let (Some(host), Some(label), Some(file), Some(name)) = (rest.first(), rest.get(1), rest.get(2), rest.get(3)) else {
-        eprintln!("usage: --put-slot <box address> <slot like 42B> <file.hxpreset> <name>");
+        bad!("usage: --put-slot <box address> <slot like 42B> <file.hxpreset> <name>");
         return;
     };
     let Some(slot) = crate::cmdtool::slot_index(label) else {
-        eprintln!("{label}: not a slot like 42B");
+        bad!("{label}: not a slot like 42B");
         return;
     };
     let Some(bytes) = need(std::fs::read(file), file) else { return };
@@ -241,7 +268,7 @@ fn put_slot_tool(rest: &[String]) {
 /// requests, then a check, falling back to writing the edit buffer). Says which way it went. Edit buffer only.
 fn cc_live_tool(rest: &[String]) {
     let (Some(host), Some(kind)) = (rest.first(), rest.get(1)) else {
-        eprintln!("usage: --cc-live <box address> type <slot> <id> [args] | value <snapshot> <slot> <args> | momentary <slot> <0|1>");
+        bad!("usage: --cc-live <box address> type <slot> <id> [args] | value <snapshot> <slot> <args> | momentary <slot> <0|1>");
         return;
     };
     let nums: Option<Vec<i64>> = rest[2..].iter().map(|a| need(a.parse::<i64>(), a)).collect();
@@ -253,7 +280,7 @@ fn cc_live_tool(rest: &[String]) {
         }
         ("momentary", [slot, m]) => crate::device::CcChange::Momentary { slot: *slot as usize, momentary: *m != 0 },
         _ => {
-            eprintln!("not understood; see the usage");
+            bad!("not understood; see the usage");
             return;
         }
     };
@@ -262,7 +289,7 @@ fn cc_live_tool(rest: &[String]) {
         Ok(true) => println!("done with the pedal's own requests"),
         Ok(false) => println!("done by writing the edit buffer (the pedal's own requests were not enough)"),
         Err(e) => {
-            eprintln!("failed: {e}");
+            bad!("failed: {e}");
             return;
         }
     }
@@ -276,7 +303,7 @@ fn cc_live_tool(rest: &[String]) {
 /// optionally made for another unit, with the list of what was left out or changed. Writes only the `.hlx`.
 fn to_hlx_tool(rest: &[String]) {
     let (Some(src), Some(out)) = (rest.first(), rest.get(1)) else {
-        eprintln!("usage: --to-hlx <file.hxpreset> <out.hlx> [device number, e.g. 2162689 for a Helix Floor]");
+        bad!("usage: --to-hlx <file.hxpreset> <out.hlx> [device number, e.g. 2162689 for a Helix Floor]");
         return;
     };
     let Some(cat) = tool_catalog() else { return };
@@ -288,9 +315,9 @@ fn to_hlx_tool(rest: &[String]) {
         match crate::units::convert(&mut json, unit, Some(&cat)) {
             Ok(changes) => lines.extend(changes),
             Err(why) => {
-                eprintln!("doesn't fit that unit:");
+                bad!("doesn't fit that unit:");
                 for w in why {
-                    eprintln!("  - {w}");
+                    bad!("  - {w}");
                 }
                 return;
             }
@@ -310,7 +337,7 @@ fn to_hlx_tool(rest: &[String]) {
 /// holds right now, unsaved changes included) to a file. Reads only.
 fn dump_loaded_tool(rest: &[String]) {
     let (Some(host), Some(file)) = (rest.first(), rest.get(1)) else {
-        eprintln!("usage: --dump-loaded <box address> <file.hxpreset>");
+        bad!("usage: --dump-loaded <box address> <file.hxpreset>");
         return;
     };
     let Some(mut s) = open_session(Some(host)) else { return };
@@ -320,7 +347,7 @@ fn dump_loaded_tool(rest: &[String]) {
     }
     match std::fs::write(file, &blob) {
         Ok(()) => println!("saved the loaded preset ({} bytes) to {file}", blob.len()),
-        Err(e) => eprintln!("can't write {file}: {e}"),
+        Err(e) => bad!("can't write {file}: {e}"),
     }
 }
 
@@ -329,24 +356,25 @@ fn dump_loaded_tool(rest: &[String]) {
 /// the folder. Reads the slot back and says whether it came back the same.
 fn send_hlx_tool(rest: &[String]) {
     let (Some(host), Some(label), Some(file), Some(folder)) = (rest.first(), rest.get(1), rest.get(2), rest.get(3)) else {
-        eprintln!("usage: --send-hlx <box address> <slot like 42B> <file.hlx> <backup folder>");
+        bad!("usage: --send-hlx <box address> <slot like 42B> <file.hlx> <backup folder>");
         return;
     };
     let Some(slot) = crate::cmdtool::slot_index(label) else {
-        eprintln!("{label}: not a slot like 42B");
+        bad!("{label}: not a slot like 42B");
         return;
     };
     let Some(cat) = tool_catalog() else { return };
     let Some(text) = need(std::fs::read_to_string(file), file) else { return };
-    let Some(json) = need(serde_json::from_str::<serde_json::Value>(&text), file) else { return };
+    let Some(json) = need(hlx::parse_text(&text), file) else { return };
     let name = json.pointer("/data/meta/name").and_then(serde_json::Value::as_str).unwrap_or("Preset").to_owned();
     let Some(mut s) = open_session(Some(host)) else { return };
     let Some(Some(old)) = need(s.fetch_slot(0, slot as i64), "reading the slot") else {
-        eprintln!("slot {label} is empty or can't be read; nothing written");
+        bad!("slot {label} is empty or can't be read; nothing written");
         return;
     };
     let _ = std::fs::create_dir_all(folder);
-    let backup = std::path::Path::new(folder).join(format!("{label} before.hxpreset"));
+    // Never over an earlier backup: running this twice keeps the original.
+    let backup = tonestrand_core::files::unique_path(std::path::Path::new(folder), &format!("{label} before.hxpreset"));
     if need(std::fs::write(&backup, &old), "saving the backup").is_none() {
         return;
     }
@@ -365,7 +393,7 @@ fn send_hlx_tool(rest: &[String]) {
 /// `--cc-reload <box address>`: load the loaded preset again from flash.
 fn cc_reload_tool(rest: &[String]) {
     let Some(host) = rest.first() else {
-        eprintln!("usage: --cc-reload <box address>");
+        bad!("usage: --cc-reload <box address>");
         return;
     };
     let Some(mut s) = open_session(Some(host)) else { return };
@@ -382,7 +410,7 @@ fn cc_reload_tool(rest: &[String]) {
 /// `--box-proxy <listen address:port> <box address[:port]> [folder for documents]`
 fn box_proxy_tool(rest: &[String]) {
     let (Some(listen), Some(target)) = (rest.first(), rest.get(1)) else {
-        eprintln!("usage: --box-proxy <listen address:port, e.g. 0.0.0.0:8080> <box address[:port]> [folder for documents]");
+        bad!("usage: --box-proxy <listen address:port, e.g. 0.0.0.0:8080> <box address[:port]> [folder for documents]");
         return;
     };
     let target = if target.rsplit_once(':').is_some_and(|(_, p)| p.chars().all(|c| c.is_ascii_digit())) && !target.contains("::") {
@@ -393,7 +421,7 @@ fn box_proxy_tool(rest: &[String]) {
     let docs = rest.get(2).map(std::path::PathBuf::from);
     let log = docs.as_ref().map(|d| d.join("box-proxy.log"));
     if let Err(e) = crate::boxproxy::run(listen, &target, docs, log) {
-        eprintln!("{e}");
+        bad!("{e}");
     }
 }
 
@@ -526,6 +554,39 @@ Lab tools (WRITE to the pedal; use a spare preset and keep a backup):
   --put-slot <box address> <slot like 42B> <file.hxpreset> <name>  a saved pedal document to a slot (undo a test)
 ";
 
+/// A tool: gets the arguments and the position of its flag.
+type Tool = fn(&[String], usize);
+
+/// The command-line tools, in the order they are looked for: the first flag found in the arguments runs.
+const TOOLS: &[(&str, Tool)] = &[
+    ("--export-catalog", export_catalog_tool),
+    ("--export-focus", export_focus_tool),
+    ("--box-proxy", |a, i| box_proxy_tool(&a[i + 1..])),
+    ("--cc-raw", |a, i| cc_raw_tool(&a[i + 1..])),
+    ("--send-hlx", |a, i| send_hlx_tool(&a[i + 1..])),
+    ("--cc-snap", |a, i| cc_snap_tool(&a[i + 1..])),
+    ("--put-slot", |a, i| put_slot_tool(&a[i + 1..])),
+    ("--cc-live", |a, i| cc_live_tool(&a[i + 1..])),
+    ("--to-hlx", |a, i| to_hlx_tool(&a[i + 1..])),
+    ("--dump-loaded", |a, i| dump_loaded_tool(&a[i + 1..])),
+    ("--op-raw", |a, i| op_raw_tool(&a[i + 1..])),
+    ("--cc-reload", |a, i| cc_reload_tool(&a[i + 1..])),
+    ("--commands", |a, i| commands_tool(&a[i + 1..])),
+    ("--cc-compare", |a, i| cc_compare_tool(&a[i + 1..])),
+    ("--probe", |a, i| probe(a.get(i + 1).cloned())),
+    ("--nam2ir", nam2ir_tool),
+    ("--read-backup", read_backup_tool),
+    ("--fmt-check", |_, _| fmt_check_tool()),
+    ("--find-blocks", find_blocks_tool),
+    ("--attach-check", attach_check_tool),
+    ("--dsp-report", dsp_report_tool),
+    ("--ctl-check", ctl_check_tool),
+    ("--dump-doc", dump_doc_tool),
+    ("--hlx-check", hlx_check_tool),
+    ("--list-models", |_, _| list_models_tool()),
+    ("--find-boxes", |_, _| find_boxes_tool()),
+];
+
 /// Run the tool named in `args`, if any. Returns true when one ran (the program then exits).
 pub fn run(args: &[String]) -> bool {
     let wants_help = args.iter().skip(1).any(|a| a == "--help" || a == "-h" || a == "/?");
@@ -537,370 +598,340 @@ pub fn run(args: &[String]) -> bool {
         print!("{HELP}");
         return true;
     }
-    if let Some(i) = args.iter().position(|a| a == "--export-catalog") {
-        let rest = &args[i + 1..];
-        let (Some(res), Some(out), Some(version)) = (rest.first(), rest.get(1), rest.get(2)) else {
-            eprintln!("usage: --export-catalog <hx edit res folder> <catalogs folder> <hx edit version, e.g. 3.82>");
-            std::process::exit(1);
-        };
-        match export_catalog(std::path::Path::new(res), std::path::Path::new(out), version) {
-            Ok(dir) => println!("wrote {}", dir.display()),
-            Err(e) => {
-                eprintln!("{e}");
+    for (flag, tool) in TOOLS {
+        if let Some(i) = args.iter().position(|a| a == flag) {
+            tool(args, i);
+            if failed() {
                 std::process::exit(1);
             }
-        }
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--export-focus") {
-        let rest = &args[i + 1..];
-        let (Some(src), Some(out), Some(version)) = (rest.first(), rest.get(1), rest.get(2)) else {
-            eprintln!("usage: --export-focus <focus-view-xy-defaults folder> <focus folder> <Helix Stadium Native version, e.g. 1.4.1>");
-            std::process::exit(1);
-        };
-        let Some(cat) = catalog::load_best(boxes::Settings::load().hx_edit.as_deref()) else {
-            eprintln!("no effects list found (HX Edit's files or the built-in list)");
-            std::process::exit(1);
-        };
-        match export_focus(std::path::Path::new(src), std::path::Path::new(out), version, &cat) {
-            Ok(dir) => println!("wrote {}", dir.display()),
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
-        }
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--box-proxy") {
-        box_proxy_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--cc-raw") {
-        cc_raw_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--send-hlx") {
-        send_hlx_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--cc-snap") {
-        cc_snap_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--put-slot") {
-        put_slot_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--cc-live") {
-        cc_live_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--to-hlx") {
-        to_hlx_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--dump-loaded") {
-        dump_loaded_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--op-raw") {
-        op_raw_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--cc-reload") {
-        cc_reload_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--commands") {
-        commands_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--cc-compare") {
-        cc_compare_tool(&args[i + 1..]);
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--probe") {
-        probe(args.get(i + 1).cloned());
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--nam2ir") {
-        // Convert NAM captures to User IR .wav files: --nam2ir <out folder> <file.nam>...
-        let out = std::path::PathBuf::from(args.get(i + 1).cloned().unwrap_or_else(|| ".".into()));
-        for f in &args[(i + 2).min(args.len())..] {
-            match nam::convert_file(std::path::Path::new(f), &out, nam::Options::default()) {
-                Ok(l) => println!("{l}"),
-                Err(e) => println!("{f}: {e}"),
-            }
-        }
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--read-backup") {
-        // Read-only: list what a .hxb or .hls holds.
-        for f in &args[i + 1..] {
-            let Some(b) = need(std::fs::read(f), f) else { continue };
-            let r = if f.to_ascii_lowercase().ends_with(".hls") {
-                backup::read_hls(&b).map(|s| (vec![s], 0))
-            } else {
-                backup::read_hxb(&b).map(|c| (c.setlists, c.irs.len()))
-            };
-            match r {
-                Ok((sets, irs)) => {
-                    println!("{f}: {} setlists, {irs} IRs", sets.len());
-                    for s in &sets {
-                        let first: Vec<String> = s
-                            .presets
-                            .iter()
-                            .take(4)
-                            .map(|p| format!("{} {} ({} blocks)", proto::slot_label(p.slot), p.name, hlx::blocks(&p.hlx).len()))
-                            .collect();
-                        println!("  {}: {} presets, {} skipped; {}", s.name, s.presets.len(), s.skipped, first.join(", "));
-                    }
-                }
-                Err(e) => println!("{f}: {e}"),
-            }
-        }
-        return true;
-    }
-    if args.iter().any(|a| a == "--fmt-check") {
-        // Read-only: how a dual cab's knobs read at their edges.
-        let Some(cat) = tool_catalog() else { return true };
-        let Some(n) = cat.number_for_hlx("HD2_CabMicIr_1x12USDeluxeWithPan", false) else {
-            eprintln!("this HX Edit has no HD2_CabMicIr_1x12USDeluxeWithPan");
             return true;
-        };
-        for (k, (id, _, _)) in cat.default_values(n).into_iter().enumerate() {
-            let (name, meta) = cat.param(n, k);
-            let (lo, hi) = meta.as_ref().map(|m| (m.min, m.max)).unwrap_or((0.0, 1.0));
-            let mid = (lo + hi) / 2.0;
-            let seg = meta.as_ref().is_some_and(|m| m.spec.segmented);
-            println!(
-                "{id} ({name}): min {lo} -> {}, mid -> {}, max {hi} -> {}{}",
-                catalog::format_value(meta.as_ref(), lo),
-                catalog::format_value(meta.as_ref(), mid),
-                catalog::format_value(meta.as_ref(), hi),
-                if seg { "  [two choices]" } else { "" }
-            );
         }
-        return true;
     }
-    if let Some(i) = args.iter().position(|a| a == "--find-blocks") {
-        // Read-only: print every block (and what rides with it) whose model contains a text, from .hxb backups.
-        let needle = args.get(i + 1).cloned().unwrap_or_default();
-        let mut shown = 0;
-        for f in &args[i + 2..] {
-            let Ok(c) = std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| backup::read_hxb(&b)) else { continue };
-            for s in &c.setlists {
-                for p in &s.presets {
-                    for dsp in hlx::dsps(&p.hlx) {
-                        let Some(sec) = p.hlx.pointer(&format!("/data/tone/{dsp}")).and_then(serde_json::Value::as_object) else {
-                            continue;
-                        };
-                        for (k, v) in sec {
-                            let m = v.get("@model").and_then(serde_json::Value::as_str).unwrap_or("");
-                            if m.contains(&needle) && shown < 6 {
-                                shown += 1;
-                                println!("== {} / {} {dsp}.{k}: {v}", p.name, s.name);
-                                if let Some(c) = v.get("@cab").and_then(serde_json::Value::as_str) {
-                                    println!("   rides with {c}: {}", sec.get(c).cloned().unwrap_or_default());
-                                }
+    true
+}
+
+/// `--export-catalog`: write the built-in effects lists from an HX Edit install.
+fn export_catalog_tool(args: &[String], i: usize) {
+    let rest = &args[i + 1..];
+    let (Some(res), Some(out), Some(version)) = (rest.first(), rest.get(1), rest.get(2)) else {
+        bad!("usage: --export-catalog <hx edit res folder> <catalogs folder> <hx edit version, e.g. 3.82>");
+        std::process::exit(1);
+    };
+    match export_catalog(std::path::Path::new(res), std::path::Path::new(out), version) {
+        Ok(dir) => println!("wrote {}", dir.display()),
+        Err(e) => {
+            bad!("{e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `--export-focus`: write the Focus pad defaults from Helix Stadium's files.
+fn export_focus_tool(args: &[String], i: usize) {
+    let rest = &args[i + 1..];
+    let (Some(src), Some(out), Some(version)) = (rest.first(), rest.get(1), rest.get(2)) else {
+        bad!("usage: --export-focus <focus-view-xy-defaults folder> <focus folder> <Helix Stadium Native version, e.g. 1.4.1>");
+        std::process::exit(1);
+    };
+    let Some(cat) = catalog::load_best(boxes::Settings::load().hx_edit.as_deref()) else {
+        bad!("no effects list found (HX Edit's files or the built-in list)");
+        std::process::exit(1);
+    };
+    match export_focus(std::path::Path::new(src), std::path::Path::new(out), version, &cat) {
+        Ok(dir) => println!("wrote {}", dir.display()),
+        Err(e) => {
+            bad!("{e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `--nam2ir`: convert NAM captures to User IR .wav files.
+fn nam2ir_tool(args: &[String], i: usize) {
+    // Convert NAM captures to User IR .wav files: --nam2ir <out folder> <file.nam>...
+    let out = std::path::PathBuf::from(args.get(i + 1).cloned().unwrap_or_else(|| ".".into()));
+    for f in &args[(i + 2).min(args.len())..] {
+        match nam::convert_file(std::path::Path::new(f), &out, nam::Options::default()) {
+            Ok(l) => println!("{l}"),
+            Err(e) => bad_println!("{f}: {e}"),
+        }
+    }
+}
+
+/// `--read-backup`: list what a .hxb or .hls holds.
+fn read_backup_tool(args: &[String], i: usize) {
+    // Read-only: list what a .hxb or .hls holds.
+    for f in &args[i + 1..] {
+        let Some(b) = need(std::fs::read(f), f) else { continue };
+        let r = if f.to_ascii_lowercase().ends_with(".hls") {
+            backup::read_hls(&b).map(|s| (vec![s], 0))
+        } else {
+            backup::read_hxb(&b).map(|c| (c.setlists, c.irs.len()))
+        };
+        match r {
+            Ok((sets, irs)) => {
+                println!("{f}: {} setlists, {irs} IRs", sets.len());
+                for s in &sets {
+                    let first: Vec<String> = s
+                        .presets
+                        .iter()
+                        .take(4)
+                        .map(|p| format!("{} {} ({} blocks)", proto::slot_label(p.slot), p.name, hlx::blocks(&p.hlx).len()))
+                        .collect();
+                    println!("  {}: {} presets, {} skipped; {}", s.name, s.presets.len(), s.skipped, first.join(", "));
+                }
+            }
+            Err(e) => bad_println!("{f}: {e}"),
+        }
+    }
+}
+
+/// `--fmt-check`: how a dual cab's knobs read at their edges.
+fn fmt_check_tool() {
+    // Read-only: how a dual cab's knobs read at their edges.
+    let Some(cat) = tool_catalog() else { return };
+    let Some(n) = cat.number_for_hlx("HD2_CabMicIr_1x12USDeluxeWithPan", false) else {
+        bad!("this HX Edit has no HD2_CabMicIr_1x12USDeluxeWithPan");
+        return;
+    };
+    for (k, (id, _, _)) in cat.default_values(n).into_iter().enumerate() {
+        let (name, meta) = cat.param(n, k);
+        let (lo, hi) = meta.as_ref().map(|m| (m.min, m.max)).unwrap_or((0.0, 1.0));
+        let mid = (lo + hi) / 2.0;
+        let seg = meta.as_ref().is_some_and(|m| m.spec.segmented);
+        println!(
+            "{id} ({name}): min {lo} -> {}, mid -> {}, max {hi} -> {}{}",
+            catalog::format_value(meta.as_ref(), lo),
+            catalog::format_value(meta.as_ref(), mid),
+            catalog::format_value(meta.as_ref(), hi),
+            if seg { "  [two choices]" } else { "" }
+        );
+    }
+}
+
+/// `--find-blocks`: every block whose model contains a text, from .hxb backups.
+fn find_blocks_tool(args: &[String], i: usize) {
+    // Read-only: print every block (and what rides with it) whose model contains a text, from .hxb backups.
+    let needle = args.get(i + 1).cloned().unwrap_or_default();
+    let mut shown = 0;
+    for f in &args[i + 2..] {
+        let Ok(c) = std::fs::read(f).map_err(|e| e.to_string()).and_then(|b| backup::read_hxb(&b)) else { continue };
+        for s in &c.setlists {
+            for p in &s.presets {
+                for dsp in hlx::dsps(&p.hlx) {
+                    let Some(sec) = p.hlx.pointer(&format!("/data/tone/{dsp}")).and_then(serde_json::Value::as_object) else {
+                        continue;
+                    };
+                    for (k, v) in sec {
+                        let m = v.get("@model").and_then(serde_json::Value::as_str).unwrap_or("");
+                        if m.contains(&needle) && shown < 6 {
+                            shown += 1;
+                            println!("== {} / {} {dsp}.{k}: {v}", p.name, s.name);
+                            if let Some(c) = v.get("@cab").and_then(serde_json::Value::as_str) {
+                                println!("   rides with {c}: {}", sec.get(c).cloned().unwrap_or_default());
                             }
                         }
                     }
                 }
             }
         }
-        println!("{shown} shown");
-        return true;
     }
-    if let Some(i) = args.iter().position(|a| a == "--attach-check") {
-        // Read-only: move each path's split and merge in memory and read the positions back.
-        for f in &args[i + 1..] {
-            let Ok(b) = std::fs::read(f) else { continue };
-            let Ok(mut d) = devpreset::DevicePreset::parse(&b) else { continue };
-            let slots = d.slots();
-            for s in slots.iter().filter(|s| matches!(s.kind, devpreset::Kind::Split | devpreset::Kind::Join)) {
-                let before = d.attach(s.path, s.position);
-                d.set_attach(s.path, s.position, 3);
-                let after = d.attach(s.path, s.position);
-                println!("{:?} path {} pos {}: {:?} -> {:?}", s.kind, s.path, s.position, before, after);
-            }
+    println!("{shown} shown");
+}
+
+/// `--attach-check`: move each path's split and merge in memory and read the positions back.
+fn attach_check_tool(args: &[String], i: usize) {
+    // Read-only: move each path's split and merge in memory and read the positions back.
+    for f in &args[i + 1..] {
+        let Ok(b) = std::fs::read(f) else { continue };
+        let Ok(mut d) = devpreset::DevicePreset::parse(&b) else { continue };
+        let slots = d.slots();
+        for s in slots.iter().filter(|s| matches!(s.kind, devpreset::Kind::Split | devpreset::Kind::Join)) {
+            let before = d.attach(s.path, s.position);
+            d.set_attach(s.path, s.position, 3);
+            let after = d.attach(s.path, s.position);
+            println!("{:?} path {} pos {}: {:?} -> {:?}", s.kind, s.path, s.position, before, after);
         }
-        return true;
     }
-    if let Some(i) = args.iter().position(|a| a == "--dsp-report") {
-        // Read-only: the DSP estimate of pedal presets, path by path, with each block's load.
-        let Some(cat) = tool_catalog() else { return true };
-        for f in &args[i + 1..] {
-            let Ok(b) = std::fs::read(f) else { continue };
-            let Ok(d) = devpreset::DevicePreset::parse(&b) else { continue };
-            let slots = d.slots();
-            for path in [0i64, 1] {
-                let mut total = 0.0;
-                let mut parts = Vec::new();
-                for s in slots.iter().filter(|s| s.path == path) {
-                    for m in [s.model, s.paired].into_iter().flatten() {
-                        let c = cat.dsp_cost(m);
-                        total += c;
-                        parts.push(format!("{}={:.2}", cat.symbol(m).unwrap_or("?"), c));
-                    }
-                }
-                if !parts.is_empty() {
-                    println!(
-                        "{:.2}\t{}\tpath {path}\t{}",
-                        total,
-                        std::path::Path::new(f).file_name().and_then(|x| x.to_str()).unwrap_or("?"),
-                        parts.join(" ")
-                    );
+}
+
+/// `--dsp-report`: the DSP estimate of pedal presets, path by path.
+fn dsp_report_tool(args: &[String], i: usize) {
+    // Read-only: the DSP estimate of pedal presets, path by path, with each block's load.
+    let Some(cat) = tool_catalog() else { return };
+    for f in &args[i + 1..] {
+        let Ok(b) = std::fs::read(f) else { continue };
+        let Ok(d) = devpreset::DevicePreset::parse(&b) else { continue };
+        let slots = d.slots();
+        for path in [0i64, 1] {
+            let mut total = 0.0;
+            let mut parts = Vec::new();
+            for s in slots.iter().filter(|s| s.path == path) {
+                for m in [s.model, s.paired].into_iter().flatten() {
+                    let c = cat.dsp_cost(m);
+                    total += c;
+                    parts.push(format!("{}={:.2}", cat.symbol(m).unwrap_or("?"), c));
                 }
             }
-        }
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--ctl-check") {
-        // Read-only: read each preset's controllers and write them back unchanged; it must stay identical.
-        let (mut same, mut differ) = (0, 0);
-        for f in &args[i + 1..] {
-            let Some(d) = read_preset(f) else { continue };
-            let list = d.controllers();
-            let mut d2 = d.clone();
-            d2.set_controllers(&list);
-            if d2.encode() == d.encode() {
-                same += 1;
-            } else {
-                differ += 1;
-                println!("differs: {f} ({} assignments)", list.len());
+            if !parts.is_empty() {
+                println!(
+                    "{:.2}\t{}\tpath {path}\t{}",
+                    total,
+                    std::path::Path::new(f).file_name().and_then(|x| x.to_str()).unwrap_or("?"),
+                    parts.join(" ")
+                );
             }
         }
-        println!("round trip: {same} identical, {differ} different");
-        return true;
     }
-    if let Some(i) = args.iter().position(|a| a == "--dump-doc") {
-        // Read-only: print a pedal preset document's structure (to learn its layout).
-        let Some(f) = args.get(i + 1) else {
-            eprintln!("usage: --dump-doc <file.hxpreset>");
-            return true;
-        };
-        let Some(d) = read_preset(f) else { return true };
-        fn show(v: &msgpack::Value) -> String {
-            use msgpack::Value as V;
-            match v {
-                V::Nil => "nil".into(),
-                V::Bool(b) => b.to_string(),
-                V::Int(n, _) => n.to_string(),
-                V::F32(f) => format!("{f}f"),
-                V::F64(f) => format!("{f}d"),
-                V::Str(s, _) => format!("{:?}", s.trim_end_matches('\0')),
-                V::Bin(b, _) => format!("bin({})", b.len()),
-                V::Array(a, _) => format!("[{}]", a.iter().map(show).collect::<Vec<_>>().join(", ")),
-                V::Map(m, _) => {
-                    format!("{{{}}}", m.iter().map(|(k, v)| format!("{}: {}", show(k), show(v))).collect::<Vec<_>>().join(", "))
+}
+
+/// `--ctl-check`: read each preset's controllers and write them back unchanged.
+fn ctl_check_tool(args: &[String], i: usize) {
+    // Read-only: read each preset's controllers and write them back unchanged; it must stay identical.
+    let (mut same, mut differ) = (0, 0);
+    for f in &args[i + 1..] {
+        let Some(d) = read_preset(f) else { continue };
+        let list = d.controllers();
+        let mut d2 = d.clone();
+        d2.set_controllers(&list);
+        if d2.encode() == d.encode() {
+            same += 1;
+        } else {
+            differ += 1;
+            println!("differs: {f} ({} assignments)", list.len());
+        }
+    }
+    println!("round trip: {same} identical, {differ} different");
+}
+
+/// `--dump-doc`: print a pedal preset document's structure.
+fn dump_doc_tool(args: &[String], i: usize) {
+    // Read-only: print a pedal preset document's structure (to learn its layout).
+    let Some(f) = args.get(i + 1) else {
+        bad!("usage: --dump-doc <file.hxpreset>");
+        return;
+    };
+    let Some(d) = read_preset(f) else { return };
+    fn show(v: &msgpack::Value) -> String {
+        use msgpack::Value as V;
+        match v {
+            V::Nil => "nil".into(),
+            V::Bool(b) => b.to_string(),
+            V::Int(n, _) => n.to_string(),
+            V::F32(f) => format!("{f}f"),
+            V::F64(f) => format!("{f}d"),
+            V::Str(s, _) => format!("{:?}", s.trim_end_matches('\0')),
+            V::Bin(b, _) => format!("bin({})", b.len()),
+            V::Array(a, _) => format!("[{}]", a.iter().map(show).collect::<Vec<_>>().join(", ")),
+            V::Map(m, _) => {
+                format!("{{{}}}", m.iter().map(|(k, v)| format!("{}: {}", show(k), show(v))).collect::<Vec<_>>().join(", "))
+            }
+            #[allow(unreachable_patterns)]
+            _ => "ext".into(),
+        }
+    }
+    if let msgpack::Value::Map(m, _) = &d.tone {
+        for (k, v) in m {
+            println!("== {} ==\n{}\n", show(k), show(v));
+        }
+    }
+}
+
+/// `--hlx-check`: offline check of the .hlx to pedal conversion.
+fn hlx_check_tool(args: &[String], i: usize) {
+    // Offline check of the .hlx -> pedal conversion: --hlx-check <template.hxpreset> [file.hlx]
+    let Some(cat) = tool_catalog() else { return };
+    let Some(f) = args.get(i + 1) else {
+        bad!("usage: --hlx-check <template.hxpreset> [file.hlx]");
+        return;
+    };
+    let Some(template) = read_preset(f) else { return };
+    let json = match args.get(i + 2) {
+        Some(p) => {
+            let Some(text) = need(std::fs::read_to_string(p), p) else { return };
+            let Some(j) = need(serde_json::from_str(&text), p) else { return };
+            j
+        }
+        None => hlx::sample(),
+    };
+    match devpreset::DevicePreset::from_hlx(&template, &json, &cat) {
+        Ok((d, notes)) => {
+            let bytes = d.encode();
+            let again = devpreset::DevicePreset::parse(&bytes).map(|x| x.encode() == bytes);
+            println!("converted: {} bytes, parses back identical: {again:?}", bytes.len());
+            for s in d.slots() {
+                let name = s.model.map(|m| cat.model_name(m)).unwrap_or_default();
+                let vals: Vec<String> = s
+                    .values
+                    .iter()
+                    .take(4)
+                    .enumerate()
+                    .map(|(k, v)| {
+                        let (n, meta) = s.model.map(|m| cat.param(m, k)).unwrap_or_default();
+                        format!("{n}={}", catalog::format_value(meta.as_ref(), v.as_f64().unwrap_or(0.0)))
+                    })
+                    .collect();
+                let attach = d.attach(s.path, s.position).map(|a| format!(" attach={a}")).unwrap_or_default();
+                let snaps: String = (0..d.snapshot_names().len())
+                    .map(|k| match d.snapshot_enabled(k, s.wire_block().max(0) as usize) {
+                        Some(true) => '1',
+                        Some(false) => '0',
+                        None => '-',
+                    })
+                    .collect();
+                println!(
+                    "  #{} {:?} {name} on={:?} snaps={snaps} paired={:?}{attach} {}",
+                    s.global,
+                    s.kind,
+                    s.enabled,
+                    s.paired.map(|p| cat.model_name(p)),
+                    vals.join(", ")
+                );
+            }
+            for c in d.controllers() {
+                println!(
+                    "  controller {} kind {} slot {} knob {} cab {} min {:?} max {:?} cc {} snaps {:?}",
+                    c.controller, c.kind, c.wire, c.index, c.cab, c.min, c.max, c.cc, c.snaps
+                );
+            }
+            for w in 0..20 {
+                if let Some(fs) = d.block_footswitch(w) {
+                    println!("  slot {w} on/off is on footswitch {fs}");
                 }
-                #[allow(unreachable_patterns)]
-                _ => "ext".into(),
+            }
+            for n in notes {
+                println!("note: {n}");
             }
         }
-        if let msgpack::Value::Map(m, _) = &d.tone {
-            for (k, v) in m {
-                println!("== {} ==\n{}\n", show(k), show(v));
+        Err(e) => bad_println!("refused: {e}"),
+    }
+}
+
+/// `--list-models`: every effect in the picker with its real-gear name, if known.
+fn list_models_tool() {
+    // Print every effect in the picker with its real-gear name, if known.
+    if let Some(cat) = tool_catalog() {
+        for g in &cat.groups {
+            for m in &g.models {
+                println!("{}\t{}\t{}\t{}", g.category, g.sub, m.name, realnames::real(&m.name).unwrap_or_else(|| "-".into()));
             }
         }
-        return true;
     }
-    if let Some(i) = args.iter().position(|a| a == "--hlx-check") {
-        // Offline check of the .hlx -> pedal conversion: --hlx-check <template.hxpreset> [file.hlx]
-        let Some(cat) = tool_catalog() else { return true };
-        let Some(f) = args.get(i + 1) else {
-            eprintln!("usage: --hlx-check <template.hxpreset> [file.hlx]");
-            return true;
-        };
-        let Some(template) = read_preset(f) else { return true };
-        let json = match args.get(i + 2) {
-            Some(p) => {
-                let Some(text) = need(std::fs::read_to_string(p), p) else { return true };
-                let Some(j) = need(serde_json::from_str(&text), p) else { return true };
-                j
-            }
-            None => hlx::sample(),
-        };
-        match devpreset::DevicePreset::from_hlx(&template, &json, &cat) {
-            Ok((d, notes)) => {
-                let bytes = d.encode();
-                let again = devpreset::DevicePreset::parse(&bytes).map(|x| x.encode() == bytes);
-                println!("converted: {} bytes, parses back identical: {again:?}", bytes.len());
-                for s in d.slots() {
-                    let name = s.model.map(|m| cat.model_name(m)).unwrap_or_default();
-                    let vals: Vec<String> = s
-                        .values
-                        .iter()
-                        .take(4)
-                        .enumerate()
-                        .map(|(k, v)| {
-                            let (n, meta) = s.model.map(|m| cat.param(m, k)).unwrap_or_default();
-                            format!("{n}={}", catalog::format_value(meta.as_ref(), v.as_f64().unwrap_or(0.0)))
-                        })
-                        .collect();
-                    let attach = d.attach(s.path, s.position).map(|a| format!(" attach={a}")).unwrap_or_default();
-                    let snaps: String = (0..d.snapshot_names().len())
-                        .map(|k| match d.snapshot_enabled(k, s.wire_block().max(0) as usize) {
-                            Some(true) => '1',
-                            Some(false) => '0',
-                            None => '-',
-                        })
-                        .collect();
-                    println!(
-                        "  #{} {:?} {name} on={:?} snaps={snaps} paired={:?}{attach} {}",
-                        s.global,
-                        s.kind,
-                        s.enabled,
-                        s.paired.map(|p| cat.model_name(p)),
-                        vals.join(", ")
-                    );
-                }
-                for c in d.controllers() {
-                    println!(
-                        "  controller {} kind {} slot {} knob {} cab {} min {:?} max {:?} cc {} snaps {:?}",
-                        c.controller, c.kind, c.wire, c.index, c.cab, c.min, c.max, c.cc, c.snaps
-                    );
-                }
-                for w in 0..20 {
-                    if let Some(fs) = d.block_footswitch(w) {
-                        println!("  slot {w} on/off is on footswitch {fs}");
-                    }
-                }
-                for n in notes {
-                    println!("note: {n}");
-                }
-            }
-            Err(e) => println!("refused: {e}"),
-        }
-        return true;
+}
+
+/// `--find-boxes`: look for ToneStrand Boxes for 6 seconds and print what answers.
+fn find_boxes_tool() {
+    // Look for ToneStrand Boxes for 6 seconds and print what answers.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _d = boxes::start_discovery(tx.clone());
+    boxes::lookup_local_names(tx);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while let Ok(b) = rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+        let status = boxes::relay_status(&b.host)
+            .map(|s| format!("relay {} pedal {:?} in use {}", s.relay_only, s.pedal, s.client))
+            .unwrap_or_else(|e| e);
+        println!("{} at {} (id {}): {status}", b.name, b.host, b.id);
     }
-    if args.iter().any(|a| a == "--list-models") {
-        // Print every effect in the picker with its real-gear name, if known.
-        if let Some(cat) = tool_catalog() {
-            for g in &cat.groups {
-                for m in &g.models {
-                    println!("{}\t{}\t{}\t{}", g.category, g.sub, m.name, realnames::real(&m.name).unwrap_or_else(|| "-".into()));
-                }
-            }
-        }
-        return true;
-    }
-    if args.iter().any(|a| a == "--find-boxes") {
-        // Look for ToneStrand Boxes for 6 seconds and print what answers.
-        let (tx, rx) = std::sync::mpsc::channel();
-        let _d = boxes::start_discovery(tx.clone());
-        boxes::lookup_local_names(tx);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(6);
-        while let Ok(b) = rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
-            let status = boxes::relay_status(&b.host)
-                .map(|s| format!("relay {} pedal {:?} in use {}", s.relay_only, s.pedal, s.client))
-                .unwrap_or_else(|e| e);
-            println!("{} at {} (id {}): {status}", b.name, b.host, b.id);
-        }
-        return true;
-    }
-    true
 }
 
 /// `--probe`: connect to the first USB pedal, list its setlists and presets,
@@ -915,48 +946,51 @@ fn probe(host: Option<String>) {
             .cloned()
             .or_else(|| settings.saved.iter().find(|b| b.host == host).and_then(|b| settings.token_for(b)))
         else {
-            return println!("no saved pairing for {host}");
+            return bad_println!("no saved pairing for {host}");
         };
         match wire::BoxWire::open(&host, &token, "box") {
             Ok(w) => Box::new(w),
-            Err(e) => return println!("box open failed: {e}"),
+            Err(e) => return bad_println!("box open failed: {e}"),
         }
     } else {
         let pedals = wire::list_usb_pedals();
         println!("USB pedals: {pedals:?}");
-        let Some(p) = pedals.first() else { return };
+        let Some(p) = pedals.first() else {
+            fail();
+            return;
+        };
         match wire::UsbWire::open(p.pid) {
             Ok(w) => Box::new(w),
-            Err(e) => return println!("open failed: {e}"),
+            Err(e) => return bad_println!("open failed: {e}"),
         }
     };
     let mut s = match session::Session::open(w) {
         Ok(s) => s,
-        Err(e) => return println!("session failed: {e}"),
+        Err(e) => return bad_println!("session failed: {e}"),
     };
     println!("connected: {}", s.describe());
     match s.preset_info() {
         Ok(i) => println!("current: {i:?}"),
-        Err(e) => println!("preset_info: {e}"),
+        Err(e) => bad_println!("preset_info: {e}"),
     }
     match s.setlists() {
         Ok(l) => println!("setlists: {l:?}"),
-        Err(e) => println!("setlists: {e}"),
+        Err(e) => bad_println!("setlists: {e}"),
     }
     match s.presets(0) {
         Ok(l) => println!("presets ({}): {:?}", l.len(), &l[..l.len().min(12)]),
-        Err(e) => println!("presets: {e}"),
+        Err(e) => bad_println!("presets: {e}"),
     }
     // Read-only: one stored slot and the IR list, the two reads that were timing out.
     let slot = s.preset_info().map(|i| i.1.max(0)).unwrap_or(0);
     match s.fetch_slot(0, slot) {
         Ok(Some(b)) => println!("fetch slot {slot}: {} bytes", b.len()),
         Ok(None) => println!("fetch slot {slot}: empty"),
-        Err(e) => println!("fetch slot {slot}: {e}"),
+        Err(e) => bad_println!("fetch slot {slot}: {e}"),
     }
     match s.list_irs() {
         Ok(l) => println!("irs ({}): {:?}", l.len(), &l[..l.len().min(8)]),
-        Err(e) => println!("irs: {e}"),
+        Err(e) => bad_println!("irs: {e}"),
     }
     match s.read_current() {
         Ok(b) => match devpreset::DevicePreset::parse(&b) {
@@ -995,9 +1029,9 @@ fn probe(host: Option<String>) {
                     }
                 }
             }
-            Err(e) => println!("document: {e}"),
+            Err(e) => bad_println!("document: {e}"),
         },
-        Err(e) => println!("read_current: {e}"),
+        Err(e) => bad_println!("read_current: {e}"),
     }
     // The app's order: a live read, then idling like the window's worker does, then the reads.
     for round in 0..2 {
@@ -1010,12 +1044,12 @@ fn probe(host: Option<String>) {
         let t = std::time::Instant::now();
         match s.fetch_slot(0, slot) {
             Ok(b) => println!("after idle {round}: fetch slot {slot}: {:?} bytes in {:?}", b.map(|x| x.len()), t.elapsed()),
-            Err(e) => println!("after idle {round}: fetch slot {slot}: {e} after {:?}", t.elapsed()),
+            Err(e) => bad_println!("after idle {round}: fetch slot {slot}: {e} after {:?}", t.elapsed()),
         }
         let t = std::time::Instant::now();
         match s.list_irs() {
             Ok(l) => println!("after idle {round}: irs {} in {:?}", l.len(), t.elapsed()),
-            Err(e) => println!("after idle {round}: irs: {e} after {:?}", t.elapsed()),
+            Err(e) => bad_println!("after idle {round}: irs: {e} after {:?}", t.elapsed()),
         }
         let _ = s.read_current();
     }
@@ -1027,14 +1061,14 @@ fn probe(host: Option<String>) {
 /// number ending in `f` for a 32-bit float (`0.5f`). Keys are numbers.
 fn op_raw_tool(rest: &[String]) {
     let (Some(host), Some(op)) = (rest.first(), rest.get(1)) else {
-        eprintln!("usage: --op-raw <box address> <op> <key=value>...   e.g. 30 98=8 29=true 26=0 28=6 119=false");
+        bad!("usage: --op-raw <box address> <op> <key=value>...   e.g. 30 98=8 29=true 26=0 28=6 119=false");
         return;
     };
     let Some(op) = need(op.parse::<i64>(), "op") else { return };
     let mut pairs = Vec::new();
     for kv in &rest[2..] {
         let Some((k, v)) = kv.split_once('=') else {
-            eprintln!("{kv}: write key=value");
+            bad!("{kv}: write key=value");
             return;
         };
         let Some(k) = need(k.parse::<i64>(), k) else { return };
@@ -1044,14 +1078,14 @@ fn op_raw_tool(rest: &[String]) {
             _ if v.ends_with('f') => match v.trim_end_matches('f').parse::<f32>() {
                 Ok(f) => Value::F32(f),
                 Err(_) => {
-                    eprintln!("{v}: not a number");
+                    bad!("{v}: not a number");
                     return;
                 }
             },
             _ => match v.parse::<i64>() {
                 Ok(n) => Value::int(n),
                 Err(_) => {
-                    eprintln!("{v}: not a number");
+                    bad!("{v}: not a number");
                     return;
                 }
             },
@@ -1061,7 +1095,7 @@ fn op_raw_tool(rest: &[String]) {
     let Some(mut s) = open_session(Some(host)) else { return };
     match s.request(op, Value::map(pairs)) {
         Ok((status, result)) => println!("status {status}, result {}", result.summary()),
-        Err(e) => println!("error: {e}"),
+        Err(e) => bad_println!("error: {e}"),
     }
 }
 
@@ -1069,6 +1103,14 @@ fn op_raw_tool(rest: &[String]) {
 mod tests {
     use super::*;
     use crate::catalog::{read_pack_meta, Catalog, PACK_FORMAT};
+
+    #[test]
+    fn a_failed_step_makes_the_tool_exit_nonzero() {
+        // `failed()` is read by `run` after the tool; a value and a problem both pass through `need` unchanged.
+        assert_eq!(need(Ok::<i32, String>(3), "x"), Some(3));
+        assert_eq!(need(Err::<i32, String>("boom".into()), "x"), None);
+        assert!(failed());
+    }
 
     #[test]
     fn export_focus_writes_pack_and_meta_and_refuses_overwrite() {

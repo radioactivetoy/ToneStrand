@@ -15,7 +15,8 @@ been tried.
 | Effect swapped, added or removed | The chain is read again | events 28, 39, 40, 43, 47 (guessed from the request numbers; worked on the Stomp) |
 | Block moved | The chain is read again half a second later | event 49 `{75, 76}` |
 | Snapshot picked | The snapshot chip and the block states change | events 42 and 46 `{92}` |
-| Tempo turned | The BPM changes | event 22 `{118: 15, 119}` |
+| Tempo turned | The BPM changes | event 22 `{118: 15, 119}` (16 on a Helix) |
+| Block picked on the unit | The same block is selected in the live tab | event 39 `{98}` |
 | Another preset picked | The preset list and the live tab show it | events 1, 20, 4 |
 
 ## Not followed yet

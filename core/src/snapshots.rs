@@ -186,7 +186,7 @@ impl Source {
             Some(Source::Snapshots)
         } else if code == f.midi_ctrl {
             Some(Source::Midi)
-        } else if (1..=2).contains(&code) {
+        } else if (1..=f.exp_count).contains(&code) {
             Some(Source::Exp(code))
         } else if code >= f.fs_first && code < f.fs_first + f.fs_count {
             Some(Source::Footswitch(code - f.fs_first + 1))
@@ -628,6 +628,22 @@ pub fn set_device(doc: &mut Value, device: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_source_reads_back_as_what_it_was_written_as() {
+        for (device, _) in UNITS {
+            let f = family_of_device(device);
+            let mut all = vec![Source::Snapshots, Source::Midi];
+            all.extend((1..=f.exp_count).map(Source::Exp));
+            all.extend((1..=f.fs_count).map(Source::Footswitch));
+            for s in all {
+                assert_eq!(Source::from_code(s.code(f), f), Some(s), "{s:?} on {}", f.name);
+            }
+        }
+        // A Helix has a third expression pedal; a Stomp's code 3 is its footswitch 1.
+        assert_eq!(Source::from_code(3, family_of_device(2162689)), Some(Source::Exp(3)));
+        assert_eq!(Source::from_code(3, family_of_device(2162694)), Some(Source::Footswitch(1)));
+    }
 
     #[test]
     fn snapshots_keep_their_own_values() {

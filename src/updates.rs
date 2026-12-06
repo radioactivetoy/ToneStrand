@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const LATEST: &str = "https://api.github.com/repos/radioactivetoy/ToneStrand/releases/latest";
+const DOWNLOADS: &str = "https://github.com/radioactivetoy/ToneStrand/releases/download/";
 pub const RELEASES_PAGE: &str = "https://github.com/radioactivetoy/ToneStrand/releases/latest";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,10 +161,24 @@ pub fn installed_copy() -> bool {
 /// installer starts the new one when it is done (blocks while downloading; run it on a thread).
 pub fn install(r: &Release) -> Result<(), String> {
     let url = r.installer.as_ref().ok_or("this release has no Windows installer")?;
-    let dir: PathBuf = std::env::temp_dir().join("tonestrand-update");
-    let _ = std::fs::create_dir_all(&dir);
+    // What the release data says is not trusted blindly: the file comes from this project's releases over https, and
+    // the version is only ever a file name part.
+    if !url.starts_with(DOWNLOADS) {
+        return Err("the installer is not on this project's releases page".into());
+    }
+    if r.version.is_empty() || !r.version.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return Err("the release has an odd version name".into());
+    }
+    let dir: PathBuf = std::env::temp_dir().join(format!("tonestrand-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not make a folder for the download: {e}"))?;
     let file = dir.join(format!("ToneStrand-Setup-{}.exe", r.version));
-    let o = curl().args(["--max-time", "300", "-o"]).arg(&file).arg(url).output().map_err(|_| "could not run curl".to_string())?;
+    let o = curl()
+        .args(["--proto", "=https", "--proto-redir", "=https", "--max-time", "300", "-o"])
+        .arg(&file)
+        .arg(url)
+        .output()
+        .map_err(|_| "could not run curl".to_string())?;
     if !o.status.success() {
         let _ = std::fs::remove_file(&file);
         return Err(format!("the download failed: {}", String::from_utf8_lossy(&o.stderr).trim()));

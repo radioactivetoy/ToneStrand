@@ -265,18 +265,18 @@ fn write(v: &Value, out: &mut Vec<u8>) {
             };
             match fixed {
                 Some(tag) if *fmt == tag || *fmt == AUTO => out.push(tag),
-                _ => write_len(
-                    if n < 256 {
-                        0xc7
-                    } else if n < 65536 {
-                        0xc8
-                    } else {
-                        0xc9
-                    },
-                    0xc7,
-                    n,
-                    out,
-                ),
+                _ => {
+                    // The width it was read with, while the length still fits it.
+                    let tag = match *fmt {
+                        0xc7 if n < 256 => 0xc7,
+                        0xc8 if n < 65536 => 0xc8,
+                        0xc9 => 0xc9,
+                        _ if n < 256 => 0xc7,
+                        _ if n < 65536 => 0xc8,
+                        _ => 0xc9,
+                    };
+                    write_len(tag, 0xc7, n, out)
+                }
             }
             out.push(*t as u8);
             out.extend_from_slice(b);
@@ -301,7 +301,9 @@ fn fits(n: i64, fmt: u8) -> bool {
         0xcc => (0..=0xff).contains(&n),
         0xcd => (0..=0xffff).contains(&n),
         0xce => (0..=0xffff_ffff).contains(&n),
-        0xcf => n >= 0,
+        // A read 0xcf above i64::MAX holds its bits as a negative number (`Value::Int` has no wider form); writing it back
+        // as the same 8 bytes keeps the document byte for byte.
+        0xcf => true,
         0xd0 => (i8::MIN as i64..=i8::MAX as i64).contains(&n),
         0xd1 => (i16::MIN as i64..=i16::MAX as i64).contains(&n),
         0xd2 => (i32::MIN as i64..=i32::MAX as i64).contains(&n),
@@ -406,11 +408,10 @@ impl<'a> Decoder<'a> {
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
-        if self.pos + n > self.buf.len() {
-            return Err(DecodeError("truncated"));
-        }
-        let s = &self.buf[self.pos..self.pos + n];
-        self.pos += n;
+        // `pos + n` could wrap on a 32-bit target when a damaged length is huge.
+        let end = self.pos.checked_add(n).filter(|e| *e <= self.buf.len()).ok_or(DecodeError("truncated"))?;
+        let s = &self.buf[self.pos..end];
+        self.pos = end;
         Ok(s)
     }
     fn u8(&mut self) -> Result<u8, DecodeError> {
@@ -600,5 +601,54 @@ mod tests {
             out.extend(v.encode());
         }
         assert_eq!(out, raw);
+    }
+
+    fn round_trip(raw: &[u8]) {
+        let vals = Decoder::decode_all(raw).unwrap();
+        let mut out = Vec::new();
+        for v in &vals {
+            out.extend(v.encode());
+        }
+        assert_eq!(out, raw, "{raw:02x?}");
+    }
+
+    #[test]
+    fn every_string_and_binary_width_round_trips_byte_for_byte() {
+        // str: fixstr, str8, str16, str32 (the same short text in each); bin: 8, 16, 32 bit lengths; ext: fixext and ext8/16/32.
+        round_trip(&[0xa2, b'h', b'i']);
+        round_trip(&[0xd9, 2, b'h', b'i']);
+        round_trip(&[0xda, 0, 2, b'h', b'i']);
+        round_trip(&[0xdb, 0, 0, 0, 2, b'h', b'i']);
+        round_trip(&[0xc4, 2, 1, 2]);
+        round_trip(&[0xc5, 0, 2, 1, 2]);
+        round_trip(&[0xc6, 0, 0, 0, 2, 1, 2]);
+        round_trip(&[0xd4, 5, 9]);
+        round_trip(&[0xc7, 2, 5, 9, 9]);
+        round_trip(&[0xc8, 0, 2, 5, 9, 9]);
+        round_trip(&[0xc9, 0, 0, 0, 2, 5, 9, 9]);
+        // Text that is not UTF-8 is kept as bytes and written back as the string it was.
+        round_trip(&[0xa2, 0xff, 0xfe]);
+        round_trip(&[0xda, 0, 2, 0xff, 0xfe]);
+    }
+
+    #[test]
+    fn a_64_bit_unsigned_above_i64_max_keeps_its_bytes() {
+        round_trip(&[0xcf, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        round_trip(&[0xcf, 0x80, 0, 0, 0, 0, 0, 0, 0]);
+        round_trip(&[0xcf, 0, 0, 0, 0, 0, 0, 0, 7]);
+        round_trip(&[0xcf, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        // A number made here is still written in its shortest form.
+        assert_eq!(Value::int(-1).encode(), [0xff]);
+        assert_eq!(Value::int(1 << 40).encode()[0], 0xcf);
+    }
+
+    #[test]
+    fn a_length_longer_than_the_data_is_truncated_not_a_panic() {
+        assert!(Decoder::decode_all(&[0xc6, 0xff, 0xff, 0xff, 0xff, 1]).is_err());
+        assert!(Decoder::decode_all(&[0xdb, 0xff, 0xff, 0xff, 0xff, b'a']).is_err());
+        assert!(Decoder::decode_all(&[0xc9, 0xff, 0xff, 0xff, 0xff, 1, 2]).is_err());
+        let mut d = Decoder::new(&[1, 2, 3]);
+        assert!(d.take(usize::MAX).is_err(), "pos + n must not wrap");
+        assert!(d.take(3).is_ok());
     }
 }

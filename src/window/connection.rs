@@ -80,13 +80,19 @@ impl App {
         }
 
         let mut events = Vec::new();
+        let mut gone = std::mem::take(&mut self.link_dead);
         if let Some(l) = &self.link {
-            while let Ok(e) = l.rx.try_recv() {
-                events.push(e);
-            }
+            let (e, g) = drain_events(&l.rx);
+            events = e;
+            gone |= g;
         }
         for e in events {
             self.on_event(e);
+        }
+        // The pedal thread is gone without having said so (it stopped, or a send found nobody listening). What it did say
+        // was handled first; if that already ended the link there is nothing left to do.
+        if gone && self.link.is_some() {
+            self.on_event(Event::Disconnected("The link to the pedal stopped".into()));
         }
         if self.link.is_some() || self.pairing.is_some() || self.status_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(200));
@@ -191,6 +197,17 @@ impl App {
                 self.ir_kinds.clear();
                 self.current = None;
                 self.chosen = None;
+                // Whatever was waiting for an answer, or built for this pedal, must not outlive the link: it could be
+                // accepted after connecting another pedal.
+                self.confirm = None;
+                self.picker = None;
+                self.slot_drop = None;
+                self.ir_rename = None;
+                self.ir_plan = None;
+                self.restore = None;
+                self.restore_all = None;
+                self.tests.running = false;
+                self.refresh.reset();
                 for d in &mut self.docs {
                     if let DocKind::Device { origin, .. } = &mut d.kind {
                         if matches!(origin, Origin::Live { .. }) {
@@ -215,8 +232,8 @@ impl App {
                 let name = |n: i64| cat.as_ref().map(|c| c.model_name(n)).unwrap_or_else(|| format!("Model {n}"));
                 self.refusal = Some((device::refusal_message(code, &action, name), Instant::now()));
             }
+            Event::EditFailed => self.refresh.failed(),
             Event::Error(m) => {
-                self.refresh.failed();
                 self.busy = None;
                 self.note(LogLevel::Bad, m);
             }
@@ -237,10 +254,14 @@ impl App {
                 self.ir_kinds.retain(|k, _| list.contains(k));
                 crate::nam::set_slot_kinds(self.ir_kinds.iter().map(|((s, _), n)| (*s, *n)).collect());
                 self.irs = Some(list);
-                self.ir_sel.retain(|_| true);
+                if let Some(irs) = &self.irs {
+                    keep_existing_irs(&mut self.ir_sel, irs);
+                }
                 if !unknown.is_empty() {
                     if let Some(l) = &self.link {
-                        let _ = l.tx.send(Cmd::IrKinds(unknown));
+                        if l.tx.send(Cmd::IrKinds(unknown)).is_err() {
+                            self.link_dead = true;
+                        }
                     }
                 }
             }
@@ -259,8 +280,9 @@ impl App {
             Event::Current(sl, idx, name) => self.current = Some((sl, idx, name)),
             Event::ParamChanged(block, cab, index, value) => {
                 // A knob turned on the pedal. The pedal also says it for what this window sent a moment ago: that is
-                // skipped, so that an older value doesn't pull a knob back while it is being dragged.
-                let ours = self.last_live_send.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+                // skipped (the same knob and value), so that an older value doesn't pull a knob back while it is being
+                // dragged. Any other message is a knob turned on the unit and is shown.
+                let ours = self.sent_knobs.is_echo(Instant::now(), block, cab, index as i64, &value);
                 if !ours {
                     if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. }))
                     {
@@ -283,12 +305,19 @@ impl App {
                 }
             }
             Event::TempoChanged(bpm) => {
-                let ours = self.last_live_send.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
-                if !ours {
-                    if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. }))
-                    {
-                        if let DocKind::Device { preset, .. } = &mut doc.kind {
-                            preset.set_tempo(bpm);
+                // The window never sends a tempo to the pedal (the BPM box only edits the document), so a tempo message
+                // is always the unit's own and is always shown.
+                if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+                    if let DocKind::Device { preset, .. } = &mut doc.kind {
+                        preset.set_tempo(bpm);
+                    }
+                }
+            }
+            Event::BlockSelected(block) => {
+                if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+                    if let DocKind::Device { preset, .. } = &doc.kind {
+                        if let Some(s) = preset.slots().iter().find(|s| s.wire_block() == block) {
+                            doc.selected = Some(s.global);
                         }
                     }
                 }
@@ -310,7 +339,11 @@ impl App {
                 }
                 self.busy = None;
                 let slot = index.max(0) as usize;
-                let name = self.presets.get(slot).cloned().unwrap_or_default();
+                // The pedal's own name for it (sent just before) when it is for this slot; else the list's.
+                let name = match &self.current {
+                    Some((sl, idx, n)) if *idx == index && *sl == setlist && !n.is_empty() => n.clone(),
+                    _ => self.presets.get(slot).cloned().unwrap_or_default(),
+                };
                 let Some(blob) = blob else {
                     self.note(LogLevel::Info, format!("{} is empty", slot_label(slot)));
                     return;
@@ -332,9 +365,17 @@ impl App {
                         let label = slot_label(slot);
                         let title = if live { format!("Live · {label} {name}") } else { format!("{label} {name}") };
                         // There is one live tab: it follows whatever the pedal is playing.
-                        let existing =
-                            if live { self.docs.iter().position(|d| d.is_live()) } else { self.docs.iter().position(|d| d.title == title) };
+                        // A slot tab with changes you haven't saved is never replaced: the pedal's copy opens next to it.
+                        let existing = if live {
+                            self.docs.iter().position(|d| d.is_live())
+                        } else {
+                            self.docs.iter().position(|d| d.title == title && !d.dirty)
+                        };
                         if let Some(i) = existing {
+                            if !live {
+                                self.docs[i].undo.clear();
+                                self.docs[i].redo.clear();
+                            }
                             let keep = self.docs[i].selected.filter(|_| self.docs[i].name == name);
                             self.docs[i].kind = DocKind::Device { preset, origin };
                             self.docs[i].dirty = false;
@@ -347,6 +388,18 @@ impl App {
                                 self.active = i;
                             }
                         } else {
+                            // The copies kept from an earlier link are out of date now: the live tab replaces them.
+                            // (One with changes is kept.)
+                            if live {
+                                while let Some(i) = self.docs.iter().position(|d| {
+                                    !d.dirty
+                                        && d.path.is_none()
+                                        && d.title.ends_with(" (offline)")
+                                        && matches!(d.kind, DocKind::Device { origin: Origin::File, .. })
+                                }) {
+                                    self.close_tab(i);
+                                }
+                            }
                             self.docs.push(Doc {
                                 id: next_doc_id(),
                                 title,
@@ -360,7 +413,15 @@ impl App {
                                 redo: Vec::new(),
                                 last_edit: None,
                             });
-                            self.active = self.docs.len() - 1;
+                            // A live tab that comes back (it was closed, or the link was made again) does not pull the
+                            // person off a tab with changes they have not saved.
+                            let elsewhere =
+                                self.docs.get(self.active).is_some_and(|d| !d.is_live() && d.dirty) && self.view == View::Editor;
+                            // Nor does it when the person closed it: only the first one of a connection takes the focus.
+                            let first = live && !std::mem::replace(&mut self.live_focused, true);
+                            if !live || (!elsewhere && first) {
+                                self.active = self.docs.len() - 1;
+                            }
                         }
                     }
                     Err(e) => self.note(LogLevel::Bad, e),
@@ -396,6 +457,7 @@ impl App {
     fn start_link(&mut self, target: Target, ctx: &egui::Context) {
         self.last_target = Some(target.clone());
         self.refresh.reset();
+        self.live_focused = false;
         let c = ctx.clone();
         self.link = Some(device::connect(target, move || c.request_repaint()));
         self.connecting = true;
@@ -904,6 +966,23 @@ impl App {
     }
 }
 
+/// Drop the selected IR slots that are not in the new list.
+fn keep_existing_irs(sel: &mut std::collections::BTreeSet<i64>, list: &[(i64, String)]) {
+    sel.retain(|s| list.iter().any(|(slot, _)| slot == s));
+}
+
+/// Everything waiting from the pedal thread, and whether that thread has gone (its sending end is dropped).
+fn drain_events(rx: &Receiver<Event>) -> (Vec<Event>, bool) {
+    let mut events = Vec::new();
+    loop {
+        match rx.try_recv() {
+            Ok(e) => events.push(e),
+            Err(std::sync::mpsc::TryRecvError::Empty) => return (events, false),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return (events, true),
+        }
+    }
+}
+
 /// What is being dragged in the pedal's preset list: the slot it came from.
 struct PresetDrag(usize);
 
@@ -983,6 +1062,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selection_keeps_only_slots_that_still_exist() {
+        let mut sel: std::collections::BTreeSet<i64> = [1, 2, 9].into_iter().collect();
+        keep_existing_irs(&mut sel, &[(1, "A".into()), (2, "B".into()), (3, "C".into())]);
+        assert_eq!(sel.into_iter().collect::<Vec<_>>(), vec![1, 2]);
+    }
+
+    #[test]
+    fn a_stopped_thread_is_noticed_after_its_last_events() {
+        let (tx, rx) = channel::<Event>();
+        tx.send(Event::Busy("x".into())).unwrap();
+        let (events, gone) = drain_events(&rx);
+        assert_eq!(events.len(), 1);
+        assert!(!gone, "the sender is still there");
+        tx.send(Event::Busy("y".into())).unwrap();
+        drop(tx);
+        let (events, gone) = drain_events(&rx);
+        assert_eq!(events.len(), 1, "what was said before it stopped is still read");
+        assert!(gone);
+    }
 
     #[test]
     fn reconnect_waits_longer_each_time_then_gives_up() {

@@ -192,6 +192,7 @@ fn to_value(old: &Value, fv: FocusValue) -> Value {
     match old {
         Value::Bool(_) => Value::Bool(num != 0.0),
         Value::Int(..) => Value::int(num.round() as i64),
+        Value::F64(_) => Value::F64(num),
         _ => Value::F32(num as f32),
     }
 }
@@ -379,8 +380,14 @@ impl PadTarget for DeviceTarget<'_> {
 }
 
 /// A pad's memory (puck, Revert, Undo) belongs to one snapshot, so it never writes one snapshot's values into another.
-pub(super) fn pad_id(s: &SlotView, symbol: &str, snapshot: usize) -> egui::Id {
-    egui::Id::new(("focus-pad", s.path, s.position, symbol, snapshot))
+/// It belongs to one document too (`doc`), so two tabs with the same effect in the same place never share it.
+pub(super) fn pad_id(doc: u64, s: &SlotView, symbol: &str, snapshot: usize) -> egui::Id {
+    egui::Id::new(("focus-pad", doc, s.path, s.position, symbol, snapshot))
+}
+
+/// The same for a .hlx file's block.
+pub(super) fn hlx_pad_id(doc: u64, file_name: &str, dsp: &str, key: &str, symbol: &str, snapshot: usize) -> egui::Id {
+    egui::Id::new(("focus-pad-hlx", doc, file_name, dsp, key, symbol, snapshot))
 }
 
 /// What the knob grid beside the pad needs: the knobs the pad moves and the values before its first gesture.
@@ -1155,6 +1162,27 @@ mod tests {
         assert_eq!(to_value(&Value::int(3), FocusValue::Float(4.6)), Value::int(5));
         assert_eq!(to_value(&Value::F32(0.1), FocusValue::Float(0.5)), Value::F32(0.5));
         assert_eq!(to_value(&Value::F32(0.1), FocusValue::Bool(true)), Value::F32(1.0));
+        assert_eq!(to_value(&Value::F64(0.1), FocusValue::Float(0.3)), Value::F64(0.3), "a float keeps its width");
+        assert_eq!(to_value(&Value::F64(0.1), FocusValue::Bool(true)), Value::F64(1.0));
+    }
+
+    #[test]
+    fn two_documents_never_share_a_pads_memory() {
+        let slot = SlotView {
+            global: 0,
+            path: 0,
+            position: 2,
+            kind: crate::devpreset::Kind::Block,
+            model: None,
+            paired: None,
+            enabled: Some(true),
+            values: Vec::new(),
+        };
+        assert_ne!(pad_id(1, &slot, "HD2_AmpX", 0), pad_id(2, &slot, "HD2_AmpX", 0));
+        assert_eq!(pad_id(1, &slot, "HD2_AmpX", 0), pad_id(1, &slot, "HD2_AmpX", 0));
+        assert_ne!(pad_id(1, &slot, "HD2_AmpX", 0), pad_id(1, &slot, "HD2_AmpX", 1), "a snapshot has its own");
+        assert_ne!(hlx_pad_id(1, "Tone", "dsp0", "block0", "HD2_AmpX", 0), hlx_pad_id(2, "Tone", "dsp0", "block0", "HD2_AmpX", 0));
+        assert_eq!(hlx_pad_id(5, "Tone", "dsp0", "block0", "HD2_AmpX", 0), hlx_pad_id(5, "Tone", "dsp0", "block0", "HD2_AmpX", 0));
     }
 
     #[test]

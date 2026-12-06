@@ -97,6 +97,11 @@ impl App {
 
     fn start_install(&mut self, ctx: &egui::Context) {
         let Some(Found::Newer(r)) = self.update.found.clone() else { return };
+        // The installer closes this window: unsaved work is dealt with first, not after the installer has started.
+        if self.docs.iter().any(Doc::needs_save) {
+            self.update.error = Some("save or close the presets you have changed first".into());
+            return;
+        }
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         self.update.error = None;

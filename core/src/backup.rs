@@ -12,6 +12,8 @@ use std::io::Read;
 use serde_json::Value;
 
 const CEILING: u64 = 64 * 1024 * 1024;
+/// All the entries of one backup together, unpacked.
+const TOTAL_CEILING: u64 = 256 * 1024 * 1024;
 
 /// One preset taken out: its slot in the setlist, name and .hlx document.
 pub struct Preset {
@@ -113,8 +115,8 @@ pub fn read_hxb(b: &[u8]) -> Result<Contents, String> {
     if version != 1 {
         return Err(format!("it's backup format {version}; only format 1 is known"));
     }
-    let index = u64le(b, 8) as usize;
-    let count = u64le(b, 16) as usize;
+    let index = usize::try_from(u64le(b, 8)).unwrap_or(usize::MAX);
+    let count = usize::try_from(u64le(b, 16)).unwrap_or(usize::MAX);
     if !(1..=4096).contains(&count) || index < 48 || index.checked_add(36 * count).is_none_or(|end| end > b.len()) {
         return Err("its index is damaged or cut short".into());
     }
@@ -135,12 +137,20 @@ pub fn read_hxb(b: &[u8]) -> Result<Contents, String> {
         if i == 0 {
             continue; // the index's own header
         }
-        let (offset, stored, compressed, size) =
-            (u64le(b, o + 4) as usize, u64le(b, o + 12) as usize, u32le(b, o + 20) != 0, u64le(b, o + 24));
+        let (offset, stored, compressed, size) = (
+            usize::try_from(u64le(b, o + 4)).unwrap_or(usize::MAX),
+            usize::try_from(u64le(b, o + 12)).unwrap_or(usize::MAX),
+            u32le(b, o + 20) != 0,
+            u64le(b, o + 24),
+        );
         if offset < 48 || offset.checked_add(stored).is_none_or(|end| end > b.len()) || size > CEILING {
             return Err(format!("entry {tag} points outside the file"));
         }
         entries.push(Entry { tag, offset, stored, compressed, size });
+    }
+    // Entries may point at the same bytes: what they claim to unpack to, all together, has a limit too.
+    if entries.iter().map(|e| e.size).sum::<u64>() > TOTAL_CEILING {
+        return Err("it claims far more data than a Helix backup holds".into());
     }
     let chunk = |e: &Entry| -> Result<Vec<u8>, String> {
         let raw = &b[e.offset..e.offset + e.stored];

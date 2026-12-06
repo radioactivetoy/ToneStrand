@@ -4,12 +4,20 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+/// A temporary file name no other write in this process or another one is using: the process id tells programs apart,
+/// a counter tells two writes in one program apart (two threads writing the same file used to share one name).
+fn temp_name(name: &str) -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!(".{name}.{}.{n}.tmp", std::process::id())
+}
+
 /// Write `bytes` to `path` through a temporary file next to it, so a crash or a
 /// full disk leaves either the old file or the new one, never a truncated mix.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let tmp = dir.join(temp_name(&name));
     let result = (|| {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
@@ -253,6 +261,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn temp_names_differ_within_one_process() {
+        let names: std::collections::HashSet<String> = (0..100).map(|_| temp_name("a.hlx")).collect();
+        assert_eq!(names.len(), 100);
+        assert!(names.iter().all(|n| n.starts_with(".a.hlx.") && n.ends_with(".tmp")));
     }
 
     #[test]

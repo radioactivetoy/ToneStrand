@@ -74,7 +74,11 @@ impl App {
         for (i, (file, l)) in loaded.into_iter().enumerate() {
             // A .wav can be either: the first samples of a converted NAM capture say so.
             let nam = crate::irs::is_nam_capture(&l.audio);
-            let slot = targets.get(i).copied().unwrap_or(0);
+            // No free slot left for this one: it is not sent (never quietly put in slot 1).
+            let Some(slot) = targets.get(i).copied() else {
+                problems.push(format!("✖ {}: no free slot left for it", l.name));
+                continue;
+            };
             rows.push(IrPlanRow { file, name: l.name, audio: l.audio, slot, nam, notes: l.notes.join(", ") });
         }
         self.ir_plan = Some(IrPlan { rows, problems, firmware_ok: crate::nam::enabled() });

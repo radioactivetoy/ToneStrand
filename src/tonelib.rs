@@ -61,6 +61,18 @@ pub fn converted_path(nam: &Path) -> PathBuf {
     nam.with_file_name(format!("{stem} NAM.wav"))
 }
 
+/// Move a dropped file into a folder. A capture moves with its converted file, but only once the capture itself
+/// has moved: if that fails, both stay where they were.
+fn move_dropped(f: &Path, dir: &Path) -> Result<(), String> {
+    let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    folders::move_into(f, dir).map_err(|e| format!("Could not move \"{name}\": {e}"))?;
+    let conv = converted_path(f);
+    if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("nam")) && conv.is_file() {
+        folders::move_into(&conv, dir).map_err(|e| format!("Moved \"{name}\" but not its converted file: {e}"))?;
+    }
+    Ok(())
+}
+
 impl ToneLib {
     pub fn new(root: PathBuf) -> ToneLib {
         ToneLib { root, ..Default::default() }
@@ -190,11 +202,8 @@ impl ToneLib {
                         FolderEvent::Dropped(files, to) => {
                             let dir = if to.is_empty() { self.root.clone() } else { self.root.join(&to) };
                             for f in files {
-                                // A capture moves with its converted file.
-                                let conv = converted_path(&f);
-                                let _ = folders::move_into(&f, &dir);
-                                if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("nam")) && conv.is_file() {
-                                    let _ = folders::move_into(&conv, &dir);
+                                if let Err(e) = move_dropped(&f, &dir) {
+                                    self.pane.error = Some(e);
                                 }
                             }
                             rescan = true;
@@ -388,5 +397,43 @@ impl ToneLib {
             self.scan(opts);
         }
         actions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tonestrand-tonelib-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_capture_moves_with_its_converted_file() {
+        let d = scratch("move");
+        let (nam, to) = (d.join("Amp.nam"), d.join("Amps"));
+        std::fs::write(&nam, b"n").unwrap();
+        std::fs::write(converted_path(&nam), b"w").unwrap();
+        move_dropped(&nam, &to).unwrap();
+        assert!(to.join("Amp.nam").is_file() && to.join("Amp NAM.wav").is_file());
+        assert!(!nam.exists() && !converted_path(&nam).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_converted_file_stays_when_the_capture_cant_move() {
+        let d = scratch("stuck");
+        let (nam, to) = (d.join("Amp.nam"), d.join("Amps"));
+        std::fs::write(&nam, b"n").unwrap();
+        std::fs::write(converted_path(&nam), b"w").unwrap();
+        // The target is a file, not a folder: nothing can move into it.
+        std::fs::write(&to, b"x").unwrap();
+        let e = move_dropped(&nam, &to).unwrap_err();
+        assert!(e.contains("Amp.nam"), "{e}");
+        assert!(nam.is_file() && converted_path(&nam).is_file(), "both stay where they were");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

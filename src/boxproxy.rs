@@ -44,6 +44,10 @@ pub fn brief(v: &Value, depth: usize) -> String {
     }
 }
 
+/// The largest WebSocket frame believed: a whole preset backup stream is well under this (the backup reader caps a stream
+/// at 64 MB too).
+const MAX_FRAME: usize = 64 * 1024 * 1024;
+
 /// One direction of one connection: the HTTP start, then WebSocket frames, then pedal frames and messages.
 struct Tap {
     /// "computer -> box" or "box -> computer".
@@ -105,12 +109,13 @@ impl Tap {
         }
     }
 
-    fn feed(&mut self, data: &[u8]) {
+    /// Read what passes. False when the peer broke the protocol (a frame too large to be real): the connection is closed.
+    fn feed(&mut self, data: &[u8]) -> bool {
         match self.state {
             State::Plain => {}
             State::Http => {
                 self.buf.extend_from_slice(data);
-                let Some(end) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") else { return };
+                let Some(end) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") else { return true };
                 let head = String::from_utf8_lossy(&self.buf[..end]).into_owned();
                 let rest = self.buf[end + 4..].to_vec();
                 self.buf.clear();
@@ -121,22 +126,24 @@ impl Tap {
                 self.say(&format!("http: {first}"));
                 if upgrade {
                     self.state = State::WebSocket;
-                    self.ws(&rest);
+                    return self.ws(&rest);
                 } else {
                     self.state = State::Plain;
                 }
             }
-            State::WebSocket => self.ws(data),
+            State::WebSocket => return self.ws(data),
         }
+        true
     }
 
-    /// Read WebSocket frames (client frames are masked) and hand each completed message on.
-    fn ws(&mut self, data: &[u8]) {
+    /// Read WebSocket frames (client frames are masked) and hand each completed message on. False on a frame whose length
+    /// is not believable.
+    fn ws(&mut self, data: &[u8]) -> bool {
         self.buf.extend_from_slice(data);
         loop {
             let b = &self.buf;
             if b.len() < 2 {
-                return;
+                return true;
             }
             let (fin, rsv1, opcode) = (b[0] & 0x80 != 0, b[0] & 0x40 != 0, b[0] & 0x0f);
             let masked = b[1] & 0x80 != 0;
@@ -144,31 +151,39 @@ impl Tap {
             let mut at = 2;
             if len == 126 {
                 if b.len() < 4 {
-                    return;
+                    return true;
                 }
                 len = u16::from_be_bytes([b[2], b[3]]) as usize;
                 at = 4;
             } else if len == 127 {
                 if b.len() < 10 {
-                    return;
+                    return true;
                 }
-                len = u64::from_be_bytes(b[2..10].try_into().unwrap_or([0; 8])) as usize;
+                let n = u64::from_be_bytes(b[2..10].try_into().unwrap_or([0; 8]));
+                match usize::try_from(n) {
+                    Ok(n) if n <= MAX_FRAME => len = n,
+                    _ => return self.too_large(n),
+                }
                 at = 10;
+            }
+            if len > MAX_FRAME {
+                return self.too_large(len as u64);
             }
             let mask: Option<[u8; 4]> = masked.then(|| b.get(at..at + 4).and_then(|m| m.try_into().ok())).flatten();
             if masked {
                 at += 4;
             }
-            if b.len() < at + len {
-                return;
+            let Some(end) = at.checked_add(len) else { return self.too_large(len as u64) };
+            if b.len() < end {
+                return true;
             }
-            let mut payload = b[at..at + len].to_vec();
+            let mut payload = b[at..end].to_vec();
             if let Some(m) = mask {
                 for (i, x) in payload.iter_mut().enumerate() {
                     *x ^= m[i % 4];
                 }
             }
-            self.buf.drain(..at + len);
+            self.buf.drain(..end);
             if rsv1 {
                 self.say("a compressed WebSocket frame: not readable here");
                 continue;
@@ -198,6 +213,12 @@ impl Tap {
                 }
             }
         }
+    }
+
+    fn too_large(&mut self, n: u64) -> bool {
+        self.say(&format!("a WebSocket frame of {n} bytes is not believable: closing this connection"));
+        self.buf.clear();
+        false
     }
 
     /// One USB transfer: frames of the pedal's channels, reassembled into request/reply messages.
@@ -267,8 +288,7 @@ fn pump(mut from: TcpStream, mut to: TcpStream, mut tap: Tap) {
         match from.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                tap.feed(&buf[..n]);
-                if to.write_all(&buf[..n]).is_err() {
+                if !tap.feed(&buf[..n]) || to.write_all(&buf[..n]).is_err() {
                     break;
                 }
             }
@@ -379,6 +399,29 @@ mod tests {
         assert!(t.state == State::WebSocket);
         assert!(t.leftover.is_empty() && t.buf.is_empty(), "everything was consumed");
         drop(out);
+    }
+
+    #[test]
+    fn a_frame_with_an_impossible_length_closes_the_connection() {
+        let (mut t, _out) = tap(true);
+        assert!(t.feed(b"GET /raw HTTP/1.1\r\nUpgrade: websocket\r\n\r\n"));
+        // A binary frame announcing u64::MAX bytes: `at + len` would overflow.
+        let mut f = vec![0x82, 0xff];
+        f.extend_from_slice(&u64::MAX.to_be_bytes());
+        f.extend_from_slice(&[1, 2, 3, 4]);
+        assert!(!t.feed(&f));
+        // Larger than the maximum but not overflowing.
+        let (mut t, _out) = tap(true);
+        t.feed(b"GET /raw HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let mut f = vec![0x82, 0x7f];
+        f.extend_from_slice(&((MAX_FRAME as u64) + 1).to_be_bytes());
+        assert!(!t.feed(&f));
+        // A frame of a believable size just waits for the rest of it.
+        let (mut t, _out) = tap(true);
+        t.feed(b"GET /raw HTTP/1.1\r\nUpgrade: websocket\r\n\r\n");
+        let mut f = vec![0x82, 0x7f];
+        f.extend_from_slice(&1000u64.to_be_bytes());
+        assert!(t.feed(&f));
     }
 
     #[test]

@@ -1,0 +1,159 @@
+use std::path::{Path, PathBuf};
+
+use super::*;
+use crate::session::Session;
+
+/// A backup gives up when this many slots in a row fail: the pedal is probably gone.
+pub(super) const BACKUP_STOP_AFTER: usize = 3;
+
+/// How a backup is going: what was saved, what failed, and the failures in a row.
+#[derive(Default)]
+pub(super) struct BackupRun {
+    pub(super) saved: usize,
+    pub(super) failed: Vec<String>,
+    pub(super) in_a_row: usize,
+}
+
+impl BackupRun {
+    /// Note how one item went (`Ok(false)`: nothing there to save). True when it is time to
+    /// stop.
+    pub(super) fn record(&mut self, label: &str, outcome: Result<bool, String>) -> bool {
+        match outcome {
+            Ok(wrote) => {
+                self.saved += wrote as usize;
+                self.in_a_row = 0;
+            }
+            Err(e) => {
+                self.failed.push(format!("{label} ({e})"));
+                self.in_a_row += 1;
+            }
+        }
+        self.in_a_row >= BACKUP_STOP_AFTER
+    }
+}
+
+/// Save the presets of one setlist as `.hxpreset` files in `folder`. Keeps going past a slot
+/// that fails; true when it stopped because the pedal seems gone. `what` starts the
+/// progress text ("" or "Setlist 2: ").
+#[allow(clippy::too_many_arguments)]
+pub(super) fn backup_setlist(
+    s: &mut Session,
+    send: &dyn Fn(Event),
+    sl: i64,
+    count: usize,
+    names: &[String],
+    folder: &Path,
+    what: &str,
+    run: &mut BackupRun,
+) -> bool {
+    for i in 0..count {
+        send(Event::Busy(format!("Backing up {what}{}/{count}...", i + 1)));
+        let label = crate::proto::slot_label(i);
+        let outcome = s.fetch_slot(sl, i as i64).map_err(|e| e.to_string()).and_then(|blob| {
+            let Some(blob) = blob else { return Ok(false) };
+            let n = names.get(i).cloned().unwrap_or_default();
+            let file = crate::files::unique_path(folder, &format!("{label} {}.hxpreset", sanitize(&n)));
+            crate::files::write_atomic(&file, &blob).map_err(|e| e.to_string()).map(|_| true)
+        });
+        if run.record(&label, outcome) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Make the backup folder, or stop: nothing is written to the pedal unless what it
+/// replaces can be kept first.
+pub(super) fn ready_backup_dir(dir: &Path) -> Result<PathBuf, String> {
+    if dir.as_os_str().is_empty() {
+        return Err("there is no folder to keep a backup in; nothing was written".into());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("can't make the backup folder ({e}); nothing was written"))?;
+    Ok(dir.to_owned())
+}
+
+pub(super) fn stamp() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Keep a copy of what a slot holds before writing over it. Returns a note for the person.
+pub(super) fn backup_slot(s: &mut Session, backup: &Path, setlist: i64, index: i64) -> Result<Option<String>, String> {
+    let dir = ready_backup_dir(backup)?;
+    let Some(old) = s.fetch_slot(setlist, index).map_err(|e| e.to_string())? else { return Ok(None) };
+    let name = s.presets(setlist).ok().and_then(|p| p.get(index.max(0) as usize).cloned()).unwrap_or_default();
+    let file = crate::files::unique_path(
+        &dir,
+        &format!("{} {} - before overwrite {}.hxpreset", crate::proto::slot_label(index.max(0) as usize), sanitize(&name), stamp()),
+    );
+    crate::files::write_atomic(&file, &old).map_err(|e| format!("can't keep a backup of the slot ({e}); nothing was written"))?;
+    Ok(Some(format!("The old \"{name}\" was kept in {}", file.display())))
+}
+
+/// Keep a copy of a User IR slot before it is replaced or removed (`IRs` in the backup
+/// folder). Empty slots need nothing. Returns a note for the person.
+pub(super) fn backup_ir(s: &mut Session, backup: &Path, slot: i64, in_use: &[(i64, String)]) -> Result<Option<String>, String> {
+    let dir = ready_backup_dir(backup)?.join("IRs");
+    let Some((_, name)) = in_use.iter().find(|(n, _)| *n == slot) else { return Ok(None) };
+    let audio = s.ir_audio(slot).map_err(|e| format!("can't read IR slot {} to back it up ({e}); nothing was changed", slot + 1))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("can't make the IR backup folder ({e}); nothing was changed"))?;
+    let base = crate::irs::file_name(slot, name);
+    let stem = base.strip_suffix(".wav").unwrap_or(&base);
+    let file = crate::files::unique_path(&dir, &format!("{stem} - before overwrite {}.wav", stamp()));
+    crate::files::write_atomic(&file, &crate::irs::audio_to_wav(&audio))
+        .map_err(|e| format!("can't keep a backup of IR slot {} ({e}); nothing was changed", slot + 1))?;
+    Ok(Some(format!("The old IR \"{name}\" was kept in {}", file.display())))
+}
+
+/// A name made safe as a file or folder name: letters, digits and a few marks only, never empty, never only dots
+/// (`..` would leave the folder), no trailing dots or spaces and none of Windows' reserved names, and not too long.
+pub fn sanitize(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_alphanumeric() || " -_.()".contains(c) { c } else { '_' }).collect();
+    let t: String = s.trim().chars().take(100).collect();
+    let t = t.trim_end_matches(['.', ' ']).to_owned();
+    if t.is_empty() {
+        return "preset".into();
+    }
+    let stem = t.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || ["COM", "LPT"].iter().any(|p| stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit()));
+    if reserved {
+        format!("_{t}")
+    } else {
+        t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_cannot_leave_their_folder_or_be_windows_reserved() {
+        for bad in ["..", ".", "...", "", "  ", " . "] {
+            assert_eq!(sanitize(bad), "preset", "{bad:?}");
+        }
+        assert_eq!(sanitize("CON"), "_CON");
+        assert_eq!(sanitize("nul.txt"), "_nul.txt");
+        assert_eq!(sanitize("com1"), "_com1");
+        assert_eq!(sanitize("Com10"), "Com10");
+        assert_eq!(sanitize("A/B"), "A_B");
+        assert_eq!(sanitize("Name. "), "Name");
+        assert_eq!(sanitize(&"x".repeat(300)).chars().count(), 100);
+    }
+
+    #[test]
+    fn a_backup_stops_after_three_failures_in_a_row() {
+        let mut run = BackupRun::default();
+        assert!(!run.record("01A", Err("no answer".into())));
+        assert!(!run.record("01B", Err("no answer".into())));
+        // A good slot (or an empty one) starts the count again.
+        assert!(!run.record("01C", Ok(false)));
+        assert!(!run.record("02A", Err("no answer".into())));
+        assert!(!run.record("02B", Ok(true)));
+        assert!(!run.record("02C", Err("no answer".into())));
+        assert!(!run.record("03A", Err("no answer".into())));
+        assert!(run.record("03B", Err("no answer".into())));
+        assert_eq!(run.saved, 1);
+        assert_eq!(run.failed.len(), 6);
+    }
+}

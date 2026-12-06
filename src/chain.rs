@@ -443,6 +443,36 @@ pub fn draw_feed(painter: &egui::Painter, from: Pos2, bottom: f32, to: Pos2) {
 /// into its IN (`draw_feed`) doesn't cross it.
 pub const FED_TITLE_INDENT: f32 = IO_W + 4.0;
 
+/// Where everything of one diagram sits: the lanes' columns and rows, and the lines that join them.
+#[derive(Clone, Copy)]
+struct Geom {
+    cols: usize,
+    lower_end: usize,
+    /// Lanes that don't merge again: lane B runs to its own OUT under lane A's.
+    separate: bool,
+    total_cols: usize,
+    area: Rect,
+    left: f32,
+    main_y: f32,
+    low_y: f32,
+    mid_y: f32,
+    line: Stroke,
+    in_rect: Rect,
+    out_rect: Rect,
+    lx_start: f32,
+    lx_end: f32,
+    sx: f32,
+    mx: f32,
+}
+
+impl Geom {
+    /// The rectangle of the cell at a lane and column.
+    fn cell_rect(&self, lane: usize, col: usize) -> Rect {
+        let y = if lane == 0 { self.main_y } else { self.low_y };
+        Rect::from_center_size(Pos2::new(col_x(self.left, col) + bw() / 2.0, y), Vec2::new(bw(), bh()))
+    }
+}
+
 impl Chain<'_> {
     pub fn show(&self, ui: &mut egui::Ui) -> Vec<Hit> {
         self.show_ends(ui).0
@@ -450,6 +480,23 @@ impl Chain<'_> {
 
     /// `show`, also saying where the terminals were drawn.
     pub fn show_ends(&self, ui: &mut egui::Ui) -> (Vec<Hit>, Ends) {
+        let g = self.geometry(ui);
+        let mut hits = Vec::new();
+        // The main line, cleanly connecting the right edge of IN to the left edge of OUT.
+        let p = ui.painter().clone();
+        self.draw_lines(&p, &g);
+        let ends = self.terminals(ui, &g, &mut hits);
+        self.gap_menus(ui, &p, &g, &mut hits);
+        self.cells(ui, &g, &mut hits);
+        self.return_warnings(&p, &g);
+        self.keys(ui, &g, &mut hits);
+        self.extend_slot(ui, &g, &mut hits);
+        self.split_dots(ui, &g, &mut hits);
+        (hits, ends)
+    }
+
+    /// Sizes the diagram, takes its room in the ui and works out where its lanes and lines go.
+    fn geometry(&self, ui: &mut egui::Ui) -> Geom {
         let cols = self.cols;
         let lower_end = self.lower.as_ref().map(|l| l.len().max(self.split)).unwrap_or(0);
         // Lanes that don't merge again: lane B runs to its own OUT under lane A's.
@@ -457,7 +504,6 @@ impl Chain<'_> {
         // Lane B's OUT sits in the last column's place: keep the "+" after lane B clear of it.
         let extra = usize::from(separate && self.can_extend_lower && lower_end >= cols);
         let total_cols = cols.max(lower_end) + extra;
-        let mut hits = Vec::new();
         let rows = if self.lower.is_some() { 2 } else { 1 };
         // Blocks share the visible width (inside a sideways scroll area, the clip is what's seen).
         let view = self.width;
@@ -475,11 +521,6 @@ impl Chain<'_> {
         let in_rect = Rect::from_min_size(Pos2::new(left, top), Vec2::new(IO_W, bh()));
         let out_rect = Rect::from_min_size(Pos2::new(col_x(left, total_cols), top), Vec2::new(IO_W, bh()));
 
-        // The main line, cleanly connecting the right edge of IN to the left edge of OUT.
-        let p = ui.painter().clone();
-        let (line_from, line_to) = (in_rect.center().x + TERMINAL_R, out_rect.center().x - TERMINAL_R);
-        p.line_segment([Pos2::new(line_from, main_y), Pos2::new(line_to, main_y)], line);
-
         // The lower lane and its connections.
         let merge_visual_col = if self.merge >= cols { total_cols } else { self.merge };
         // (A merge right on the split is drawn splayed so the two lines don't overlap; with no merge
@@ -489,6 +530,14 @@ impl Chain<'_> {
         let lx_end = col_x(left, lower_end) - GAP / 2.0;
         let sx = lx_start - splay;
         let mx = col_x(left, merge_visual_col) - GAP / 2.0 + splay;
+        Geom { cols, lower_end, separate, total_cols, area, left, main_y, low_y, mid_y, line, in_rect, out_rect, lx_start, lx_end, sx, mx }
+    }
+
+    /// The main line, and the lower lane's lines up to the split and the merge.
+    fn draw_lines(&self, p: &egui::Painter, g: &Geom) {
+        let Geom { separate, main_y, low_y, mid_y, line, in_rect, out_rect, lx_start, lx_end, sx, mx, .. } = *g;
+        let (line_from, line_to) = (in_rect.center().x + TERMINAL_R, out_rect.center().x - TERMINAL_R);
+        p.line_segment([Pos2::new(line_from, main_y), Pos2::new(line_to, main_y)], line);
         if self.lower.is_some() {
             if (sx - lx_start).abs() < 1.0 {
                 p.line_segment([Pos2::new(sx, main_y), Pos2::new(sx, low_y)], line);
@@ -510,12 +559,11 @@ impl Chain<'_> {
                 p.line_segment([Pos2::new(mx, mid_y), Pos2::new(mx, main_y)], line);
             }
         }
+    }
 
-        let cell_rect = |lane: usize, col: usize| {
-            let y = if lane == 0 { main_y } else { low_y };
-            Rect::from_center_size(Pos2::new(col_x(left, col) + bw() / 2.0, y), Vec2::new(bw(), bh()))
-        };
-
+    /// The round IN and OUT terminals (and lane B's own OUT), and where they were drawn.
+    fn terminals(&self, ui: &mut egui::Ui, g: &Geom, hits: &mut Vec<Hit>) -> Ends {
+        let Geom { separate, area, low_y, in_rect, out_rect, .. } = *g;
         // Input and output.
         let lower_out_rect = Rect::from_min_size(Pos2::new(out_rect.left(), low_y - bh() / 2.0), out_rect.size());
         let terminals = [
@@ -543,16 +591,18 @@ impl Chain<'_> {
                 hits.push(hit());
             }
         }
-        let ends = Ends {
+        Ends {
             input: in_rect.center(),
             output: out_rect.center(),
             lower_output: separate.then(|| lower_out_rect.center()),
             bottom: area.bottom(),
-        };
+        }
+    }
 
-        // The line between two places on the main lane: click it to split there, add an effect,
-        // add a send/return, or move the split or merge there. (Registered before the blocks,
-        // so a block always wins where they touch.)
+    /// The line between two places on the main lane: click it to split there, add an effect, add a send/return, or move the
+    /// split or merge there. (Registered before the blocks, so a block always wins where they touch.)
+    fn gap_menus(&self, ui: &mut egui::Ui, p: &egui::Painter, g: &Geom, hits: &mut Vec<Hit>) {
+        let Geom { cols, separate, total_cols, left, main_y, .. } = *g;
         if self.can_add {
             for c in 0..=cols {
                 let x = if c == cols && cols < total_cols { col_x(left, cols) - GAP / 2.0 } else { col_x(left, c) - GAP / 2.0 };
@@ -609,8 +659,11 @@ impl Chain<'_> {
                 });
             }
         }
+    }
 
-        // Cells of both lanes.
+    /// Cells of both lanes.
+    fn cells(&self, ui: &mut egui::Ui, g: &Geom, hits: &mut Vec<Hit>) {
+        let Geom { cols, lower_end, .. } = *g;
         let mut lanes: Vec<(usize, &Vec<Cell>)> = vec![(0, &self.main)];
         if let Some(l) = &self.lower {
             lanes.push((1, l));
@@ -642,96 +695,98 @@ impl Chain<'_> {
                 if lane == 1 && col > lower_last && matches!(cell, Cell::Empty) {
                     continue;
                 }
-                let rect = cell_rect(lane, col);
-                let is_block = matches!(cell, Cell::Block { .. });
-                let sense = if is_block { egui::Sense::click_and_drag() } else { egui::Sense::click() };
-                let r = ui.interact(rect, ui.id().with((self.id, lane, col)), sense);
-                draw_block(ui, rect, &cell, self.selected == Selected::Cell(lane, col), r.hovered(), self.can_add);
-                crate::theme::focus_ring(ui, &r, 12);
-                r.widget_info(|| {
-                    let text = match &cell {
-                        Cell::Block { title, subtitle, on, .. } => format!("{title}, {subtitle}, {}", if *on { "on" } else { "off" }),
-                        Cell::Empty => "Empty place, press Enter to add an effect".to_owned(),
-                    };
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text)
-                });
-                if is_block {
-                    r.dnd_set_drag_payload(DragCell(lane, col));
-                }
-                if r.dnd_hover_payload::<DragCell>().is_some() {
-                    ui.painter().rect_stroke(
-                        rect.expand(2.0),
-                        CornerRadius::same(11),
-                        Stroke::new(2.0_f32, orange()),
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                if let Some(from) = r.dnd_release_payload::<DragCell>() {
-                    if (from.0, from.1) != (lane, col) {
-                        hits.push(Hit::Drop((from.0, from.1), (lane, col)));
-                    }
-                }
-                // The light in the corner switches the block on or off.
-                let mut light_hit = false;
-                if let Cell::Block { on, .. } = &cell {
-                    let light = Rect::from_center_size(rect.right_top() + Vec2::new(-12.0, 18.0), Vec2::splat(18.0));
-                    let lr = ui.interact(light, ui.id().with((self.id, lane, col, "light")), egui::Sense::click());
-                    crate::theme::focus_ring(ui, &lr, 9);
-                    lr.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, "Block on"));
-                    if lr.hovered() {
-                        ui.painter().circle_stroke(light.center(), 7.0, Stroke::new(1.5_f32, ink()));
-                    }
-                    if lr.clicked() {
-                        light_hit = true;
-                        hits.push(Hit::Toggle(lane, col));
-                    }
-                    lr.on_hover_text(if *on { "On - click to switch off" } else { "Off - click to switch on" });
-                }
-                if light_hit {
-                } else if r.double_clicked() {
-                    hits.push(Hit::DoubleClick(lane, col));
-                } else if r.clicked() {
-                    hits.push(Hit::Click(lane, col));
-                }
-                // A right-click selects the block too, so its knobs show beside the menu that opens.
-                if r.secondary_clicked() && matches!(&cell, Cell::Block { .. }) {
-                    hits.push(Hit::Click(lane, col));
-                }
-                r.context_menu(|ui| {
-                    if let Cell::Block { on, .. } = &cell {
-                        if ui.button(if *on { "Switch off" } else { "Switch on" }).clicked() {
-                            hits.push(Hit::Toggle(lane, col));
-                            ui.close_menu();
-                        }
-                        if self.can_add && ui.button("Change effect...").clicked() {
-                            hits.push(Hit::Change(lane, col));
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if ui.button(RichText::new("Remove").color(bad())).clicked() {
-                            hits.push(Hit::Remove(lane, col));
-                            ui.close_menu();
-                        }
-                    } else if self.can_add {
-                        if ui.button("Add effect...").clicked() {
-                            hits.push(Hit::Click(lane, col));
-                            ui.close_menu();
-                        }
-                    } else {
-                        ui.label("Empty position");
-                    }
-                });
-                if let Cell::Block { title, .. } = &cell {
-                    let jacks = loop_jacks(self.unit, title).map(|j| format!("\n{j}")).unwrap_or_default();
-                    r.on_hover_text(format!("{title}{jacks}\nClick to edit · light or Space: on/off · right-click for more · drag to move\nSelected: Delete removes, Enter changes the effect, arrows pick the next block"));
-                } else if self.can_add {
-                    r.on_hover_text("Empty - click to add an effect, or drop a block here");
-                }
+                let rect = g.cell_rect(lane, col);
+                self.cell(ui, hits, rect, lane, col, &cell);
             }
         }
+    }
 
-        // A return before its own send can't work: say so under it.
-        // Both lanes count: the lower lane's columns line up with the main lane's.
+    /// One cell: its drawing, the light that switches it, drag and drop, clicks, the right-click menu and the hover text.
+    fn cell(&self, ui: &mut egui::Ui, hits: &mut Vec<Hit>, rect: Rect, lane: usize, col: usize, cell: &Cell) {
+        let is_block = matches!(cell, Cell::Block { .. });
+        let sense = if is_block { egui::Sense::click_and_drag() } else { egui::Sense::click() };
+        let r = ui.interact(rect, ui.id().with((self.id, lane, col)), sense);
+        draw_block(ui, rect, cell, self.selected == Selected::Cell(lane, col), r.hovered(), self.can_add);
+        crate::theme::focus_ring(ui, &r, 12);
+        r.widget_info(|| {
+            let text = match cell {
+                Cell::Block { title, subtitle, on, .. } => format!("{title}, {subtitle}, {}", if *on { "on" } else { "off" }),
+                Cell::Empty => "Empty place, press Enter to add an effect".to_owned(),
+            };
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text)
+        });
+        if is_block {
+            r.dnd_set_drag_payload(DragCell(lane, col));
+        }
+        if r.dnd_hover_payload::<DragCell>().is_some() {
+            ui.painter().rect_stroke(rect.expand(2.0), CornerRadius::same(11), Stroke::new(2.0_f32, orange()), egui::StrokeKind::Outside);
+        }
+        if let Some(from) = r.dnd_release_payload::<DragCell>() {
+            if (from.0, from.1) != (lane, col) {
+                hits.push(Hit::Drop((from.0, from.1), (lane, col)));
+            }
+        }
+        // The light in the corner switches the block on or off.
+        let mut light_hit = false;
+        if let Cell::Block { on, .. } = cell {
+            let light = Rect::from_center_size(rect.right_top() + Vec2::new(-12.0, 18.0), Vec2::splat(18.0));
+            let lr = ui.interact(light, ui.id().with((self.id, lane, col, "light")), egui::Sense::click());
+            crate::theme::focus_ring(ui, &lr, 9);
+            lr.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, "Block on"));
+            if lr.hovered() {
+                ui.painter().circle_stroke(light.center(), 7.0, Stroke::new(1.5_f32, ink()));
+            }
+            if lr.clicked() {
+                light_hit = true;
+                hits.push(Hit::Toggle(lane, col));
+            }
+            lr.on_hover_text(if *on { "On - click to switch off" } else { "Off - click to switch on" });
+        }
+        if light_hit {
+        } else if r.double_clicked() {
+            hits.push(Hit::DoubleClick(lane, col));
+        } else if r.clicked() {
+            hits.push(Hit::Click(lane, col));
+        }
+        // A right-click selects the block too, so its knobs show beside the menu that opens.
+        if r.secondary_clicked() && matches!(cell, Cell::Block { .. }) {
+            hits.push(Hit::Click(lane, col));
+        }
+        r.context_menu(|ui| {
+            if let Cell::Block { on, .. } = cell {
+                if ui.button(if *on { "Switch off" } else { "Switch on" }).clicked() {
+                    hits.push(Hit::Toggle(lane, col));
+                    ui.close_menu();
+                }
+                if self.can_add && ui.button("Change effect...").clicked() {
+                    hits.push(Hit::Change(lane, col));
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button(RichText::new("Remove").color(bad())).clicked() {
+                    hits.push(Hit::Remove(lane, col));
+                    ui.close_menu();
+                }
+            } else if self.can_add {
+                if ui.button("Add effect...").clicked() {
+                    hits.push(Hit::Click(lane, col));
+                    ui.close_menu();
+                }
+            } else {
+                ui.label("Empty position");
+            }
+        });
+        if let Cell::Block { title, .. } = cell {
+            let jacks = loop_jacks(self.unit, title).map(|j| format!("\n{j}")).unwrap_or_default();
+            r.on_hover_text(format!("{title}{jacks}\nClick to edit · light or Space: on/off · right-click for more · drag to move\nSelected: Delete removes, Enter changes the effect, arrows pick the next block"));
+        } else if self.can_add {
+            r.on_hover_text("Empty - click to add an effect, or drop a block here");
+        }
+    }
+
+    /// A return before its own send can't work: say so under it.
+    /// Both lanes count: the lower lane's columns line up with the main lane's.
+    fn return_warnings(&self, p: &egui::Painter, g: &Geom) {
         let named: Vec<(usize, usize, String)> = [(0usize, Some(&self.main)), (1, self.lower.as_ref())]
             .into_iter()
             .flat_map(|(lane, cells)| {
@@ -747,7 +802,7 @@ impl Chain<'_> {
             if let Some(n) = t.strip_prefix("Return") {
                 let send = format!("Send{n}");
                 if named.iter().any(|(_, c2, t2)| c2 > c && *t2 == send) {
-                    let r = cell_rect(*lane, *c);
+                    let r = g.cell_rect(*lane, *c);
                     p.text(
                         r.center_bottom() + Vec2::new(0.0, 4.0),
                         egui::Align2::CENTER_TOP,
@@ -758,9 +813,11 @@ impl Chain<'_> {
                 }
             }
         }
+    }
 
-        // Keys for the selected block: Space on/off, Delete removes, Enter changes it,
-        // arrows pick the next block.
+    /// Keys for the selected block: Space on/off, Delete removes, Enter changes it, arrows pick the next block.
+    fn keys(&self, ui: &mut egui::Ui, g: &Geom, hits: &mut Vec<Hit>) {
+        let Geom { cols, total_cols, .. } = *g;
         if let Selected::Cell(lane, col) = self.selected {
             let cells = if lane == 0 { Some(&self.main) } else { self.lower.as_ref() };
             let is_block = |l: usize, c: usize| {
@@ -808,9 +865,12 @@ impl Chain<'_> {
                 }
             }
         }
+    }
 
-        // One more "+" just after the lower lane, so it can hold more effects.
-        // With the path full it is only a place to drop a block on, so it shows only while one is dragged.
+    /// One more "+" just after the lower lane, so it can hold more effects.
+    /// With the path full it is only a place to drop a block on, so it shows only while one is dragged.
+    fn extend_slot(&self, ui: &mut egui::Ui, g: &Geom, hits: &mut Vec<Hit>) {
+        let Geom { lower_end, total_cols, left, low_y, .. } = *g;
         if self.lower.is_some()
             && self.can_extend_lower
             && (self.can_add_lower || egui::DragAndDrop::has_payload_of_type::<DragCell>(ui.ctx()))
@@ -836,8 +896,11 @@ impl Chain<'_> {
                 hits.push(Hit::ExtendLower);
             }
         }
+    }
 
-        // The split and merge dots, drawn last so they sit on the lines.
+    /// The split and merge dots, drawn last so they sit on the lines.
+    fn split_dots(&self, ui: &mut egui::Ui, g: &Geom, hits: &mut Vec<Hit>) {
+        let Geom { cols, separate, total_cols, left, main_y, sx, mx, .. } = *g;
         if self.lower.is_some() {
             // Lanes that don't merge have no merge dot.
             let dots: &[(bool, f32, Selected)] =
@@ -882,7 +945,6 @@ impl Chain<'_> {
                 }
             }
         }
-        (hits, ends)
     }
 }
 

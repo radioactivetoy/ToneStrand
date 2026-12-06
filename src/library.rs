@@ -45,6 +45,8 @@ pub struct Library {
     pub skip: Vec<PathBuf>,
     /// Mark presets with HXtra's snapshots 4-6 (the setting; the window sets it each frame).
     pub show_hxtra: bool,
+    /// Something the person should hear about, kept until the window takes it (a tags file set aside).
+    pub notice: Option<String>,
 }
 
 pub enum Action {
@@ -122,9 +124,27 @@ impl Library {
         self.root.join(".tonestrand-tags.json")
     }
 
-    /// The tags kept in the library folder, by file name.
-    fn load_tags(&self) -> std::collections::BTreeMap<String, Vec<String>> {
-        std::fs::read_to_string(self.tags_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    /// The tags kept in the library folder, by file name. A missing file is no tags; one that can't be read or
+    /// understood is moved aside (`.bad`, never overwritten) before anything can write over it, and the
+    /// person is told through `notice`. Err when it could not be moved aside: then nothing may be written.
+    fn load_tags(&mut self) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
+        let path = self.tags_path();
+        let why = match std::fs::read_to_string(&path) {
+            Ok(t) => match serde_json::from_str(&t) {
+                Ok(map) => return Ok(map),
+                Err(e) => format!("couldn't be understood ({e})"),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+            Err(e) => format!("couldn't be read ({e})"),
+        };
+        let kept = crate::files::unique_path(&self.root, ".tonestrand-tags.json.bad");
+        match std::fs::rename(&path, &kept) {
+            Ok(()) => {
+                self.notice = Some(format!("The tags file {why}; its tags are not shown. The old file was kept as {}", kept.display()));
+                Ok(Default::default())
+            }
+            Err(e) => Err(format!("the tags file {why} and couldn't be moved aside ({e}); the tags were left alone")),
+        }
     }
 
     /// Every tag in use, sorted.
@@ -144,7 +164,7 @@ impl Library {
             }
         }
         let key = tag_key(path);
-        let mut map = self.load_tags();
+        let mut map = self.load_tags()?;
         if clean.is_empty() {
             map.remove(&key);
         } else {
@@ -167,7 +187,10 @@ impl Library {
 
     pub fn scan(&mut self, cat: Option<&Catalog>) {
         let mut entries = Vec::new();
-        let tag_map = self.load_tags();
+        let tag_map = self.load_tags().unwrap_or_else(|e| {
+            self.notice = Some(e);
+            Default::default()
+        });
         let setlists = crate::folders::scan(&self.root, &self.skip, 4);
         let visit = |dir: &Path, setlist: &str, entries: &mut Vec<Entry>| {
             let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -576,11 +599,36 @@ mod tests {
         lib.search = "solo".into();
         assert!(!lib.matches(&lib.entries[0]) && lib.matches(&lib.entries[1]));
         // They survive a new scan of the folder, and follow the file when it moves.
-        assert_eq!(lib.load_tags().get("blues.hlx").map(Vec::len), Some(2));
+        assert_eq!(lib.load_tags().unwrap().get("blues.hlx").map(Vec::len), Some(2));
         std::fs::create_dir_all(dir.join("Gigs")).unwrap();
         assert_eq!(tag_key(&dir.join("Gigs").join("Blues.hlx")), tag_key(&a));
         lib.set_tags(&a, Vec::new()).unwrap();
-        assert!(lib.load_tags().is_empty() && lib.entries[0].tags.is_empty());
+        assert!(lib.load_tags().unwrap().is_empty() && lib.entries[0].tags.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_corrupt_tags_file_is_kept_aside_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("tonestrand-tags-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut lib = Library::new(dir.clone());
+        // No file at all is just no tags, quietly.
+        assert!(lib.load_tags().unwrap().is_empty() && lib.notice.is_none());
+        std::fs::write(lib.tags_path(), b"{ not json").unwrap();
+        let a = dir.join("Blues.hlx");
+        lib.entries = vec![entry(&a, "Blues", &[])];
+        lib.set_tags(&a, vec!["Gig".into()]).unwrap();
+        // The damaged copy is still on disk, untouched, and the person is told.
+        let kept = dir.join(".tonestrand-tags.json.bad");
+        assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json");
+        assert!(lib.notice.take().is_some_and(|n| n.contains(".tonestrand-tags.json.bad")));
+        assert_eq!(lib.load_tags().unwrap().get("blues.hlx").map(Vec::len), Some(1));
+        // A second damaged file does not replace the first one.
+        std::fs::write(lib.tags_path(), b"[1,2").unwrap();
+        lib.set_tags(&a, vec!["Gig".into()]).unwrap();
+        assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json");
+        assert_eq!(std::fs::read(dir.join(".tonestrand-tags.json (2).bad")).unwrap(), b"[1,2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

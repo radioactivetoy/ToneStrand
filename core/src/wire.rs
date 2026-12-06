@@ -286,6 +286,25 @@ impl Drop for BoxWire {
 }
 
 #[cfg(test)]
+mod split_port_tests {
+    use super::split_port;
+
+    #[test]
+    fn a_box_address_splits_into_host_and_port() {
+        assert_eq!(split_port("192.168.1.5"), ("192.168.1.5", 80));
+        assert_eq!(split_port("192.168.1.5:8080"), ("192.168.1.5", 8080));
+        assert_eq!(split_port("box.local:1"), ("box.local", 1));
+        // An IPv6 address has colons of its own and no port.
+        assert_eq!(split_port("fe80::1"), ("fe80::1", 80));
+        assert_eq!(split_port("::1"), ("::1", 80));
+        // Not a port: the whole text is the host.
+        assert_eq!(split_port("host:"), ("host:", 80));
+        assert_eq!(split_port("host:70000"), ("host:70000", 80));
+        assert_eq!(split_port("host:abc"), ("host:abc", 80));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};

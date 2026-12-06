@@ -54,13 +54,14 @@ impl App {
     fn pinned_target(&self, cat: &Catalog, i: usize) -> Option<(Place, editors::PickerState)> {
         let doc = self.docs.get(i)?;
         let sel = doc.selected?;
-        let st = match &doc.kind {
+        let mut st = match &doc.kind {
             DocKind::Device { preset, .. } => {
                 preset.slots().get(sel).filter(|s| s.kind == crate::devpreset::Kind::Block)?;
                 editors::change_picker_for(cat, preset, sel)?
             }
             DocKind::Hlx { json } => editors::hlx_change_picker_for(cat, json, sel)?,
         };
+        st.doc_id = Some(doc.id);
         let place = Place {
             doc: doc.id,
             preset: doc.name.clone(),

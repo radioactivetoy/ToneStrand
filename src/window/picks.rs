@@ -46,6 +46,11 @@ impl Pick {
     }
 }
 
+/// Whether the file just written still is the document on screen: it was not edited while the save dialog was open.
+fn save_is_current(written: &[u8], now: &[u8]) -> bool {
+    written == now
+}
+
 /// The tab with this `Doc::id`, if it is still open.
 pub(super) fn doc_index(docs: &[Doc], id: u64) -> Option<usize> {
     docs.iter().position(|d| d.id == id)
@@ -166,13 +171,16 @@ impl App {
             path.file_name().and_then(|s| s.to_str()).unwrap_or("the file").to_owned()
         };
         match pick {
-            Pick::SaveAs(id, _) => {
+            Pick::SaveAs(id, saved_bytes) => {
                 let found = doc_index(&self.docs, id);
                 if let Some(doc) = found.and_then(|i| self.docs.get_mut(i)) {
                     if rememberable(&path) {
                         doc.path = Some(path.clone());
                     }
-                    doc.dirty = false;
+                    // Edited while the dialog was open: what was written is not what is on screen, so it stays unsaved.
+                    if save_is_current(&saved_bytes, &doc.kind.doc().encode()) {
+                        doc.dirty = false;
+                    }
                     doc.example = false;
                 }
                 self.note(LogLevel::Good, format!("Saved {shown}"));
@@ -314,6 +322,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_is_current_only_if_the_document_did_not_change_meanwhile() {
+        assert!(save_is_current(b"abc", b"abc"));
+        assert!(!save_is_current(b"abc", b"abd"));
+        assert!(!save_is_current(b"abc", b"abcd"));
+    }
 
     #[test]
     fn cache_paths_are_not_remembered() {

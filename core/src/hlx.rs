@@ -265,14 +265,37 @@ pub fn restore_block(doc: &mut Value, from: &Value, dsp: &str, key: &str) -> boo
     true
 }
 
-/// Take a block (and the cab riding with it) out of the preset.
+/// Forget everything the preset keeps for a block key besides the block itself: its controllers, footswitch and what
+/// each snapshot holds for it. The key is handed to the next block added, which must not inherit these.
+fn drop_block_settings(doc: &mut Value, dsp: &str, key: &str) {
+    for kind in ["controller", "footswitch"] {
+        if let Some(m) = doc.pointer_mut(&format!("/data/tone/{kind}/{dsp}")).and_then(Value::as_object_mut) {
+            m.remove(key);
+        }
+    }
+    for i in 0..8 {
+        for kind in ["blocks", "controllers"] {
+            if let Some(m) = doc.pointer_mut(&format!("/data/tone/snapshot{i}/{kind}/{dsp}")).and_then(Value::as_object_mut) {
+                m.remove(key);
+            }
+        }
+    }
+}
+
+/// Take a block (and the cab riding with it) out of the preset, with its controllers, footswitch and snapshot entries.
 pub fn remove_block(doc: &mut Value, b: &HlxBlock) {
+    let cab =
+        doc.pointer(&format!("/data/tone/{}/{}", b.dsp, b.key)).and_then(|v| v.get("@cab")).and_then(Value::as_str).map(str::to_owned);
     if let Some(section) = doc.pointer_mut(&format!("/data/tone/{}", b.dsp)).and_then(Value::as_object_mut) {
-        if let Some(cab) = section.get(&b.key).and_then(|v| v.get("@cab")).and_then(Value::as_str).map(str::to_owned) {
-            section.remove(&cab);
+        if let Some(cab) = &cab {
+            section.remove(cab);
         }
         section.remove(&b.key);
     }
+    if let Some(cab) = &cab {
+        drop_block_settings(doc, &b.dsp, cab);
+    }
+    drop_block_settings(doc, &b.dsp, &b.key);
     if b.path == 1 {
         if let Some((_, sp, _)) = split_of(doc, &b.dsp) {
             let mut lane_b: Vec<HlxBlock> =
@@ -443,7 +466,7 @@ pub fn move_split_or_join(doc: &mut Value, dsp: &str, merge: bool, position: i64
     let lower_slots = lower_slots_of(doc, dsp);
     set_lower_slots(doc, dsp, lower_slots);
     if merge {
-        let new_jp = position.clamp(sp, positions);
+        let new_jp = position.clamp(sp.min(positions), positions.max(sp));
         set_split_position(doc, dsp, true, new_jp);
     } else {
         let max_sp = (positions - lower_slots).max(0);
@@ -454,7 +477,7 @@ pub fn move_split_or_join(doc: &mut Value, dsp: &str, merge: bool, position: i64
                 blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == 1 && b.key.starts_with("block")).collect();
             for b in lower_blocks {
                 if let Some(obj) = block_mut(doc, &b) {
-                    obj.insert("@position".into(), json!((b.position + delta).clamp(new_sp, new_sp + lower_slots - 1)));
+                    obj.insert("@position".into(), json!((b.position + delta).clamp(new_sp, (new_sp + lower_slots - 1).max(new_sp))));
                 }
             }
         }
@@ -671,7 +694,9 @@ pub fn close_columns(doc: &mut Value, dsp: &str, positions: i64) -> usize {
             let on: Vec<HlxBlock> =
                 blocks(doc).into_iter().filter(|b| b.dsp == dsp && b.path == lane && b.key.starts_with("block")).collect();
             let Some(last) = on.iter().map(|b| b.position).max().filter(|p| *p >= positions) else { break };
-            let Some(gap) = (0..last).rev().find(|c| !on.iter().any(|b| b.position == *c)) else { break };
+            // Lane B never crosses the split: its columns start where the split is.
+            let floor = if lane == 1 { split_of(doc, dsp).map_or(0, |(_, sp, _)| sp) } else { 0 };
+            let Some(gap) = (floor..last).rev().find(|c| !on.iter().any(|b| b.position == *c)) else { break };
             for b in on.iter().filter(|b| b.position > gap) {
                 if let Some(obj) = block_mut(doc, b) {
                     obj.insert("@position".into(), json!(b.position - 1));
@@ -682,6 +707,16 @@ pub fn close_columns(doc: &mut Value, dsp: &str, positions: i64) -> usize {
                     for (merge, at) in [(false, sp), (true, jp)] {
                         if at > gap {
                             set_split_position(doc, dsp, merge, at - 1);
+                        }
+                    }
+                    // A gap before the split pulls the split left: lane B goes with it, so it stays beside the same blocks.
+                    let lower: Vec<HlxBlock> = blocks(doc)
+                        .into_iter()
+                        .filter(|b| b.dsp == dsp && b.path == 1 && b.key.starts_with("block") && gap < sp && b.position > gap)
+                        .collect();
+                    for b in lower {
+                        if let Some(obj) = block_mut(doc, &b) {
+                            obj.insert("@position".into(), json!(b.position - 1));
                         }
                     }
                 }
@@ -1203,6 +1238,27 @@ mod restore_tests {
     use super::*;
 
     #[test]
+    fn a_removed_block_leaves_nothing_for_the_next_one_to_inherit() {
+        let mut doc = json!({"data": {"tone": {
+            "dsp0": {"block0": {"@model": "A", "@cab": "cab0", "Drive": 0.7}, "cab0": {"@model": "C"}, "block1": {"@model": "B"}},
+            "controller": {"dsp0": {"block0": {"Drive": {"@controller": 9}}, "cab0": {"Level": {"@controller": 10}}, "block1": {"Mix": {"@controller": 9}}}},
+            "footswitch": {"dsp0": {"block0": {"@fs_index": 1}, "block1": {"@fs_index": 2}}},
+            "snapshot0": {"blocks": {"dsp0": {"block0": false, "block1": true}}, "controllers": {"dsp0": {"block0": {"Drive": {"@value": 0.2}}}}},
+        }}});
+        let b = blocks(&doc).into_iter().find(|b| b.key == "block0").unwrap();
+        remove_block(&mut doc, &b);
+        let tone = &doc["data"]["tone"];
+        assert!(tone["dsp0"].get("block0").is_none() && tone["dsp0"].get("cab0").is_none());
+        assert!(tone["controller"]["dsp0"].get("block0").is_none() && tone["controller"]["dsp0"].get("cab0").is_none());
+        assert!(tone["footswitch"]["dsp0"].get("block0").is_none());
+        assert!(tone["snapshot0"]["blocks"]["dsp0"].get("block0").is_none());
+        assert!(tone["snapshot0"]["controllers"]["dsp0"].get("block0").is_none());
+        // The other block keeps its own.
+        assert!(tone["controller"]["dsp0"].get("block1").is_some() && tone["footswitch"]["dsp0"].get("block1").is_some());
+        assert_eq!(tone["snapshot0"]["blocks"]["dsp0"]["block1"], json!(true));
+    }
+
+    #[test]
     fn a_replaced_block_comes_back_with_its_cab_controllers_and_snapshots() {
         let from = json!({"data": {"tone": {
             "dsp0": {"block0": {"@model": "A", "@cab": "cab0", "Drive": 0.7}, "cab0": {"@model": "C"}, "block1": {"@model": "B"}},
@@ -1222,5 +1278,48 @@ mod restore_tests {
         let mut expected = from.clone();
         expected["data"]["tone"]["dsp0"]["block1"]["@model"] = json!("B2");
         assert_eq!(doc, expected);
+    }
+}
+
+#[cfg(test)]
+mod narrowing_tests {
+    use super::*;
+
+    fn nm() -> NewModel<'static> {
+        NewModel { model: "HD2_DelaySimpleDelay", stereo: false, params: &[], cab: None }
+    }
+
+    #[test]
+    fn closing_columns_keeps_lane_b_at_or_after_the_split() {
+        let mut doc = blank_for("t", 2162689);
+        add_split_at(&mut doc, "dsp0", Some(4), &|_| Vec::new());
+        set_split_position(&mut doc, "dsp0", true, 8);
+        for p in [5, 7] {
+            place_model(&mut doc, "dsp0", 0, p, None, &nm());
+        }
+        for p in [4, 7] {
+            place_model(&mut doc, "dsp0", 1, p, None, &nm());
+        }
+        assert!(close_columns(&mut doc, "dsp0", 5) > 0);
+        let (_, sp, _) = split_of(&doc, "dsp0").unwrap();
+        let all = blocks(&doc);
+        assert_eq!(all.len(), 4);
+        for b in &all {
+            assert!(b.position < 5, "{b:?} is past the unit's last place");
+            if b.path == 1 {
+                assert!(b.position >= sp, "lane B block at {} is left of the split at {sp}", b.position);
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_beyond_the_unit_does_not_panic() {
+        let mut doc = blank_for("t", 2162689);
+        add_split_at(&mut doc, "dsp0", Some(6), &|_| Vec::new());
+        set_split_position(&mut doc, "dsp0", true, 7);
+        // The unit has fewer places than the split's position.
+        move_split_or_join(&mut doc, "dsp0", true, 3, 4);
+        move_split_or_join(&mut doc, "dsp0", false, 2, 4);
+        fit_lanes(&mut doc, "dsp0", 4);
     }
 }

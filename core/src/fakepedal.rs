@@ -31,6 +31,10 @@ pub struct Shared {
     pub frames: Vec<(u16, u16, usize)>,
     /// Allow this many more data frames, then fail every send (None: never fail).
     pub sends_left: Option<usize>,
+    /// Data frames the session has sent so far.
+    pub data_sent: usize,
+    /// Fail every read once this many data frames have been sent (None: never fail).
+    pub fail_reads_after: Option<usize>,
     /// Transfers waiting to be read by the session.
     pub inbox: VecDeque<Vec<u8>>,
 }
@@ -142,6 +146,7 @@ impl Wire for FakePedal {
                     Some(n) => s.sends_left = Some(n - 1),
                     None => {}
                 }
+                s.data_sent += 1;
             }
             self.handle(f);
         }
@@ -149,8 +154,14 @@ impl Wire for FakePedal {
     }
 
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>, String> {
-        if let Some(t) = self.shared.lock().unwrap().inbox.pop_front() {
-            return Ok(t);
+        {
+            let mut s = self.shared.lock().unwrap();
+            if s.fail_reads_after.is_some_and(|n| s.data_sent >= n) {
+                return Err("USB read failed: unplugged".into());
+            }
+            if let Some(t) = s.inbox.pop_front() {
+                return Ok(t);
+            }
         }
         std::thread::sleep(timeout.min(Duration::from_millis(2)));
         Err(TIMEOUT.into())
@@ -620,4 +631,106 @@ fn an_accepted_replacement_leaves_the_new_effect() {
     assert_eq!(pedal.lock().unwrap().slots()[0].model, Some(delay));
     assert!(refusals(&events).is_empty() && events.iter().any(|e| matches!(e, Event::Done(m) if m == "Effect replaced")));
     assert_eq!(shared.lock().unwrap().requests.iter().filter(|(o, _)| *o == op::ADD_BLOCK).count(), 1);
+}
+
+#[test]
+fn a_failed_read_between_chunks_stops_the_transfer() {
+    let (mut s, shared) = open(friendly);
+    s.preset_info().unwrap();
+    // The three one-frame requests and the document's first chunk go out; then reads fail.
+    let sent_before = shared.lock().unwrap().data_sent;
+    shared.lock().unwrap().fail_reads_after = Some(sent_before + 3 + 1);
+    let e = s.write_slot(0, 1, "A", big_document()).unwrap_err();
+    assert!(e.to_string().contains("USB read failed"), "{e}");
+    assert_eq!(shared.lock().unwrap().data_sent, sent_before + 4, "no chunk is sent after the failed read");
+    // The session is marked broken: nothing more goes out.
+    shared.lock().unwrap().fail_reads_after = None;
+    let e = s.preset_info().unwrap_err();
+    assert!(e.to_string().contains("power-cycle") || e.to_string().contains("USB read failed"), "{e}");
+    assert_eq!(shared.lock().unwrap().data_sent, sent_before + 4);
+}
+
+#[test]
+fn an_empty_slot_is_empty_but_an_odd_reply_is_an_error() {
+    // Zero-length binary: a slot with nothing in it.
+    let (mut s, _) = open(|op, args| if op == op::FETCH_PRESET { Reply::Ok(Value::Bin(vec![], 0xc4)) } else { friendly(op, args) });
+    assert_eq!(s.fetch_slot(0, 3).unwrap(), None);
+    // Anything else that isn't a preset document is not "empty".
+    let (mut s, _) = open(|op, args| if op == op::FETCH_PRESET { Reply::Ok(Value::Nil) } else { friendly(op, args) });
+    assert!(s.fetch_slot(0, 3).is_err());
+    let (mut s, _) =
+        open(|op, args| if op == op::FETCH_PRESET { Reply::Ok(Value::Bin(b"junk".to_vec(), 0xc4)) } else { friendly(op, args) });
+    assert!(s.fetch_slot(0, 3).is_err());
+}
+
+#[test]
+fn an_odd_reply_while_backing_up_stops_the_write() {
+    use crate::device::Cmd;
+    use crate::devpreset::{key as dkey, DevicePreset};
+    let empty = || Value::map(vec![(dkey::KIND, Value::int(8)), (dkey::BODY, Value::Nil)]);
+    let loaded = DevicePreset::path_for_tests(vec![empty(), empty()]).encode_checked().unwrap();
+    let doc = loaded.clone();
+    let dir = scratch_dir("odd-fetch");
+    let (mut s, shared) = open(move |op, args| match op {
+        op::READ_PRESET => Reply::Ok(Value::Bin(loaded.clone(), 0xc4)),
+        op::FETCH_PRESET => Reply::Ok(Value::Nil),
+        _ => friendly(op, args),
+    });
+    let events = run_one(&mut s, Cmd::WriteSlot { setlist: 0, index: 2, name: "A".into(), doc, backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(_))));
+    assert_eq!(writes_made(&shared), 0, "no backup, no write");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn writes_made(shared: &Arc<Mutex<Shared>>) -> usize {
+    shared.lock().unwrap().requests.iter().filter(|(o, _)| [op::WRITE_SLOT_NAMED, op::BEGIN].contains(o)).count()
+}
+
+#[test]
+fn a_slot_write_is_refused_when_the_loaded_preset_cant_be_read() {
+    use crate::device::Cmd;
+    let dir = scratch_dir("no-template");
+    // `friendly` answers the read of the loaded preset with nothing.
+    let (mut s, shared) = open(friendly);
+    let events = run_one(&mut s, Cmd::WriteSlot { setlist: 0, index: 2, name: "A".into(), doc: tagged_document("A"), backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was written"))), "{}", events.len());
+    assert_eq!(writes_made(&shared), 0);
+    assert!(kept(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_slot_write_is_refused_for_an_unreadable_document_or_another_unit() {
+    use crate::device::Cmd;
+    use crate::devpreset::{key as dkey, DevicePreset};
+    let empty = || Value::map(vec![(dkey::KIND, Value::int(8)), (dkey::BODY, Value::Nil)]);
+    let dir = scratch_dir("bad-doc");
+    let (mut s, shared, _) = holding(DevicePreset::path_for_tests(vec![empty(), empty()]), |_| false);
+    let events = run_one(&mut s, Cmd::WriteSlot { setlist: 0, index: 2, name: "A".into(), doc: b"garbage".to_vec(), backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("isn't readable"))));
+    assert_eq!(writes_made(&shared), 0);
+    // A document with another shape than the loaded preset's.
+    let events = run_one(&mut s, Cmd::WriteSlot { setlist: 0, index: 2, name: "A".into(), doc: tagged_document("A"), backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("another unit"))));
+    assert_eq!(writes_made(&shared), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_slot_outside_the_pedal_is_refused_before_anything_is_sent() {
+    let (mut s, shared) = open(friendly);
+    s.preset_info().unwrap();
+    let sent_before = shared.lock().unwrap().requests.len();
+    for bad in [-1, 128, 5000, i64::MAX] {
+        assert!(s.write_slot(0, bad, "A", big_document()).is_err(), "write {bad}");
+        assert!(s.rename_slot(0, bad, "A").is_err(), "rename {bad}");
+        assert!(s.clear_slot(0, bad).is_err(), "clear {bad}");
+        assert!(s.save_current(0, bad, "A").is_err(), "save {bad}");
+    }
+    let e = s.clear_slot(0, -1).unwrap_err().to_string();
+    assert!(e.contains("no preset slot -1"), "{e}");
+    assert_eq!(shared.lock().unwrap().requests.len(), sent_before, "nothing reached the pedal");
+    // The first and the last slot are fine.
+    s.rename_slot(0, 0, "A").unwrap();
+    s.rename_slot(0, 127, "A").unwrap();
 }
