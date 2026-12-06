@@ -265,6 +265,14 @@ pub enum Event {
     Setlists(Vec<String>),
     Presets(i64, Vec<String>),
     Current(i64, i64, String),
+    /// A block was switched on or off on the pedal itself: (wire block, on).
+    BlockEnabled(i64, bool),
+    /// A knob was turned on the pedal itself: (wire block, 1 when it is the paired cab's, value index, value).
+    ParamChanged(i64, i64, usize, Value),
+    /// Another snapshot was picked on the pedal itself (0-based).
+    SnapshotPicked(usize),
+    /// The tempo was changed on the pedal itself (BPM).
+    TempoChanged(f64),
     Document {
         setlist: i64,
         index: i64,
@@ -286,6 +294,48 @@ pub enum Event {
     TestDone {
         failures: usize,
     },
+}
+
+/// Whether the pedal's own messages are written to the activity list (a setting; `set_record_messages`).
+static RECORD_MESSAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_record_messages(on: bool) {
+    RECORD_MESSAGES.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The block and its new state, from the arguments of a "block switched on or off" message.
+fn block_enabled(args: &Value) -> Option<(i64, bool)> {
+    let inner = args.get(crate::proto::key::EVENT_ARGS)?;
+    let block = inner.get(crate::proto::key::BLOCK)?.as_i64()?;
+    match inner.get(crate::proto::key::ENABLED)? {
+        Value::Bool(on) => Some((block, *on)),
+        _ => None,
+    }
+}
+
+/// The knob and its new value, from the arguments of a "knob turned" message: (wire block, 1 for the paired cab,
+/// value index, value).
+fn param_changed(args: &Value) -> Option<(i64, i64, usize, Value)> {
+    let inner = args.get(crate::proto::key::EVENT_ARGS)?;
+    let block = inner.get(crate::proto::key::BLOCK)?.as_i64()?;
+    let cab = inner.get(crate::proto::key::PATH)?.as_i64()?;
+    let index = usize::try_from(inner.get(crate::proto::key::PARAM_INDEX)?.as_i64()?).ok()?;
+    let value = inner.get(crate::proto::key::VALUE)?.clone();
+    Some((block, cab, index, value))
+}
+
+/// One line for a message the pedal sent: its number and what it carried, cut short.
+fn message_line(event: i64, args: &Value) -> String {
+    let mut text = format!("{args:?}");
+    if text.len() > 300 {
+        let mut end = 300;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str("...");
+    }
+    format!("Pedal message {event}: {text}")
 }
 
 /// What the pedal had been asked to do when it refused, for the window's message.
@@ -601,6 +651,19 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
     // in use (left alone for long, live edits stopped landing) and finds out early when it
     // stopped answering, to pick the loaded preset up again.
     let mut last_beat = std::time::Instant::now();
+    // The pedal's own messages, counted for a second at a time and written to the activity list as
+    // "[seconds since the link opened] message ... xN", so that a message that comes all the time can be told from one
+    // that comes when something is done on the pedal. `written` caps what one session may write.
+    let link_opened = std::time::Instant::now();
+    let mut counted: Vec<(String, u32)> = Vec::new();
+    let mut counted_since = std::time::Instant::now();
+    let mut written = 0usize;
+    // When the app last asked the pedal to do something, and when a preset change was last followed: a message about the
+    // chain that comes soon after either is the pedal's echo, not something done on the unit.
+    let mut last_own = std::time::Instant::now();
+    let mut last_followed = std::time::Instant::now() - Duration::from_secs(60);
+    // When a block was moved on the unit (a message with a from and to block): read the preset again once it settles.
+    let mut move_reread: Option<std::time::Instant> = None;
     // Commands taken from the channel and not done yet. Everything already waiting is taken at once and the superseded knob values
     // are dropped (`coalesce_set_params`), then the queue is done in order before waiting for more.
     let mut backlog: VecDeque<Cmd> = VecDeque::new();
@@ -622,6 +685,7 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
         let cmd = backlog.pop_front();
         if cmd.is_some() {
             last_beat = std::time::Instant::now();
+            last_own = std::time::Instant::now();
         }
         if cmd.is_none() && last_beat.elapsed() > Duration::from_secs(15) {
             last_beat = std::time::Instant::now();
@@ -652,8 +716,76 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
             match s.idle(Duration::from_millis(30)) {
                 Ok(notes) => {
                     // A preset change on the pedal itself: find out which.
-                    use crate::proto::event::{PRESET_CHANGED, PRESET_CHANGED_ALT};
-                    if notes.iter().any(|(e, _)| *e == PRESET_CHANGED || *e == PRESET_CHANGED_ALT) {
+                    use crate::proto::event::{BLOCK_ENABLED, PARAM_CHANGED, PRESET_CHANGED, PRESET_CHANGED_ALT, PRESET_LOADED};
+                    for (e, args) in &notes {
+                        if *e == BLOCK_ENABLED {
+                            if let Some((block, on)) = block_enabled(args) {
+                                send(Event::BlockEnabled(block, on));
+                            } else if args.get(crate::proto::key::EVENT_ARGS).and_then(|a| a.get(75)).is_some() {
+                                move_reread = Some(std::time::Instant::now() + Duration::from_millis(500));
+                            }
+                        } else if *e == 42 || *e == 46 {
+                            // A snapshot picked on the pedal (the same number comes at the start and the end).
+                            if let Some(i) =
+                                args.get(crate::proto::key::SNAPSHOT).and_then(Value::as_i64).and_then(|i| usize::try_from(i).ok())
+                            {
+                                send(Event::SnapshotPicked(i));
+                            }
+                        } else if *e == 22 {
+                            // Steady noise, except when it carries the tempo (value 15) as a number.
+                            if let Some(inner) = args.get(crate::proto::key::EVENT_ARGS) {
+                                if inner.get(118).and_then(Value::as_i64) == Some(15) {
+                                    if let Some(bpm) = inner.get(119).and_then(Value::as_f64) {
+                                        send(Event::TempoChanged(bpm));
+                                    }
+                                }
+                            }
+                        } else if *e == PARAM_CHANGED {
+                            if let Some((block, cab, index, value)) = param_changed(args) {
+                                send(Event::ParamChanged(block, cab, index, value));
+                            }
+                        }
+                    }
+                    if RECORD_MESSAGES.load(std::sync::atomic::Ordering::Relaxed) {
+                        for (e, args) in &notes {
+                            let line = message_line(*e, args);
+                            match counted.iter_mut().find(|(l, _)| *l == line) {
+                                Some((_, n)) => *n += 1,
+                                None => counted.push((line, 1)),
+                            }
+                        }
+                    }
+                    if !counted.is_empty() && counted_since.elapsed() >= Duration::from_secs(1) {
+                        let at = link_opened.elapsed().as_secs();
+                        for (line, n) in counted.drain(..) {
+                            if written < 400 {
+                                written += 1;
+                                send(Event::Info(if n > 1 { format!("[{at} s] {line} x{n}") } else { format!("[{at} s] {line}") }));
+                            }
+                        }
+                        counted_since = std::time::Instant::now();
+                    }
+                    if move_reread.is_some_and(|t| t <= std::time::Instant::now()) {
+                        move_reread = None;
+                        last_followed = std::time::Instant::now();
+                        if let Ok(i) = read_live(s, send) {
+                            last_index = i;
+                        }
+                    }
+                    let preset_event = notes.iter().any(|(e, _)| *e == PRESET_CHANGED || *e == PRESET_CHANGED_ALT || *e == PRESET_LOADED);
+                    if !preset_event
+                        && notes.iter().any(|(e, _)| crate::proto::event::CHAIN_CHANGED.contains(e))
+                        && last_own.elapsed() > Duration::from_secs(2)
+                        && last_followed.elapsed() > Duration::from_secs(3)
+                    {
+                        // An effect was changed on the unit: take the preset as it is now.
+                        last_followed = std::time::Instant::now();
+                        if let Ok(i) = read_live(s, send) {
+                            last_index = i;
+                        }
+                    }
+                    if preset_event {
+                        last_followed = std::time::Instant::now();
                         if let Ok((sl, idx, name)) = s.preset_info() {
                             send(Event::Current(sl.max(0), idx, name));
                             // Another preset was picked on the pedal: follow it.
@@ -1370,6 +1502,48 @@ pub fn sanitize(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_footswitch_message_gives_the_block_and_its_state() {
+        // As an HX Stomp sent it when an effect's footswitch was pressed.
+        let args = |on: bool| {
+            Value::map(vec![
+                (82, Value::int(0)),
+                (68, Value::int(5)),
+                (121, Value::int(17)),
+                (106, Value::map(vec![(98, Value::int(2)), (59, Value::Bool(on))])),
+            ])
+        };
+        assert_eq!(block_enabled(&args(true)), Some((2, true)));
+        assert_eq!(block_enabled(&args(false)), Some((2, false)));
+        // Not that message.
+        assert_eq!(block_enabled(&Value::Nil), None);
+        assert_eq!(block_enabled(&Value::map(vec![(106, Value::Nil)])), None);
+    }
+
+    #[test]
+    fn a_knob_message_gives_the_block_index_and_value() {
+        // As an HX Stomp sent it (the values of one knob going by).
+        let args = Value::map(vec![
+            (82, Value::int(0)),
+            (68, Value::int(6)),
+            (121, Value::int(20)),
+            (
+                106,
+                Value::map(vec![
+                    (98, Value::int(2)),
+                    (29, Value::Bool(true)),
+                    (26, Value::int(0)),
+                    (28, Value::int(0)),
+                    (119, Value::F32(0.36)),
+                ]),
+            ),
+        ]);
+        let (block, cab, index, value) = param_changed(&args).unwrap();
+        assert_eq!((block, cab, index), (2, 0, 0));
+        assert_eq!(value.as_f64().map(|v| (v * 100.0).round() as i64), Some(36));
+        assert!(param_changed(&Value::Nil).is_none());
+    }
 
     #[test]
     fn a_backup_stops_after_three_failures_in_a_row() {

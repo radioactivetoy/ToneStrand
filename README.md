@@ -57,6 +57,8 @@ The effect pictures and names come from Line 6; see "Third-party material" below
 ## What it does
 
 - **Focus mode**: a pad over the effect's photo that moves several parameters at once between five named tones, with the knobs following ([docs/FOCUS_MODE.md](docs/FOCUS_MODE.md)).
+- **Follows the unit**: footswitches, knobs, effect changes, moves, snapshots, tempo and preset changes made on
+  the pedal show on the screen ([docs/FOLLOWING.md](docs/FOLLOWING.md)).
 - **Live editing** of the preset loaded on the pedal: every knob, switch, effect swap, move,
   split/merge and snapshot change is heard at once; "Save on pedal" keeps it.
 - **Try effects and amps one after another**: pin the effects list beside the editor, click or step

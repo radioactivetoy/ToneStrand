@@ -150,6 +150,19 @@ pub mod event {
     /// Both mean the loaded preset changed on the pedal itself.
     pub const PRESET_CHANGED: i64 = 20;
     pub const PRESET_CHANGED_ALT: i64 = 1;
+    /// A preset finished loading on the pedal (an HX Stomp sends it after picking another one on the unit, with
+    /// `{107: setlist, 108: index}` under the key 106; a message 8 with the same numbers comes just before, as it starts).
+    pub const PRESET_LOADED: i64 = 4;
+    /// A block was switched on or off on the pedal (a footswitch, or the pedal's own screen): its arguments hold
+    /// `{98: block, 59: on}` under the key 106. Seen on an HX Stomp (a message 41 comes with it).
+    pub const BLOCK_ENABLED: i64 = 49;
+    /// A knob was turned on the pedal: the same arguments as the request that sets it, `{98: block, 26: 0 or 1 for the
+    /// paired cab, 28: index, 119: value, 29: true}` under the key 106. Seen on an HX Stomp.
+    pub const PARAM_CHANGED: i64 = 30;
+    /// Messages that come with a change to the chain: an effect swapped (40), added (39) or removed (28), a block moved
+    /// (43), a route changed (42), a split or join moved (46, 47). Their numbers are those of the requests that do it; none
+    /// of them has been looked at yet, so the loaded preset is read again when one comes that the app didn't cause.
+    pub const CHAIN_CHANGED: [i64; 7] = [28, 39, 40, 42, 43, 46, 47];
 }
 
 pub mod op {

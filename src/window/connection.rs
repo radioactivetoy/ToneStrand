@@ -257,6 +257,51 @@ impl App {
                 self.presets = p;
             }
             Event::Current(sl, idx, name) => self.current = Some((sl, idx, name)),
+            Event::ParamChanged(block, cab, index, value) => {
+                // A knob turned on the pedal. The pedal also says it for what this window sent a moment ago: that is
+                // skipped, so that an older value doesn't pull a knob back while it is being dragged.
+                let ours = self.last_live_send.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+                if !ours {
+                    if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. }))
+                    {
+                        if let DocKind::Device { preset, .. } = &mut doc.kind {
+                            let (path, position) = (block.div_euclid(20), block.rem_euclid(20) as usize);
+                            if cab == 1 {
+                                preset.set_paired_value(path, position, index, value);
+                            } else {
+                                preset.set_value(path, position, index, value);
+                            }
+                        }
+                    }
+                }
+            }
+            Event::SnapshotPicked(i) => {
+                if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+                    if let DocKind::Device { preset, .. } = &mut doc.kind {
+                        preset.show_snapshot(i);
+                    }
+                }
+            }
+            Event::TempoChanged(bpm) => {
+                let ours = self.last_live_send.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+                if !ours {
+                    if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. }))
+                    {
+                        if let DocKind::Device { preset, .. } = &mut doc.kind {
+                            preset.set_tempo(bpm);
+                        }
+                    }
+                }
+            }
+            Event::BlockEnabled(block, on) => {
+                // A footswitch on the pedal: show it in the live tab. Nothing goes back to the pedal, and it is not
+                // an edit (not undoable, the tab is not marked changed).
+                if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+                    if let DocKind::Device { preset, .. } = &mut doc.kind {
+                        preset.set_enabled(block.div_euclid(20), block.rem_euclid(20) as usize, on);
+                    }
+                }
+            }
             Event::Document { setlist, index, live, purpose, blob } => {
                 // Edits sent in a row each bring a copy of the loaded preset back; only the last one is current.
                 // An older copy would put the state from before the newest edit back on screen.

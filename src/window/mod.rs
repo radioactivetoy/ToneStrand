@@ -332,6 +332,7 @@ impl App {
         let theme_choice = std::env::var("TONESTRAND_THEME").unwrap_or_else(|_| settings.theme.clone());
         theme::set_light(theme::wants_light(&theme_choice, &cc.egui_ctx));
         theme::apply(&cc.egui_ctx);
+        crate::device::set_record_messages(settings.record_pedal_messages);
         let (tx, box_rx) = channel();
         let tx_local = tx.clone();
         let mdns = if settings.discover_boxes { boxes::start_discovery(tx) } else { None };

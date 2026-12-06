@@ -99,6 +99,9 @@ pub struct Settings {
     pub editor_layout: u8,
     /// The effects list is pinned beside the editor, to try one effect after another.
     pub pin_effects: bool,
+    /// Write the messages the pedal sends on its own (a footswitch pressed, a knob turned on it) to the
+    /// activity list, to find out what a pedal says.
+    pub record_pedal_messages: bool,
 }
 
 impl Default for Settings {
@@ -137,6 +140,7 @@ impl Default for Settings {
             auto_reconnect: true,
             units_seen: Vec::new(),
             pin_effects: false,
+            record_pedal_messages: false,
             editor_layout: 0,
         }
     }

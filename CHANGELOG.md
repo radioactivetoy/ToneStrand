@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-beta.20 - 2026-12-06
+
+### Added
+- **The live tab follows the pedal** (GitHub issue 9). A footswitch pressed, a knob turned, an effect swapped, added, removed or moved, a snapshot picked, the tempo changed or another preset picked on the unit now shows on the screen. Tested on an HX Stomp; other units are expected to behave the same. What is followed and what is not yet: [docs/FOLLOWING.md](docs/FOLLOWING.md).
+- **The preset list and the live tab follow a preset picked on the unit at once** (an HX Stomp announces it; before, it was noticed within 15 seconds).
+- **Settings, Pedal: "Write the pedal's own messages to Activity".** To find out what a pedal says when a footswitch is pressed or a knob turned on it (GitHub issue 9: the screen doesn't follow a footswitch on a Helix LT). Off by default.
+
 ## 1.0.0-beta.19 - 2026-12-06
 
 ### Changed

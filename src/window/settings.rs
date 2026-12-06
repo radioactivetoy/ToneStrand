@@ -339,6 +339,13 @@ impl App {
                 changed |= ui.checkbox(&mut self.settings.auto_reconnect, "Connect again when the link drops").changed();
                 theme::help(ui, "After the link drops (the pedal unplugged, it stopped answering, or the ToneStrand Box went away), ToneStrand tries again a few times, a little later each time; a USB pedal that has left the list is waited for. It does not do this after you press Disconnect.");
             });
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut self.settings.record_pedal_messages, "Write the pedal's own messages to Activity").changed() {
+                    crate::device::set_record_messages(self.settings.record_pedal_messages);
+                    changed = true;
+                }
+                theme::help(ui, "For finding out what a pedal says when you press a footswitch or turn a knob on it, to report a problem or help add support. Turn it on, do it on the pedal, then copy the Activity list (Activity, Copy). Leave it off otherwise.");
+            });
         });
         ui.add_space(10.0);
 

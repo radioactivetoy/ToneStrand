@@ -100,8 +100,16 @@ Inside a channel the payloads form a byte stream of messages:
 - Request: `{102: txn, 100: opcode, 101: args}`; `txn` starts at 1000 per channel and
   increments.
 - Reply: `{102: txn, 103: status, 104: result}`; status `255` = refused, with a code at key `111`.
-- Notification (events channel): an event number and arguments. Events `1` and `20` mean the
-  loaded preset changed on the pedal.
+- Notification (events channel): an event number and arguments. Events `1`, `20` and `4` mean the
+  loaded preset changed on the pedal (an HX Stomp sends `8`, loading, then `4`, loaded, each with
+  `{107: setlist, 108: index}` under key 106). Event `49` means a block was switched on or off on the
+  pedal (`{98: block, 59: on}` under key 106), with a `41` beside it. Event `22` arrives several times a
+  second and carries nothing that changes, except that `{118: 15, 119: bpm}` under key 106 is the tempo
+  being turned (other values of `118` are not understood yet: `19` true/false, `21` 0 to 3); `39` comes with a
+  preset change and with each footswitch press. Event `49` with `{75: from, 76: to}` is a block moved
+  (a `39` follows). Events `42` and `46`, `{92: n}`, are a snapshot picked (0-based). Event `30` is a knob
+  turned (`{98: block, 26: 0 main or 1 cab, 28: index, 119: value, 29: commit}`). Settings, Pedal has a
+  switch that writes these to the Activity list. See [FOLLOWING.md](FOLLOWING.md).
 - Services: browse/storage operations (setlists, presets, fetch/write/rename/clear slots, IRs,
   browse open, begin) use **service 2**; live edit-buffer operations use **service 6**; all on
   the data channel.
