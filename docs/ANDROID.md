@@ -71,7 +71,7 @@ Check on the emulator (API 35): `android\build.ps1`; in the app, New preset, Sav
 
 ## CI
 
-Job `android` in `.github/workflows/ci.yml` (ubuntu-latest, `continue-on-error`): JDK 17, NDK 27.2.12479018, `cargo install cargo-ndk --locked`, `cargo ndk -t arm64-v8a -P 26 -o app/jniLibs --link-libcxx-shared build --release` in `android/`, Gradle 8.9 `assembleDebug` in `android/app`, and the debug APK is uploaded as the artifact `tonestrand-android-debug`. It has not been seen running yet (written without a way to run Actions).
+Job `android` in `.github/workflows/ci.yml` (ubuntu-latest, `continue-on-error`): JDK 17, NDK 27.2.12479018, `cargo install cargo-ndk --locked`, `cargo ndk -t arm64-v8a -P 26 -o app/jniLibs --link-libcxx-shared build --release` in `android/`, Gradle 8.9 `assembleDebug` in `android/app`, and the debug APK is uploaded as the artifact `tonestrand-android-debug`. It passes (seen on `main`, 2026-12-07). This is the debug build for pushes and pull requests; the `android` job in `release.yml`, which runs only on tags, is a different one (see below).
 
 ## Pins and why
 
@@ -85,7 +85,8 @@ Job `android` in `.github/workflows/ci.yml` (ubuntu-latest, `continue-on-error`)
 
 - Emulator (x86_64, Android API 35 tablet): starts, shows the editor; Back then start again and Home then start again both show the editor (Back only backgrounded the app); after force-stop and after swipe-away from recents a fresh start shows the editor.
 - Emulator: multicast lock acquired (log line); the launcher icon shows in the app drawer (`target/android-check/t8-drawer.png`).
-- Real tablet: nothing yet. To check there: pairing and connecting to the Box by name (mDNS) and by address, loading a preset, turning a knob, changing a snapshot, typing a preset name on the on-screen keyboard, Back and reopen.
+- Real tablet: the owner has tried earlier betas on one tablet. Still open: the signed beta.22 APK and its Java changes (saving keeps the old file if it fails, the picker's file type, the size limits).
+- Checklist for a tablet: pairing and connecting to the Box by name (mDNS) and by address, loading a preset, turning a knob, changing a snapshot, typing a preset name on the on-screen keyboard, Back and reopen.
   - Insets on the tablet: top bar clear of the status bar, no blank band above the on-screen keyboard; note the tablet's Android version.
   - IR/NAM (tonelib) list: press, hold and move an item onto a folder.
   - Carry a preset onto another slot on the real pedal: the confirm appears, a backup is taken first (check the Pedal backups list), then the write.
@@ -144,7 +145,7 @@ Environments), which only `v*` tags may use (Deployment branches and tags: a **t
 `ANDROID_KEY_PASSWORD`. In Windows PowerShell, in a folder outside the repository:
 
     & "$env:LOCALAPPDATA\Android\jdk17\bin\keytool.exe" -genkeypair -v -keystore tonestrand-release.keystore -alias tonestrand -keyalg RSA -keysize 4096 -validity 10000
-    [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD	onestrand-release.keystore")) | gh secret set ANDROID_KEYSTORE_BASE64 --env android-signing --repo radioactivetoy/ToneStrand
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\tonestrand-release.keystore")) | gh secret set ANDROID_KEYSTORE_BASE64 --env android-signing --repo radioactivetoy/ToneStrand
     gh secret set ANDROID_KEYSTORE_PASSWORD --env android-signing --repo radioactivetoy/ToneStrand
     gh secret set ANDROID_KEY_ALIAS --env android-signing --repo radioactivetoy/ToneStrand
     gh secret set ANDROID_KEY_PASSWORD --env android-signing --repo radioactivetoy/ToneStrand

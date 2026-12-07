@@ -101,7 +101,7 @@ Which types a slot may use:
 | press, relhold (HX Looper) | `looperFunction` (15 choices) |
 | function (Looper instant) | `looperFunctionInst` (14 choices) |
 
-The named choices come from HX Edit's `HelixControls.json` (the same file `catalog.rs` reads
+The named choices come from HX Edit's `HelixControls.json` (the same file `core/src/catalog/` reads
 display types from). Read them through the catalog; don't hard-code them.
 
 `.hlx` files may carry fields a type doesn't have. Types 1 and 2 can hold leftovers such as
@@ -154,7 +154,7 @@ snapshot[n][1] = [
 
 ## 5. Building a preset (`.hlx` → pedal document)
 
-*Implemented* in `DevicePreset::apply_hlx_commands` for the HX Stomp (checked with an export of "Wish acoustic": every command, the wait held to 20, Momentary flags, per-snapshot values). Other units get a note that their Command Center was not carried over.
+*Implemented* in `DevicePreset::apply_hlx_commands`, checked on the HX Stomp (with an export of "Wish acoustic": every command, the wait held to 20, Momentary flags, per-snapshot values). Other units are carried over with a note that their layout hasn't been checked on a pedal; if the pedal's slot count isn't the one expected for its unit, the Command Center is left out with a note.
 
 1. Get the slot list for the unit (section 1). For each `command<Slot>` in the `.hlx`, find its slot
    index; refuse a key the unit doesn't have (e.g. `commandFS8` on an HX Stomp), saying why.
@@ -189,11 +189,11 @@ The editor this comes from runs them in this order:
   the slot is a footswitch. Send them one after another, waiting for each reply.
 - **Value change:** op 68 with the field's 1-based argument number. A field the type doesn't
   have is refused before anything is sent.
-- **Per-snapshot values:** the pedal keeps its own copy per snapshot (seen in the capture). Most likely:
-  select the snapshot (op 88), then set the value with op 68. Not yet tried by ToneStrand; use the op 21
-  fallback until it is.
-- **Fallback (what ToneStrand does today, tried on an HX Stomp):** change the document and write the whole edit buffer with op 21
-  (`{110: document}`, see PROTOCOL.md). ToneStrand does not use ops 67/68 yet.
+- **Per-snapshot values:** the pedal keeps its own copy per snapshot (seen in the capture). ToneStrand does not
+  select another snapshot to edit it (op 88 would recall it): such an edit goes through the op 21 fallback.
+- **What ToneStrand does (tried on an HX Stomp):** `device::change_command_center` sends these requests and reads the
+  preset back; if it isn't what the edit should have made, it writes the whole edit buffer with op 21
+  (`{110: document}`, see PROTOCOL.md).
 - Either way, "Save on pedal" (op 71) stores it; reloading the preset drops unsaved changes.
 
 ## 7. Suggested UI

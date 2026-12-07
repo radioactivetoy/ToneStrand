@@ -81,15 +81,17 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 | Want to change | Look at |
 |---|---|
 | Chain drawing, gap menu, keyboard | `chain/` (`mod.rs`: types and `show`; `geometry.rs`: sizes and lines; `block.rs`: effect boxes and loop markers; `cells.rs`: clicks, drag and drop, right-click menu; `line_controls.rs`: gap menu, split and merge dots; `terminals.rs`, `keys.rs`, `jacks.rs`) |
-| Block panel, knobs, pickers | `editors/mod.rs` (shared widgets, picker), `editors/device.rs` + `editors/device/{paths,block}.rs` (pedal documents + controllers card), `editors/hlx_file.rs` + `editors/hlx_file/{paths,panels,block}.rs` (.hlx), `editors/studio.rs` (top-bar strips) |
+| Block panel, knobs, pickers | `editors/widgets.rs` (knobs, value widgets), `editors/picker.rs` (effect picker), `editors/device.rs` + `editors/device/{paths,block}.rs` (pedal documents + controllers card), `editors/hlx_file.rs` + `editors/hlx_file/{paths,panels,block}.rs` (.hlx), `editors/studio.rs` (top-bar strips) |
 | Window layout, tabs, dialogs, saving | `window/mod.rs` |
-| The pinned effects list ("Pin" in the picker) | `window/pinned.rs`, `editors/mod.rs` (`picker_panel`, `can_pin`) |
+| The pinned effects list ("Pin" in the picker) | `window/pinned.rs`, `editors/picker.rs` (`picker_panel`, `can_pin`) |
+| Focus pad | `editors/focus_pad/` (the pad), `core/src/focus.rs` (tones and blend), `docs/FOCUS_MODE.md` |
+| Following changes made on the pedal | `core/src/device/follow.rs`, `window/connection/events.rs`, `window/echo.rs`, `docs/FOLLOWING.md` |
 | Top bars, status bar, left panel | `window/bars.rs` |
 | Connecting, pairing, device events | `window/connection/` (`link.rs`: polling, connect, reconnect; `events.rs`: one method per device event; `devices.rs`: Connect card, pairing, moved box; `pedal_card.rs`, `slot_drop.rs`, `prompt.rs`) |
 | Library / IRs / Settings / Tests pages | `window/library_page.rs`, `window/irs.rs`, `window/settings.rs`, `window/tests_page.rs` |
-| Restore from a slot backup (`Pedal backups`), window-wide shortcuts, drag and drop | `window/backups.rs`, `window/mod.rs` (`shortcuts`, `drop_files`) |
+| Restore from a slot backup (`Pedal backups`), window-wide shortcuts, drag and drop | `window/backups.rs`, `window/shortcuts.rs`, `window/drop.rs` |
 | Command-line tools | `cli/` (`mod.rs`: flag list, help, dispatch, shared helpers; `checks.rs`, `convert.rs`, `command_center.rs`, `connect.rs`, `write.rs`) |
-| A pedal operation | `core/src/session.rs` (request), `core/src/device.rs` (Cmd/Event), `core/src/proto.rs` (opcode) |
+| A pedal operation | `core/src/session.rs` (request), `core/src/device/cmd.rs` (Cmd/Event), `core/src/device/exec_*.rs` (running it), `core/src/proto.rs` (opcode) |
 | Pedal document fields | `core/src/devpreset.rs` (+ `docs/FILE_FORMATS.md`) |
 | `.hlx` editing | `core/src/hlx/` (`mod.rs` reading; `blocks.rs`, `splits.rs`, `lanes.rs`, `routing.rs`, `documents.rs`), `core/src/snapshots.rs`, `core/src/units.rs`, `controllers.rs` (drawing) |
 | Command Center slot tables and fields | `core/src/cmdslots.rs` |

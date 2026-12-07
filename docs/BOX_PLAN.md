@@ -1,3 +1,5 @@
+> Historical: a plan written on 2026-11-18 and out of date; kept for reference only.
+
 # Plan: our own box (ESP32-P4), with Wi-Fi, Bluetooth MIDI and Bluetooth editing
 
 Goal: a box that carries the pedal's USB to ToneStrand (and to Helrig) over Wi-Fi **and** over Bluetooth, keeps its

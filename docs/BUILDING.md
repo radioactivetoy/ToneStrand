@@ -66,10 +66,10 @@ cargo fmt --check   # run `cargo fmt` to fix
 ```
 
 Over 300 tests (two crates, `cargo test --workspace`): the session against a fake pedal (`fakepedal.rs`: handshake order, refusals,
-Ignored on purpose: `cargo test -- --ignored recycles_to_the_bin` moves a scratch file into the real Windows Recycle Bin.
 timeouts, chunked writes, half-finished transfers, pings), the MessagePack codec, the pedal document round trip, `.hlx` editing,
 snapshots and controllers, unit conversion, IR/NAM conversion, icons, catalog value formatting.
 Some tests read HX Edit's files when present and skip themselves otherwise; the built-in effects list tests always run.
+Ignored on purpose: `cargo test -- --ignored recycles_to_the_bin` moves a scratch file into the real Windows Recycle Bin.
 
 ## Checking the UI without a person
 

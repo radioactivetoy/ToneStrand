@@ -68,7 +68,7 @@ Box and following
 Other
 - [ ] `tonestrand --send-hlx` with a preset made for another unit: converted, notes printed (use a spare slot)
 - [ ] New Stomp preset saved as `.hlx` opens in Stadium (done) and in HX Edit
-- [ ] Android: the debug APK installs; saving over an existing file keeps the old file if it fails; the picker only offers the right file types (tablet needed)
+- [ ] Android: the debug APK installs; saving over an existing file keeps the old file if it fails (tablet needed)
 
 ## 7. After the file splits and the live rename (passed 2026-12-07, HX Stomp)
 

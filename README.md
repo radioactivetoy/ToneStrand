@@ -5,7 +5,8 @@ Helix Floor / LT / Rack), connected over **USB** or wirelessly through a [**Tone
 Besides editing every knob, you can steer an effect's character on a **Focus** pad (see below).
 
 Written in Rust with [egui](https://github.com/emilk/egui) / eframe. One self-contained
-program; no account, no cloud, nothing leaves your computer.
+program; no account, no cloud, and your presets are not sent to any online service. It does ask GitHub for a newer
+version when it starts (you can turn that off).
 
 > **HX Edit is optional.** If Line 6's [HX Edit](https://line6.com/software/) is installed on
 > the same computer and newer than the built-in list, ToneStrand reads the effect names, knob
@@ -80,6 +81,13 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   The other units' layouts come from the documentation and are marked as not checked.
 - **Compare two presets** (files, open tabs or a slot's preset) and **restore** a backed-up preset or a
   whole-pedal backup, after a list of what it holds.
+- **Backups**: the **Backups** menu of the pedal's preset list has "Back up this setlist..." and "Back up the whole
+  pedal..." (every setlist and all User IRs). Writing to or clearing a preset slot, or replacing or removing an IR,
+  backs up what was there first ("Save on pedal", which saves the loaded preset, does not).
+  A backed-up preset is a `.hxpreset` file with a small `X.hxpreset.name` beside it that holds the exact preset name:
+  keep the two together when you copy them.
+- **Updates** (Windows): when a newer version is out, "Update now" downloads and installs it. To stop the check at start,
+  untick "Look for a newer version when ToneStrand starts" in Settings, About ("Check now" is there too).
 - **Preset library** on disk (real folders) with tags and search (names, effects, snapshot names, tags), import of HX Edit backups (`.hxb`) and setlists
   (`.hls`), conversion between units with a report of what doesn't fit.
 - **User IRs**: list, upload (any `.wav`, resampled to the pedal's format), download, rename,
@@ -109,8 +117,8 @@ The effect pictures and names come from Line 6; see "Third-party material" below
 Get the latest build (a beta is marked as a pre-release) from the [Releases](https://github.com/radioactivetoy/ToneStrand/releases)
 page. For Windows, in either form:
 
-- **`ToneStrand-Setup-<version>.exe`**: the installer. It installs for your user only (no
-  administrator rights), adds a Start menu entry and an uninstaller. Beside it is
+- **`ToneStrand-Setup-<version>.exe`**: the installer. It installs for your user by default (no
+  administrator rights needed), adds a Start menu entry and an uninstaller. Beside it is
   `ToneStrand-Setup-<version>.exe.sha256`, its SHA-256 checksum (the app's "Update now" checks it for you).
 - **`ToneStrand-<version>-windows.zip`**: portable. Unzip anywhere and run `tonestrand.exe`.
 - **`ToneStrand-<version>-android-arm64.apk`**: the Android app, a work in progress for arm64 tablets and phones. The
@@ -172,6 +180,8 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 | [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
 | [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
 | [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
+| [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
+| [docs/ANDROID.md](docs/ANDROID.md) | The Android app: building, what has been tried, releasing |
 | [AGENTS.md](AGENTS.md) | Working rules and checklists for coding agents (Claude, Antigravity, ...) |
 
 ## Status
@@ -241,4 +251,4 @@ the License, or (at your option) any later version. See [LICENSE](LICENSE).
 
 The licence covers this project's own code and documentation. It does not cover the Line 6
 material listed under "Third-party material and trademarks" (effect icons, photos,
-descriptions and effects lists), which belongs to Line 6.
+descriptions, effects lists and Focus mode tones), which belongs to Line 6.

@@ -29,7 +29,7 @@ is theirs. ToneStrand talks to a ToneStrand Box, a Helrig Box or a plain ToneRel
 
 | Rule | Value |
 |---|---|
-| Discovery | mDNS service types `_tonestrandbox._tcp.local.`, `_helrigbox._tcp.local.` and `_tonerelay._tcp.local.`; fallback names `tonestrandbox.local`, `helrigbox.local`, `tonerelay.local`, looked up again every few seconds while a box does not answer (a box that moved to another network is followed to its new address, matched by its id) |
+| Discovery | mDNS service types `_tonestrandbox._tcp.local.`, `_helrigbox._tcp.local.` and `_tonerelay._tcp.local.`; fallback names `tonestrandbox.local`, `helrigbox.local`, `tonerelay.local`, looked up again every few seconds while a box does not answer (a box that moved to another network is found at its new address, matched by its id; for a paired box the app asks before using that address) |
 | Status | `GET http://<box>/api/relay` → JSON (box id, pedal attached, relay mode, client connected, `direct`: the box is in direct mode, on its own network at `192.168.4.1`) |
 | Pairing | `POST /api/pair` → nonce, 30 s window; the person presses BOOT on the box; poll `GET /api/pair?nonce=<n>` until it returns `token` (32 hex characters) |
 | Relay mode | `POST /api/relay {"on": true}` with the token |
@@ -169,7 +169,7 @@ Keys used in arguments: `107` setlist, `108` preset index, `109` name, `110` doc
 | 91 | paste snapshot | `{92}` (ignored: pastes into the *current* snapshot) |
 
 Op 21 (tried on an HX Stomp) replaces the loaded preset in the pedal's edit buffer with a whole document, so
-anything that has no operation of its own (Command Center, the guitar pad and impedance) can be changed live:
+anything that has no operation of its own (the guitar pad and impedance, for example) can be changed live:
 read the current document, change it, write it back. The stored slot stays as it was until "Save on pedal";
 reloading the preset drops the change. Found in TonePush's notes (MIT) and checked on the pedal.
 
@@ -180,7 +180,7 @@ changes (the stored slot stays as it was until saved). Renaming a snapshot to an
 Split and merge: the pedal refuses a split that would sit after the merge, even for a moment;
 move whichever one keeps the split before the merge first.
 
-### Command Center (live; captured from another editor's traffic, not sent by ToneStrand yet)
+### Command Center (live; captured from another editor's traffic)
 
 | Op | Name | Args |
 |---|---|---|
@@ -191,7 +191,8 @@ move whichever one keeps the split before the merge first.
 | 58 | latching | `{102: fs (0-based), 65: bool}` |
 
 The pedal replies with events 35 (type changed) and 36 (value changed, old value in key 80). The wait is
-clamped to 20. ToneStrand changes the Command Center with op 21 for now.
+clamped to 20. ToneStrand sends these requests and reads the preset back; if the result differs, or the edit is for a
+snapshot the pedal has not selected, it writes the edit buffer with op 21.
 
 See [COMMAND_CENTER.md](COMMAND_CENTER.md) for slot numbers, types and field positions.
 
