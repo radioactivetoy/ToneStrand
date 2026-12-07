@@ -1,6 +1,7 @@
-# Hardware test before beta.21
+# Hardware test
 
-Everything since beta.20 is untested on a pedal. Turn on Settings → Pedal "Write the pedal's own messages to Activity"
+The first run (before beta.21) went fine. Sections 1 to 5 are that list; section 6 covers what was added after
+beta.21 and is untested. Turn on Settings → Pedal "Write the pedal's own messages to Activity"
 so a miss can be sent as a log. Tick each line; note what happened if it did not work.
 
 ## 1. Following the unit (HX Stomp, then a Helix if possible)
@@ -44,5 +45,29 @@ so a miss can be sent as a log. Tick each line; note what happened if it did not
 
 - [ ] `tonestrand --send-hlx` with a file saved with a BOM
 - [ ] Self-test (Ctrl+Shift+T) on a spare slot, if you want it
+
+## 6. After beta.21 (not yet tested)
+
+Library and IRs
+- [ ] Library page: "Scanning..." shows briefly and clears; save, delete, move a preset and add a tag: the list updates and the tag stays
+- [ ] IRs page (the folder list): "Scanning..." shows and clears; convert a capture: the list updates
+- [ ] Change the library folder in Settings: the new folder's presets appear
+- [ ] Open / Save As dialogs: the window stays responsive while one is open
+- [ ] Box: "Turn relay mode on" works and the button is disabled while it runs
+
+Backups and names
+- [ ] Back up a slot or setlist, name a preset with characters Windows can't hold (`A/B: "x"?`) and restore it: the exact name comes back
+- [ ] Delete the `.name` file next to a backup: the restore still works, using the file name
+- [ ] Move a preset in the library: its `.name` file moves with it
+
+Box and following
+- [ ] A slow write over the Box (a full setlist backup or restore) doesn't drop the link
+- [ ] Pick a preset in another setlist at the same index as the current one: the live tab follows
+- [ ] A paired Box that appears at a new address asks "Use this address?" and nothing is sent until you say yes
+
+Other
+- [ ] `tonestrand --send-hlx` with a preset made for another unit: converted, notes printed (use a spare slot)
+- [ ] New Stomp preset saved as `.hlx` opens in Stadium (done) and in HX Edit
+- [ ] Android: the debug APK installs; saving over an existing file keeps the old file if it fails; the picker only offers the right file types (tablet needed)
 
 Result notes:
