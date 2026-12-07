@@ -101,3 +101,11 @@ The code only moved, so these are quick checks that nothing came loose.
       the Recycle Bin; a folder with a file of your own added stays
 
 Result notes:
+
+## 9. Loading and snapshots (after beta.24; snapshots passed 2026-12-07, the Live tab lines not run yet)
+
+- [ ] With a file tab in front, double-click a preset in the pedal's list: the Live tab comes forward with that preset.
+      The same with "Load" and "Load on the pedal"
+- [ ] With a file tab in front, switch presets on the unit itself: the file tab stays in front
+- [x] Send `May Special.hlx` to a slot again, load it and switch between its three snapshots: no error, and the amp's
+      Drive and Ch Vol change with the snapshot

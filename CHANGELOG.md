@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-beta.25 - 2026-12-07
+
+### Fixed
+
+- **Snapshots work in presets converted from `.hlx`.** The converted preset kept the other preset's number of knobs on controllers, so the pedal answered every snapshot change with "no such block or setting there" (or did not recall the knobs). The same number is now written when ToneStrand changes which knobs are on controllers. **Presets already converted stay wrong: send the `.hlx` to the slot again.**
+- **Loading a preset shows it.** Double-click or Load in the pedal's list now brings the Live tab to the front, even with another tab or page open. Changes made on the pedal itself still leave you where you are.
+
 ## 1.0.0-beta.24 - 2026-12-07
 
 ### Fixed
