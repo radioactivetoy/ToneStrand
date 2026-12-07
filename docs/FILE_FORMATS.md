@@ -125,7 +125,7 @@ values and footswitches as above.
 
 ## 2. `.hlx` (JSON)
 
-The preset format Helix editors export. Code: `hlx.rs`, `snapshots.rs`, `controllers.rs`,
+The preset format Helix editors export. Code: `hlx/`, `snapshots.rs`, `controllers.rs`,
 `units.rs`.
 
 - `data.device`: the unit's device number (`2162694` HX Stomp, `2162699` HX Stomp XL,

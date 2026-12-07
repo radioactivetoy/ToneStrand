@@ -91,7 +91,7 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 | Command-line tools | `cli.rs` |
 | A pedal operation | `core/src/session.rs` (request), `core/src/device.rs` (Cmd/Event), `core/src/proto.rs` (opcode) |
 | Pedal document fields | `core/src/devpreset.rs` (+ `docs/FILE_FORMATS.md`) |
-| `.hlx` editing | `core/src/hlx.rs`, `core/src/snapshots.rs`, `core/src/units.rs`, `controllers.rs` (drawing) |
+| `.hlx` editing | `core/src/hlx/` (`mod.rs` reading; `blocks.rs`, `splits.rs`, `lanes.rs`, `routing.rs`, `documents.rs`), `core/src/snapshots.rs`, `core/src/units.rs`, `controllers.rs` (drawing) |
 | Command Center slot tables and fields | `core/src/cmdslots.rs` |
 | Effect names / formatting | `core/src/catalog/` (`mod.rs`, `pack.rs`), `core/src/realnames.rs`; built-in lists in `catalogs/` |
 | Colours, widgets, icons | `theme.rs`, `icons.rs` |

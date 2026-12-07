@@ -40,7 +40,7 @@ thread. Everything else is plain data structures edited in place every frame.
 | `chain.rs` | The diagram: `Chain { main, lower, split, merge, selected, ... }` → `show()` returns `Vec<Hit>` (click, drop, toggle, gap menu actions...). Draws effect boxes, loop markers for sends/returns, IN/OUT terminals with their routes (lane B's own OUT when the lanes don't merge), split/merge dots, keyboard shortcuts; `show_ends` + `draw_feed` draw path 1 flowing into path 2. |
 | `controllers.rs` | Controllers panel for `.hlx` (footswitches, expression, snapshots, MIDI, Command Center), and the Command Center grid and editor for pedal documents (`device_slots` per unit, `device_command_center`, `hlx_arg_keys`). |
 | `core/src/snapshots.rs` | `.hlx` snapshots (select, add, copy/paste, delete) and controller assignments; unit `Family` table (snapshot counts, footswitches, paths, FX loops, slot limits). |
-| `core/src/hlx.rs` | `.hlx` JSON helpers: blocks, paths, split/merge, moving/placing models, blank presets per unit. |
+| `core/src/hlx/` | `.hlx` JSON helpers. `mod.rs`: reading the file (name, tempo, blocks, model names) and the re-exports; `blocks.rs`: placing, moving, removing and restoring blocks; `splits.rs`: finding, adding, removing and changing a split and merge; `lanes.rs`: the lower lane's length, fitting and widening it; `routing.rs`: whether a path is split and merged, inputs and outputs; `documents.rs`: blank presets per unit, a second path, closing columns for a smaller unit; tests in `*_tests.rs`. |
 | `core/src/units.rs` | Converting a `.hlx` to another unit with a report of everything that doesn't fit. |
 | `core/src/devpreset_to_hlx.rs` | `DevicePreset::to_hlx`: a pedal document as a `.hlx` (the reverse of `from_hlx`), with a round-trip test over real presets; `guess_device` finds the unit a document came from. |
 | `core/src/devpreset.rs` | `DevicePreset`: the pedal's own document (parse/encode byte-for-byte), slots, values, snapshots, showing another snapshot of a document that isn't on the pedal (`show_snapshot`), putting a knob on snapshots (`put_on_snapshots`), controllers, footswitches, split/merge attach, Command Center (commands, Momentary, per-snapshot values, footswitch records), `.hlx` → pedal conversion (including Command Center). Split into `devpreset/`: `commands.rs` (Command Center), `controllers.rs`, `from_hlx.rs`, `snapshots.rs`, `tests.rs`; `devpreset.rs` keeps `DevicePreset`, the keys and the parsing. |
@@ -75,7 +75,7 @@ thread. Everything else is plain data structures edited in place every frame.
 - `App.docs: Vec<Doc>` is the list of open tabs; `App.active` the shown one.
 - `Doc.kind`:
   - `DocKind::Hlx { json }`: a `.hlx` file kept as `serde_json::Value` (order preserved) and
-    edited in place by `hlx.rs`, `snapshots.rs`, `units.rs`.
+    edited in place by `hlx/`, `snapshots.rs`, `units.rs`.
   - `DocKind::Device { preset: DevicePreset, origin }`: the pedal's own document.
     `origin` is `Live { setlist, index }` (the loaded preset: edits are also sent to the pedal as
     they happen), `Slot { .. }` (read from a slot, written back on request) or `File`.
