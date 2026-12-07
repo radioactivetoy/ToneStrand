@@ -2,8 +2,8 @@ name: Release
 
 # Push a tag like v1.0.0 (or v1.0.0-beta.1, published as a pre-release) to build the Windows installer
 # and zip and publish a GitHub release.
-# "Run workflow" (workflow_dispatch) does the same build without publishing, to try it out:
-# the files are attached to the run.
+# "Run workflow" (workflow_dispatch) does the Windows build without publishing, to try it out:
+# the files are attached to the run (the Android job needs a tag).
 on:
   push:
     tags: ["v*"]
@@ -86,16 +86,14 @@ jobs:
             "ToneStrand-$VERSION-windows.zip" "installer/Output/ToneStrand-Setup-$VERSION.exe" "installer/Output/ToneStrand-Setup-$VERSION.exe.sha256"
 
   # The Android app (android/, see docs/ANDROID.md): a signed arm64 release APK, attached to the release the
-  # Windows job created. It needs the repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
-  # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Without them the APK is built unsigned and only kept as a
-  # run artifact; the release is not touched. A run started by hand never publishes, and never reads the
-  # secrets either: they are only passed to the steps below on a tag push (startsWith(github.ref, 'refs/tags/v')).
-  # Stronger fix, for the repository owner (a repository setting, not something this file can do): move the four
-  # secrets into an Environment whose deployment branches and tags are limited to "v*" tags, then add
-  # `environment:` to this job. Until then the secrets are repository-wide, so anyone who can run a workflow on a
-  # branch with a changed copy of this file could still read them.
+  # Windows job created. The four signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+  # ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) live in the "android-signing" Environment, which GitHub only opens to
+  # "v*" tags, so a changed copy of this file on a branch cannot read them. For the same reason the job only runs on
+  # a tag push. Without the secrets the APK is built unsigned and only kept as a run artifact.
   android:
     needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: android-signing
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -144,8 +142,7 @@ jobs:
       - name: Check the native library is where Gradle expects it
         run: ls -la android/app/jniLibs/arm64-v8a
 
-      # The secrets only come in through env: and are never printed. They are read only on a tag push (on a manual
-      # run the values below are empty, so the step takes the unsigned branch). SIGNED=true only when all four exist.
+      # The secrets only come in through env: and are never printed. SIGNED=true only when all four exist.
       - name: Signing key
         shell: bash
         env:

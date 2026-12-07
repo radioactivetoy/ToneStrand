@@ -124,7 +124,8 @@ match it), builds the native library for arm64-v8a, runs `gradle assembleRelease
 -PappVersionCode=<100 + the workflow run number>`, checks the signature with `apksigner verify --print-certs`, and
 uploads `ToneStrand-<version>-android-arm64.apk` as a run artifact. On a tag, and only when the APK is signed, it also
 attaches the APK to the release (`gh release upload --clobber`) and appends an "Android (work in progress)" paragraph to
-the release notes. A run started by hand (workflow_dispatch) only uploads the artifact.
+the release notes. The job only runs on a tag: a run started by hand
+(workflow_dispatch) skips it.
 
 Without the secrets below the job still passes: it builds an unsigned APK (`...-arm64-unsigned.apk`, run artifact only),
 says so in its log, and the release is not touched.
@@ -137,15 +138,16 @@ app's settings and Box pairing are lost).
 
 ### The four secrets
 
-The release key is made once by the owner and kept as GitHub Actions secrets (Settings, Secrets and variables, Actions):
+The release key is made once by the owner and kept as secrets of the GitHub Environment `android-signing` (Settings,
+Environments), which only `v*` tags may use (Deployment branches and tags: a **tag** rule `v*`):
 `ANDROID_KEYSTORE_BASE64` (the keystore file, base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
 `ANDROID_KEY_PASSWORD`. In Windows PowerShell, in a folder outside the repository:
 
     & "$env:LOCALAPPDATA\Android\jdk17\bin\keytool.exe" -genkeypair -v -keystore tonestrand-release.keystore -alias tonestrand -keyalg RSA -keysize 4096 -validity 10000
-    [Convert]::ToBase64String([IO.File]::ReadAllBytes("tonestrand-release.keystore")) | gh secret set ANDROID_KEYSTORE_BASE64
-    gh secret set ANDROID_KEYSTORE_PASSWORD
-    gh secret set ANDROID_KEY_ALIAS
-    gh secret set ANDROID_KEY_PASSWORD
+    [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD	onestrand-release.keystore")) | gh secret set ANDROID_KEYSTORE_BASE64 --env android-signing --repo radioactivetoy/ToneStrand
+    gh secret set ANDROID_KEYSTORE_PASSWORD --env android-signing --repo radioactivetoy/ToneStrand
+    gh secret set ANDROID_KEY_ALIAS --env android-signing --repo radioactivetoy/ToneStrand
+    gh secret set ANDROID_KEY_PASSWORD --env android-signing --repo radioactivetoy/ToneStrand
 
 `keytool` asks for the keystore password (use the same for the key, or give the key its own) and the certificate name.
 `gh secret set NAME` prompts for the value, so nothing is typed into a chat or a file. The alias is `tonestrand`.
