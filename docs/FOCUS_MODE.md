@@ -69,7 +69,7 @@ shows around a fingertip, and names fade farther from the puck. The pad is as ta
 
 ## For developers
 
-- The code is in `core/src/focus.rs` (tones, blend, `locate`, resolver, pack) and `src/editors/focus_pad.rs` (the pad). The design
+- The code is in `core/src/focus.rs` (tones, blend, `locate`, resolver, pack) and `src/editors/focus_pad/` (the pad). The design
   and the phases are in [docs/superpowers/specs/2026-11-23-focus-mode-design.md](superpowers/specs/2026-11-23-focus-mode-design.md).
 - The pack is made from Helix Stadium Native's folder with
   `tonestrand --export-focus "<Stadium Native>\res\meta-data\focus-view-xy-defaults" focus <version>`; it writes
