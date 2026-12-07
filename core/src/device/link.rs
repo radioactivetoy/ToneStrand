@@ -12,6 +12,14 @@ pub struct Link {
 }
 
 impl Link {
+    /// A link with no pedal thread behind it, and the commands sent on it, for tests in other crates.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn for_tests() -> (Link, Receiver<Cmd>) {
+        let (tx, cmds) = channel();
+        (Link { tx, rx: channel().1, thread: None }, cmds)
+    }
+
     /// Ask the pedal thread to stop and wait up to `limit` for it, so a write in progress
     /// finishes and the USB / box link is closed cleanly. True when it has stopped.
     pub fn shut_down(&mut self, limit: Duration) -> bool {

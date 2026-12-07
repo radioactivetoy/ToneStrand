@@ -8,6 +8,8 @@ use super::*;
 
 mod devices;
 mod events;
+#[cfg(test)]
+mod events_tests;
 mod link;
 mod pedal_card;
 mod prompt;

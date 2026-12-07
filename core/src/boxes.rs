@@ -7,6 +7,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 mod settings;
+#[cfg(any(test, feature = "test-support"))]
+pub use settings::no_saving_for_tests;
 pub use settings::{saved_window, take_save_error, Settings};
 
 /// mDNS service types a box announces.

@@ -1,4 +1,5 @@
-//! App::new: loading settings, the library, the catalog and starting the connection.
+//! App::new: loading settings, the library, the catalog and starting the connection. `App::bare` is the state before
+//! any of that, with no side effects (the tests build an `App` with it).
 
 use super::*;
 
@@ -20,112 +21,24 @@ impl App {
             .map(PathBuf::from)
             .or_else(|| settings.library.clone().map(PathBuf::from))
             .unwrap_or_else(Self::default_library_dir);
-        let boxes = settings.saved.clone();
         let layout_override = match std::env::var("TONESTRAND_LAYOUT").as_deref() {
             Ok("chain") => Some(1),
             Ok("block") => Some(2),
             _ => None,
         };
-        let mut app = App {
-            settings,
-            layout_override,
-            pin_override: std::env::var("TONESTRAND_PIN").is_ok_and(|v| v == "1"),
-            settings_tab: std::env::var("TONESTRAND_SETTINGS").ok().and_then(|v| settings::SettingsTab::named(&v)).unwrap_or_default(),
-            usb: Vec::new(),
-            usb_scanned: None,
-            usb_job: None,
-            relay_job: None,
-            boxes,
-            box_rx,
-            box_tx: tx_local.clone(),
-            box_lookup_at: None,
-            moved_boxes: Vec::new(),
-            moved_declined: Vec::new(),
-            _mdns: mdns,
-            pick: None,
-            pick_manual: false,
-            status_rx: None,
-            status: None,
-            pairing: None,
-            add_box_text: String::new(),
-            link: None,
-            connected: None,
-            connecting: false,
-            busy: None,
-            setlists: Vec::new(),
-            setlist: 0,
-            presets: Vec::new(),
-            current: None,
-            chosen: None,
-            filter: String::new(),
-            rename: None,
-            confirm: None,
-            library_dir,
-            library: Vec::new(),
-            docs: Vec::new(),
-            active: 0,
-            log: VecDeque::new(),
-            screenshot: screenshot.map(|p| (p, 0, false)),
-            catalog: None,
-            catalog_why: None,
-            picker: None,
-            pinned: Default::default(),
-            picture_pick: std::env::var("TONESTRAND_PICK").ok(),
-            // TONESTRAND_REFUSAL=1 shows a made-up refusal, for a picture.
-            refusal: std::env::var_os("TONESTRAND_REFUSAL").map(|_| {
-                let action = device::RefusedAction::Change { block: 3, model: 0 };
-                (device::refusal_message(-306, &action, |_| "Poly Sustain".into()), Instant::now())
-            }),
-            view: View::Editor,
-            lib: Library::new(PathBuf::new()),
-            scan: storage::ScanState::new(cc.egui_ctx.clone()),
-            pending_delete: None,
-            left_rect: egui::Rect::NOTHING,
-            window_seen: None,
-            errors_unseen: 0,
-            show_shortcuts: false,
-            unit_notice: None,
-            slot_drop: None,
-            last_live_send: None,
-            sent_knobs: Default::default(),
-            link_dead: false,
-            refresh: refresh::RefreshGuard::default(),
-            close_ask: None,
-            quit_ok: false,
-            last_error: None,
-            unit: 2162694,
-            unit_report: None,
-            irs: None,
-            ir_sel: Default::default(),
-            ir_kinds: Default::default(),
-            ir_view: 0,
-            ir_rename: None,
-            ir_plan: None,
-            tests: TestsState::default(),
-            tones: crate::tonelib::ToneLib::default(),
-            irs_local: false,
-            tones_list_asked: false,
-            restore: None,
-            restore_all: None,
-            compare: None,
-            last_target: None,
-            reconnect: None,
-            live_focused: false,
-            user_disconnected: false,
-            catalog_card_hidden: false,
-            pending: std::collections::HashMap::new(),
-            saved_to: std::collections::HashMap::new(),
-            after_save: None,
-            close_requested: false,
-            update: update::UpdateState::default(),
-            restore_all_folders: None,
-            private_library: std::env::var_os("TONESTRAND_LIBRARY_PRIVATE").map(PathBuf::from),
-            copy_job: None,
-            copied_for: None,
-            shared_failed: None,
-            storage_epoch: 0,
-            last_shared: None,
-        };
+        let mut app = App::bare(settings, cc.egui_ctx.clone(), tx_local.clone(), box_rx, library_dir);
+        app.layout_override = layout_override;
+        app.pin_override = std::env::var("TONESTRAND_PIN").is_ok_and(|v| v == "1");
+        app.settings_tab = std::env::var("TONESTRAND_SETTINGS").ok().and_then(|v| settings::SettingsTab::named(&v)).unwrap_or_default();
+        app._mdns = mdns;
+        app.screenshot = screenshot.map(|p| (p, 0, false));
+        app.picture_pick = std::env::var("TONESTRAND_PICK").ok();
+        // TONESTRAND_REFUSAL=1 shows a made-up refusal, for a picture.
+        app.refusal = std::env::var_os("TONESTRAND_REFUSAL").map(|_| {
+            let action = device::RefusedAction::Change { block: 3, model: 0 };
+            (device::refusal_message(-306, &action, |_| "Poly Sustain".into()), Instant::now())
+        });
+        app.private_library = std::env::var_os("TONESTRAND_LIBRARY_PRIVATE").map(PathBuf::from);
         app.catalog = crate::catalog::load_best(app.settings.hx_edit.as_deref()).map(Arc::new);
         app.catalog_why = catalog_why(app.catalog.as_deref(), app.settings.hx_edit.as_deref());
         app.lib = Library::new(app.library_dir.clone());
@@ -213,5 +126,116 @@ impl App {
             app.note(LogLevel::Bad, n);
         }
         app
+    }
+
+    /// The window's state with nothing loaded or started: no files, environment, network or global state. `new`
+    /// fills it in; the tests use it as it is (and in a test build it also switches settings saving off).
+    pub(super) fn bare(
+        settings: Settings,
+        ctx: egui::Context,
+        box_tx: std::sync::mpsc::Sender<BoxInfo>,
+        box_rx: Receiver<BoxInfo>,
+        library_dir: PathBuf,
+    ) -> App {
+        // A test must never write the person's settings file, whatever it does with the App.
+        #[cfg(test)]
+        crate::boxes::no_saving_for_tests();
+        let boxes = settings.saved.clone();
+        App {
+            settings,
+            layout_override: None,
+            pin_override: false,
+            settings_tab: Default::default(),
+            usb: Vec::new(),
+            usb_scanned: None,
+            usb_job: None,
+            relay_job: None,
+            boxes,
+            box_rx,
+            box_tx,
+            box_lookup_at: None,
+            moved_boxes: Vec::new(),
+            moved_declined: Vec::new(),
+            _mdns: None,
+            pick: None,
+            pick_manual: false,
+            status_rx: None,
+            status: None,
+            pairing: None,
+            add_box_text: String::new(),
+            link: None,
+            connected: None,
+            connecting: false,
+            busy: None,
+            setlists: Vec::new(),
+            setlist: 0,
+            presets: Vec::new(),
+            current: None,
+            chosen: None,
+            filter: String::new(),
+            rename: None,
+            confirm: None,
+            library_dir,
+            library: Vec::new(),
+            docs: Vec::new(),
+            active: 0,
+            log: VecDeque::new(),
+            screenshot: None,
+            catalog: None,
+            catalog_why: None,
+            picker: None,
+            pinned: Default::default(),
+            picture_pick: None,
+            refusal: None,
+            view: View::Editor,
+            lib: Library::new(PathBuf::new()),
+            scan: storage::ScanState::new(ctx),
+            pending_delete: None,
+            left_rect: egui::Rect::NOTHING,
+            window_seen: None,
+            errors_unseen: 0,
+            show_shortcuts: false,
+            unit_notice: None,
+            slot_drop: None,
+            last_live_send: None,
+            sent_knobs: Default::default(),
+            link_dead: false,
+            refresh: refresh::RefreshGuard::default(),
+            close_ask: None,
+            quit_ok: false,
+            last_error: None,
+            unit: 2162694,
+            unit_report: None,
+            irs: None,
+            ir_sel: Default::default(),
+            ir_kinds: Default::default(),
+            ir_view: 0,
+            ir_rename: None,
+            ir_plan: None,
+            tests: TestsState::default(),
+            tones: crate::tonelib::ToneLib::default(),
+            irs_local: false,
+            tones_list_asked: false,
+            restore: None,
+            restore_all: None,
+            compare: None,
+            last_target: None,
+            reconnect: None,
+            live_focused: false,
+            user_disconnected: false,
+            catalog_card_hidden: false,
+            pending: std::collections::HashMap::new(),
+            saved_to: std::collections::HashMap::new(),
+            after_save: None,
+            close_requested: false,
+            update: update::UpdateState::default(),
+            restore_all_folders: None,
+            private_library: None,
+            copy_job: None,
+            copied_for: None,
+            shared_failed: None,
+            storage_epoch: 0,
+            last_shared: None,
+        }
     }
 }

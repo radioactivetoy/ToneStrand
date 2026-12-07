@@ -135,6 +135,18 @@ pub fn take_save_error() -> Option<String> {
     SAVE_ERROR.lock().ok().and_then(|mut e| e.take())
 }
 
+/// Set by [`no_saving_for_tests`]; only exists in test builds and with the `test-support` feature.
+#[cfg(any(test, feature = "test-support"))]
+static NO_SAVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// From now on `Settings::save` does nothing in this process, so that a test of another crate never writes the
+/// person's settings file. Nothing changes until it is called.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn no_saving_for_tests() {
+    NO_SAVING.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 impl Settings {
     pub fn load() -> Settings {
         Self::load_reporting().0
@@ -160,6 +172,10 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        #[cfg(any(test, feature = "test-support"))]
+        if NO_SAVING.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let Some(p) = settings_path() else { return };
         let result = (|| {
             if let Some(dir) = p.parent() {
