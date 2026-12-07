@@ -1,7 +1,7 @@
 # Hardware test
 
 Sections 1 to 5 were run before beta.21 and section 6 before beta.22: all passed on Windows with an HX Stomp via a
-Box (2026-12-07). The Android and Helix lines are still open, and section 7. Turn on Settings → Pedal "Write the pedal's own messages to Activity"
+Box (2026-12-07). Section 7 passed too. Only the Android and Helix lines are still open. Turn on Settings → Pedal "Write the pedal's own messages to Activity"
 so a miss can be sent as a log. Tick each line; note what happened if it did not work.
 
 ## 1. Following the unit (HX Stomp, then a Helix if possible)
@@ -70,7 +70,7 @@ Other
 - [ ] New Stomp preset saved as `.hlx` opens in Stadium (done) and in HX Edit
 - [ ] Android: the debug APK installs; saving over an existing file keeps the old file if it fails; the picker only offers the right file types (tablet needed)
 
-## 7. After the file splits (open)
+## 7. After the file splits and the live rename (passed 2026-12-07, HX Stomp)
 
 The code only moved, so these are quick checks that nothing came loose.
 
