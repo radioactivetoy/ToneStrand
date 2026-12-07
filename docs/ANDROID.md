@@ -139,10 +139,15 @@ app's settings and Box pairing are lost).
 
 ### The four secrets
 
-The release key is made once by the owner and kept as secrets of the GitHub Environment `android-signing` (Settings,
-Environments), which only `v*` tags may use (Deployment branches and tags: a **tag** rule `v*`):
+The release key is made once by the owner and kept as GitHub Actions secrets. The release job uses the GitHub
+Environment `android-signing` (Settings, Environments), which only `v*` tags may use (Deployment branches and tags: a
+**tag** rule `v*`). A secret set there overrides the repository secret of the same name; **today the environment holds
+none, so the repository secrets sign the release** (the move is not finished, see `docs/REVIEW-2026-12.md`). Before
+putting a keystore in the environment, check it is the release key: `keytool -list -v -keystore <file>` must show the
+SHA256 fingerprint that starts `01:AC:06:8F` and ends `FE:ED:B3`. The four secrets:
 `ANDROID_KEYSTORE_BASE64` (the keystore file, base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD`. In Windows PowerShell, in a folder outside the repository:
+`ANDROID_KEY_PASSWORD`. In Windows PowerShell, in a folder outside the repository: (the first line, `-genkeypair`, **only ever the first time**: it makes a new key,
+and an APK signed with another key cannot update an installed app)
 
     & "$env:LOCALAPPDATA\Android\jdk17\bin\keytool.exe" -genkeypair -v -keystore tonestrand-release.keystore -alias tonestrand -keyalg RSA -keysize 4096 -validity 10000
     [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\tonestrand-release.keystore")) | gh secret set ANDROID_KEYSTORE_BASE64 --env android-signing --repo radioactivetoy/ToneStrand

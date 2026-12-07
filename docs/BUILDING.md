@@ -151,8 +151,9 @@ builds the zip and the installer and creates the release as a pre-release (a ver
 
 The `android` job attaches the signed APK on a tag push, and the last job, `promote`, makes the release the latest one
 (which is what the update check reads) once the Windows files are there, noting in the release text if the Android app
-was not attached. The Android signing secrets live in the `android-signing` Environment,
-which only `v*` tags may use.
+was not attached. The Android job uses the `android-signing`
+Environment (`v*` tags only); until the signing secrets are moved there, the repository secrets sign (see
+`docs/ANDROID.md`).
 
 ## Where things are stored
 
