@@ -11,31 +11,13 @@ pub(super) fn strip(ui: &mut egui::Ui, preset: &DevicePreset, cat: Option<&Catal
     let mut splits: Vec<(usize, usize)> = Vec::new();
     for (pi, path) in paths.iter().enumerate() {
         let in_path: Vec<&SlotView> = slots.iter().filter(|s| s.path == *path).collect();
-        let pos = |k: Kind| in_path.iter().find(|s| s.kind == k).map(|s| s.position);
-        let (inp, out, split, join) = (pos(Kind::Input), pos(Kind::Output), pos(Kind::Split), pos(Kind::Join));
-        let lower: Vec<&SlotView> = match (split, join) {
-            (Some(a), Some(b)) if a < b => in_path.iter().copied().filter(|s| s.position > a && s.position < b).collect(),
-            _ => Vec::new(),
-        };
-        let main = in_path
-            .iter()
-            .copied()
-            .filter(|s| {
-                let inside = match (inp, out) {
-                    (Some(a), Some(b)) => s.position > a && s.position < b,
-                    _ => true,
-                };
-                inside
-                    && !matches!(s.kind, Kind::Input | Kind::Output | Kind::Split | Kind::Join)
-                    && !lower.iter().any(|l| l.global == s.global)
-            })
-            .take(chain::COLS);
-        let main: Vec<&SlotView> = main.collect();
+        let (_, main, lower) = cut(&in_path);
+        let main_positions: Vec<usize> = main.iter().map(|s| s.position).collect();
         let split_col = in_path
             .iter()
             .find(|s| s.kind == Kind::Split)
             .and_then(|s| preset.attach(s.path, s.position))
-            .map(|a| main.iter().filter(|s| (s.position as i64) < a).count());
+            .map(|a| shared::columns_before(&main_positions, a));
         if let Some(c) = split_col {
             splits.push((pi, c));
         }
@@ -54,6 +36,27 @@ pub(super) fn strip(ui: &mut egui::Ui, preset: &DevicePreset, cat: Option<&Catal
     }
     let chips = chip_rows(items, &splits);
     chip_strip(ui, &chips, selected);
+}
+
+/// One path's slots cut into the main lane and the lower lane (see `shared::partition`): the partition and the slots of each lane.
+pub(super) fn cut<'a>(in_path: &[&'a SlotView]) -> (shared::Partition, Vec<&'a SlotView>, Vec<&'a SlotView>) {
+    let placed: Vec<shared::Placed> = in_path
+        .iter()
+        .map(|s| shared::Placed {
+            role: match s.kind {
+                Kind::Input => shared::Role::Input,
+                Kind::Output => shared::Role::Output,
+                Kind::Split => shared::Role::Split,
+                Kind::Join => shared::Role::Join,
+                _ => shared::Role::Other,
+            },
+            position: s.position,
+        })
+        .collect();
+    let part = shared::partition(&placed, chain::COLS);
+    let main = part.main.iter().map(|&i| in_path[i]).collect();
+    let lower = part.lower.iter().map(|&i| in_path[i]).collect();
+    (part, main, lower)
 }
 
 /// A pedal document keeps the layout of the unit it came from; setting another unit does not convert it.
@@ -96,6 +99,7 @@ struct Lanes<'a> {
     join_slot: Option<&'a SlotView>,
     lower: Vec<&'a SlotView>,
     main: Vec<&'a SlotView>,
+    main_positions: Vec<usize>,
     cols: usize,
     split_col: usize,
     merge_col: usize,
@@ -112,39 +116,21 @@ struct Lanes<'a> {
 impl<'a> Lanes<'a> {
     fn new(preset: &DevicePreset, cat: Option<&Catalog>, slots: &'a [SlotView], path: i64, selected: Option<usize>) -> Self {
         let in_path: Vec<&SlotView> = slots.iter().filter(|s| s.path == path).collect();
-        let pos = |k: Kind| in_path.iter().find(|s| s.kind == k).map(|s| s.position);
-        let (inp, out, split, join) = (pos(Kind::Input), pos(Kind::Output), pos(Kind::Split), pos(Kind::Join));
         // The lower lane is the stretch between the split and merge slots; the
         // main lane is everything between input and output that is not in it.
+        let (part, main, lower) = cut(&in_path);
+        let (inp, out) = (part.input, part.output);
         let split_slot = in_path.iter().find(|s| s.kind == Kind::Split).copied();
         let join_slot = in_path.iter().find(|s| s.kind == Kind::Join).copied();
-        let lower: Vec<&SlotView> = match (split, join) {
-            (Some(a), Some(b)) if a < b => in_path.iter().copied().filter(|s| s.position > a && s.position < b).collect(),
-            _ => Vec::new(),
-        };
-        let main: Vec<&SlotView> = in_path
-            .iter()
-            .copied()
-            .filter(|s| {
-                let inside = match (inp, out) {
-                    (Some(a), Some(b)) => s.position > a && s.position < b,
-                    _ => true,
-                };
-                inside
-                    && !matches!(s.kind, Kind::Input | Kind::Output | Kind::Split | Kind::Join)
-                    && !lower.iter().any(|l| l.global == s.global)
-            })
-            .take(chain::COLS)
-            .collect();
         let lower_used = lower.iter().any(|s| s.kind != Kind::Empty);
         // How much of this path's DSP the blocks use.
         let used = cat.map(|c| slots_dsp(c, &in_path)).unwrap_or(0.0);
         let free = 100.0 - used;
         // Split and merge columns, from the main-lane slot each attaches before.
-        let cols = main.len().clamp(1, chain::COLS);
-        let col_before = |attach: Option<i64>| attach.map(|a| main.iter().filter(|s| (s.position as i64) < a).count());
-        let split_col = split_slot.and_then(|s| col_before(preset.attach(s.path, s.position))).unwrap_or(0).min(cols.saturating_sub(1));
-        let merge_col = join_slot.and_then(|s| col_before(preset.attach(s.path, s.position))).unwrap_or(cols).clamp(split_col, cols);
+        let main_positions: Vec<usize> = main.iter().map(|s| s.position).collect();
+        let attach_of = |s: Option<&SlotView>| s.and_then(|s| preset.attach(s.path, s.position));
+        let shared::Columns { cols, split_col, merge_col } =
+            shared::columns(&main_positions, attach_of(split_slot), attach_of(join_slot), chain::COLS);
         let lower_selected = selected.is_some_and(|g| {
             lower.iter().any(|s| s.global == g) || split_slot.is_some_and(|s| s.global == g) || join_slot.is_some_and(|s| s.global == g)
         });
@@ -171,6 +157,7 @@ impl<'a> Lanes<'a> {
             join_slot,
             lower,
             main,
+            main_positions,
             cols,
             split_col,
             merge_col,
@@ -183,6 +170,11 @@ impl<'a> Lanes<'a> {
             in_global,
             out_global,
         }
+    }
+
+    /// The attach position that puts a split or merge before a column of the main lane.
+    fn attach_before(&self, col: usize) -> i64 {
+        shared::attach_for(&self.main_positions, col, self.out)
     }
 
     /// The slot drawn at a column of the lower lane.
@@ -262,10 +254,8 @@ pub(super) fn chain_section(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &m
     let mut paths: Vec<i64> = slots.iter().map(|s| s.path).collect();
     paths.dedup();
     let path_count = paths.len();
-    // Path 1 flowing into path 2: where path 1's terminals were drawn, and the routes of its
-    // Output blocks that send into path 2 (lane A's and, with no merge, lane B's; each decides alone).
-    let mut feeding: Option<(chain::Ends, bool, bool)> = None;
-    let mut fed_by: Vec<i64> = Vec::new();
+    // Path 1 flowing into path 2 (see `shared::Feeds`).
+    let mut feeds = shared::Feeds::default();
     for path in paths {
         let preset: &DevicePreset = ed.preset;
         let cat = ed.cat;
@@ -276,29 +266,11 @@ pub(super) fn chain_section(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &m
         // (see `DevicePreset::lanes_merge` for the rules).
         let route_at = |p: Option<usize>| p.and_then(|p| preset.io_route(path, p));
         let separate = show_lower && !preset.lanes_merge(path);
-        let is_fed = path == 1 && !fed_by.is_empty();
-        let ends = crate::routes::path_ends(
-            dev_fam,
-            path.max(0) as usize,
-            route_at(inp),
-            route_at(out),
-            separate.then(|| preset.lane_b_output(path)),
-            if path == 1 { &fed_by } else { &[] },
-        );
-        if path == 0 && path_count >= 2 {
-            if ends.feeds.0 {
-                fed_by.extend(route_at(out));
-            }
-            if ends.feeds.1 {
-                fed_by.extend(preset.lane_b_output(path));
-            }
-        }
-        let terminal = |(label, tip): &(String, String)| chain::Terminal { label: label.clone(), tip: tip.clone() };
-        ui.horizontal(|ui| {
-            // Every path's title starts at the same place, clear of the line that feeds path 2.
-            ui.add_space(chain::FED_TITLE_INDENT);
-            ui.label(RichText::new(format!("Path {}", path + 1)).strong().color(muted()));
-        });
+        let index = path.max(0) as usize;
+        let (ends, is_fed) =
+            feeds.ends(dev_fam, index, path_count, route_at(inp), route_at(out), separate.then(|| preset.lane_b_output(path)));
+        let (input, output, lower_output) = shared::terminals(&ends);
+        shared::path_title(ui, index);
         let sel_now = selection_in(*selected, &lanes, separate);
         let to_cell = |s: &SlotView| slot_cell(cat, s);
         let diagram = chain::Chain {
@@ -315,22 +287,35 @@ pub(super) fn chain_section(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &m
             width: ui.available_width(),
             can_split: !lanes.path_full,
             unit: dev_fam.name,
-            input: terminal(&ends.input),
-            output: terminal(&ends.output),
-            lower_output: ends.lower_output.as_ref().map(terminal),
+            input,
+            output,
+            lower_output,
         };
         let (hits, drawn) = egui::ScrollArea::horizontal().id_salt(format!("dchain-{path}")).show(ui, |ui| diagram.show_ends(ui)).inner;
-        if path == 0 {
-            feeding = Some((drawn, ends.feeds.0, ends.feeds.1));
-        } else if let Some((from, a, b)) = feeding.filter(|_| is_fed) {
-            super::draw_feeds(ui, from, (a, b), drawn);
-        }
+        feeds.after_draw(ui, index, is_fed, &ends, drawn);
         for hit in hits {
             on_hit(hit, ui, ed, &lanes, selected, picker, &mut act);
         }
         ui.add_space(6.0);
     }
     apply_actions(ed, selected, picker, &slots, act);
+}
+
+/// Puts a split or merge slot before the main-lane position `attach`, and tells the pedal when the preset is live.
+pub(super) fn put_marker(preset: &mut DevicePreset, live: bool, cmds: &mut Vec<Cmd>, slot: &SlotView, attach: i64, merge: bool) {
+    preset.set_attach(slot.path, slot.position, attach);
+    if live {
+        let block = 20 * slot.path + attach;
+        cmds.push(if merge { Cmd::MoveJoin { block } } else { Cmd::MoveSplit { block } });
+    }
+}
+
+/// Opening a place one past the lower lane's end: a merge that sits at that end moves one column on to make room.
+fn make_room_for_lane_end(preset: &mut DevicePreset, live: bool, cmds: &mut Vec<Cmd>, lanes: &Lanes) {
+    if let Some(jp) = lanes.join_slot.filter(|_| lanes.merge_col == lanes.lower_end) {
+        let next_col = (lanes.lower_end + 1).min(lanes.cols);
+        put_marker(preset, live, cmds, jp, lanes.attach_before(next_col), true);
+    }
 }
 
 /// What one hit on a path's drawing does: a selection or picker now, or an entry in act for after the paths.
@@ -345,7 +330,7 @@ fn on_hit(
 ) {
     let DeviceEdit { preset, live, cmds, cat, dirty, .. } = lend(ed);
     let (main, lower) = (&lanes.main, &lanes.lower);
-    let (split_slot, join_slot, out) = (lanes.split_slot, lanes.join_slot, lanes.out);
+    let (split_slot, join_slot) = (lanes.split_slot, lanes.join_slot);
     let (cols, split_col, merge_col, lower_end, free) = (lanes.cols, lanes.split_col, lanes.merge_col, lanes.lower_end, lanes.free);
     let (in_global, out_global) = (lanes.in_global, lanes.out_global);
     let slot_at = |lane: usize, col: usize| lanes.slot_at(lane, col);
@@ -375,9 +360,8 @@ fn on_hit(
         chain::Hit::GapSplit(col) => {
             // Split before this column, merging again one place later.
             if let (Some(sp), Some(jp)) = (split_slot, join_slot) {
-                let attach_at = |c: usize| main.get(c).map(|s| s.position as i64).unwrap_or_else(|| out.unwrap_or(9) as i64);
-                let sa = attach_at(col);
-                let ja = attach_at((col + 1).min(cols));
+                let sa = lanes.attach_before(col);
+                let ja = lanes.attach_before((col + 1).min(cols));
                 // The pedal refuses a split that would sit after the merge, even for a
                 // moment: move whichever keeps the split before the merge first.
                 let old_join = preset.attach(jp.path, jp.position).unwrap_or(i64::MAX);
@@ -399,19 +383,11 @@ fn on_hit(
         }
         chain::Hit::GapAdd(col) | chain::Hit::GapSendReturn(col, _) => {
             // The free place nearest the line that was clicked.
-            // A return only goes at or after the line that was clicked: before it, it
-            // could land ahead of its own send.
-            let is_return = matches!(hit, chain::Hit::GapSendReturn(_, 2));
-            let free_at = (0..main.len())
-                .filter(|c| main[*c].kind == Kind::Empty && (!is_return || *c >= col))
-                .min_by_key(|c| (*c as i64 - col as i64).abs() * 2 + if *c < col { 1 } else { 0 });
+            let (is_return, category, search) = shared::gap_request(&hit);
+            let free_at = shared::nearest_free(main.len(), col, is_return, |c| main[c].kind == Kind::Empty);
             match free_at.map(|c| main[c]) {
                 Some(s) => {
                     *selected = Some(s.global);
-                    let (category, search) = match hit {
-                        chain::Hit::GapSendReturn(_, k) => ("Send/Return".to_owned(), loop_search(k)),
-                        _ => (String::new(), String::new()),
-                    };
                     *picker = Some(PickerState {
                         block: s.wire_block(),
                         slot: s.global,
@@ -423,14 +399,7 @@ fn on_hit(
                         ..Default::default()
                     });
                 }
-                None => {
-                    let msg = if is_return {
-                        "No free place for a return after this point: put it further right, or free a place."
-                    } else {
-                        "No free place on this path: remove or move an effect first."
-                    };
-                    note(ui.ctx(), msg);
-                }
+                None => note(ui.ctx(), shared::no_free_place_note(is_return)),
             }
         }
         chain::Hit::Drop(from, to) => {
@@ -440,14 +409,7 @@ fn on_hit(
         }
         chain::Hit::ExtendLower => {
             if let Some(s) = lower.get(lower_end.saturating_sub(split_col)) {
-                if let Some(jp) = join_slot.filter(|_| merge_col == lower_end) {
-                    let next_col = (lower_end + 1).min(cols);
-                    let attach = main.get(next_col).map(|s| s.position as i64).unwrap_or_else(|| out.unwrap_or(9) as i64);
-                    preset.set_attach(jp.path, jp.position, attach);
-                    if live {
-                        cmds.push(Cmd::MoveJoin { block: 20 * jp.path + attach });
-                    }
-                }
+                make_room_for_lane_end(preset, live, cmds, lanes);
                 *dirty = true;
                 *selected = Some(s.global);
                 if s.kind == Kind::Empty && cat.is_some() {
@@ -464,25 +426,14 @@ fn on_hit(
         }
         chain::Hit::DropExtend(from) => {
             if let (Some(a), Some(b)) = (slot_at(from.0, from.1), lower.get(lower_end.saturating_sub(split_col)).copied()) {
-                if let Some(jp) = join_slot.filter(|_| merge_col == lower_end) {
-                    let next_col = (lower_end + 1).min(cols);
-                    let attach = main.get(next_col).map(|s| s.position as i64).unwrap_or_else(|| out.unwrap_or(9) as i64);
-                    preset.set_attach(jp.path, jp.position, attach);
-                    if live {
-                        cmds.push(Cmd::MoveJoin { block: 20 * jp.path + attach });
-                    }
-                }
+                make_room_for_lane_end(preset, live, cmds, lanes);
                 act.drop_cell = Some((SlotDrag { path: a.path, position: a.position, global: a.global }, b.path, b.position, b.global));
             }
         }
         chain::Hit::MoveSplit(col) => {
             if let Some(sp) = split_slot {
                 let target = col.min(merge_col).min(cols.saturating_sub(1));
-                let attach = main.get(target).map(|s| s.position as i64).unwrap_or_else(|| out.unwrap_or(9) as i64);
-                preset.set_attach(sp.path, sp.position, attach);
-                if live {
-                    cmds.push(Cmd::MoveSplit { block: 20 * sp.path + attach });
-                }
+                put_marker(preset, live, cmds, sp, lanes.attach_before(target), false);
                 *selected = Some(sp.global);
                 *dirty = true;
             }
@@ -490,11 +441,7 @@ fn on_hit(
         chain::Hit::MoveMerge(col) => {
             if let Some(jp) = join_slot {
                 let target = col.clamp(split_col, cols);
-                let attach = main.get(target).map(|s| s.position as i64).unwrap_or_else(|| out.unwrap_or(9) as i64);
-                preset.set_attach(jp.path, jp.position, attach);
-                if live {
-                    cmds.push(Cmd::MoveJoin { block: 20 * jp.path + attach });
-                }
+                put_marker(preset, live, cmds, jp, lanes.attach_before(target), true);
                 *selected = Some(jp.global);
                 *dirty = true;
             }

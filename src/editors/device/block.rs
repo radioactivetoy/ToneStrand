@@ -165,61 +165,24 @@ fn slot_header(
 fn split_join_controls(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView, slots: &[SlotView]) {
     let preset: &DevicePreset = ed.preset;
     let in_path: Vec<&SlotView> = slots.iter().filter(|x| x.path == s.path).collect();
-    let pos = |k: Kind| in_path.iter().find(|x| x.kind == k).map(|x| x.position);
-    let (inp, out, sp_pos, jp_pos) = (pos(Kind::Input), pos(Kind::Output), pos(Kind::Split), pos(Kind::Join));
-    let lower_positions: Vec<usize> = match (sp_pos, jp_pos) {
-        (Some(a), Some(b)) if a < b => in_path.iter().filter(|x| x.position > a && x.position < b).map(|x| x.position).collect(),
-        _ => Vec::new(),
-    };
-    let main_slots: Vec<&SlotView> = in_path
-        .iter()
-        .copied()
-        .filter(|x| {
-            let inside = match (inp, out) {
-                (Some(a), Some(b)) => x.position > a && x.position < b,
-                _ => true,
-            };
-            inside && !matches!(x.kind, Kind::Input | Kind::Output | Kind::Split | Kind::Join) && !lower_positions.contains(&x.position)
-        })
-        .take(chain::COLS)
-        .collect();
-    let cols = main_slots.len().clamp(1, chain::COLS);
-    let col_before = |attach: Option<i64>| attach.map(|a| main_slots.iter().filter(|x| (x.position as i64) < a).count());
-    let sp_col = sp_pos.and_then(|p| col_before(preset.attach(s.path, p))).unwrap_or(0).min(cols.saturating_sub(1));
-    let jp_col = jp_pos.and_then(|p| col_before(preset.attach(s.path, p))).unwrap_or(cols).clamp(sp_col, cols);
+    let (part, main_slots, _) = super::paths::cut(&in_path);
+    let out = part.output;
+    let main_positions: Vec<usize> = main_slots.iter().map(|x| x.position).collect();
+    let attach_of = |p: Option<usize>| p.and_then(|p| preset.attach(s.path, p));
+    let shared::Columns { cols, split_col: sp_col, merge_col: jp_col } =
+        shared::columns(&main_positions, attach_of(part.split), attach_of(part.join), chain::COLS);
     let merge = s.kind == Kind::Join;
     let min_c = if merge { sp_col } else { 0 };
     let max_c = if merge { cols } else { jp_col.min(cols.saturating_sub(1)) };
-    let mut cur = (if merge { jp_col } else { sp_col }).clamp(min_c, max_c);
+    let cur = (if merge { jp_col } else { sp_col }).clamp(min_c, max_c);
     // The lanes don't merge: lane B has its own output, with its own destination.
     lane_b_controls(ui, ed, s, merge);
     let DeviceEdit { preset, live, cmds, dirty, .. } = lend(ed);
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.label(RichText::new("Position").color(muted()));
-        let mut moved = false;
-        if ui.add_enabled(cur > min_c, egui::Button::new("◀").small()).on_hover_text("Move earlier in the chain").clicked() {
-            cur -= 1;
-            moved = true;
-        }
-        if ui
-            .add(egui::DragValue::new(&mut cur).range(min_c..=max_c))
-            .on_hover_text("Which chain position it sits before (or drag the dot on the path)")
-            .changed()
-        {
-            moved = true;
-        }
-        if ui.add_enabled(cur < max_c, egui::Button::new("▶").small()).on_hover_text("Move later in the chain").clicked() {
-            cur += 1;
-            moved = true;
-        }
-        if moved {
-            let attach = main_slots.get(cur).map(|x| x.position as i64).unwrap_or_else(|| out.unwrap_or(9) as i64);
-            preset.set_attach(s.path, s.position, attach);
-            if live {
-                let block = 20 * s.path + attach;
-                cmds.push(if merge { Cmd::MoveJoin { block } } else { Cmd::MoveSplit { block } });
-            }
+        if let Some(new) = shared::position_stepper(ui, cur as i64, min_c as i64, max_c as i64) {
+            super::paths::put_marker(preset, live, cmds, s, shared::attach_for(&main_positions, new as usize, out), merge);
             *dirty = true;
         }
     });

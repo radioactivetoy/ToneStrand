@@ -174,7 +174,7 @@ pub(super) fn knob_grid(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, sel: us
     };
     let model = if cab { s.paired } else { s.model };
     // For splits, merges, inputs and outputs the parameter names come from the same table.
-    let per_row = ((ui.available_width() + 6.0) / 116.0).floor().max(1.0) as usize;
+    let per_row = super::shared::knobs_per_row(ui.available_width());
     // In Focus mode the knobs the pad moves come first, the rest after them (dimmed); a knob changed since the first pad gesture gets a dot.
     let mut all = match focus {
         Some(f) => focus_pad::knob_order(values.len(), &f.moved, &f.originals, &values),

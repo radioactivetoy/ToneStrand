@@ -120,10 +120,6 @@ struct PathFacts<'a> {
     main_cols: i64,
 }
 
-fn terminal((label, tip): &(String, String)) -> chain::Terminal {
-    chain::Terminal { label: label.clone(), tip: tip.clone() }
-}
-
 /// The cell at a lane and column of a path: the block there, or an empty one.
 fn cell_at(v: View, json: &serde_json::Value, dsp: &String, lane: i64, col: i64) -> chain::Cell {
     let blocks = v.blocks;
@@ -179,10 +175,8 @@ pub(super) fn chain_section(
         dsps.iter().map(|d| hlx::split_of(json, d).filter(|_| hlx::split_active(json, d))).collect();
     let cost_of = |i: usize| v.cost_of(i);
     let mut a = Actions::default();
-    // Path 1 flowing into path 2: where path 1's terminals were drawn, and the routes of its
-    // Output blocks that send into path 2 (lane A's and, with no merge, lane B's; each decides alone).
-    let mut feeding: Option<(chain::Ends, bool, bool)> = None;
-    let mut fed_by: Vec<i64> = Vec::new();
+    // Path 1 flowing into path 2 (see `shared::Feeds`).
+    let mut feeds = shared::Feeds::default();
     for (di, dsp) in dsps.iter().enumerate() {
         let used: f64 = blocks.iter().enumerate().filter(|(_, b)| &b.dsp == dsp).map(|(i, _)| cost_of(i)).sum();
         let count = hlx::block_count(json, dsp);
@@ -195,27 +189,16 @@ pub(super) fn chain_section(
         // The routes at both ends, and lane B's own output when the lanes don't merge again
         // (see `hlx::lanes_merge` for the rules).
         let separate = split.is_some() && !hlx::lanes_merge(json, dsp);
-        let is_fed = di == 1 && !fed_by.is_empty();
-        let ends = crate::routes::path_ends(
+        let (ends, is_fed) = feeds.ends(
             unit,
             di,
+            dsps.len(),
             hlx::input_route(json, dsp),
             hlx::output_route(json, dsp, false),
             separate.then(|| hlx::output_route(json, dsp, true)),
-            if di == 1 { &fed_by } else { &[] },
         );
-        if di == 0 && dsps.len() >= 2 {
-            if ends.feeds.0 {
-                fed_by.extend(hlx::output_route(json, dsp, false));
-            }
-            if ends.feeds.1 {
-                fed_by.extend(hlx::output_route(json, dsp, true));
-            }
-        }
-        ui.horizontal(|ui| {
-            ui.add_space(chain::FED_TITLE_INDENT);
-            ui.label(RichText::new(format!("Path {}", di + 1)).strong().color(muted()));
-        });
+        let (input, output, lower_output) = shared::terminals(&ends);
+        shared::path_title(ui, di);
         let cell_of = |lane: i64, col: i64| cell_at(v, json, dsp, lane, col);
         let sel_now = selection_in(*selected, di, dsp, blocks);
         let sp_col = split.as_ref().map(|s| s.1.clamp(0, main_cols.max(0)) as usize).unwrap_or(0);
@@ -238,16 +221,12 @@ pub(super) fn chain_section(
             width: ui.available_width(),
             can_split: !full,
             unit: unit.name,
-            input: terminal(&ends.input),
-            output: terminal(&ends.output),
-            lower_output: ends.lower_output.as_ref().map(terminal),
+            input,
+            output,
+            lower_output,
         };
         let (hits, drawn) = egui::ScrollArea::horizontal().id_salt(format!("chain-{dsp}")).show(ui, |ui| diagram.show_ends(ui)).inner;
-        if di == 0 {
-            feeding = Some((drawn, ends.feeds.0, ends.feeds.1));
-        } else if let Some((from, a, b)) = feeding.filter(|_| is_fed) {
-            super::draw_feeds(ui, from, (a, b), drawn);
-        }
+        feeds.after_draw(ui, di, is_fed, &ends, drawn);
         let facts = PathFacts { dsp, di, used, full, can_add_lower, main_cols };
         for hit in hits {
             on_hit(hit, ui, v, &facts, selected, picker, &mut a);
@@ -299,34 +278,21 @@ fn on_hit(
             }
         }
         chain::Hit::GapAdd(col) | chain::Hit::GapSendReturn(col, _) => {
-            let send_return = match hit {
-                chain::Hit::GapSendReturn(_, ret) => Some(ret),
-                _ => None,
-            };
             // The free place on the main lane nearest the line that was clicked.
-            // A return only goes at or after the line that was clicked: before it, it
-            // could land ahead of its own send.
-            let is_return = send_return == Some(2);
-            let free_at = (0..main_cols.max(0) as usize)
-                .filter(|c| index_at(0, *c).is_none() && (!is_return || *c >= col))
-                .min_by_key(|c| (*c as i64 - col as i64).abs() * 2 + if *c < col { 1 } else { 0 });
+            let (is_return, category, search) = shared::gap_request(&hit);
+            let free_at = shared::nearest_free(main_cols.max(0) as usize, col, is_return, |c| index_at(0, c).is_none());
             if let (Some(c), false) = (free_at, full) {
                 *picker = Some(PickerState {
                     path: 0,
                     position: c,
                     hlx_dsp: Some(dsp.clone()),
                     free: 100.0 - used,
-                    category: if send_return.is_some() { "Send/Return".into() } else { String::new() },
-                    search: send_return.map(loop_search).unwrap_or_default(),
+                    category,
+                    search,
                     ..Default::default()
                 });
             } else {
-                let msg = if is_return {
-                    "No free place for a return after this point: put it further right, or free a place."
-                } else {
-                    "No free place on this path: remove or move an effect first."
-                };
-                note(ui.ctx(), msg);
+                note(ui.ctx(), shared::no_free_place_note(is_return));
             }
         }
         chain::Hit::Drop(from, to) => {

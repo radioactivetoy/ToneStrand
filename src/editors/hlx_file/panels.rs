@@ -54,24 +54,8 @@ pub(super) fn split_panel(ui: &mut egui::Ui, json: &mut serde_json::Value, selec
             let lower_slots = hlx::lower_slots_of(json, &dsp).max(1);
             let min_p = if merge { sp } else { 0 };
             let max_p = if merge { main_cols } else { jp.min(main_cols).min(unit.positions - lower_slots).max(0) };
-            let mut p = (if merge { jp } else { sp }).clamp(min_p, max_p);
-            let mut moved = false;
-            if ui.add_enabled(p > min_p, egui::Button::new("◀").small()).on_hover_text("Move earlier in the chain").clicked() {
-                p -= 1;
-                moved = true;
-            }
-            if ui
-                .add(egui::DragValue::new(&mut p).range(min_p..=max_p))
-                .on_hover_text("Which chain position it sits before (or drag the dot on the path)")
-                .changed()
-            {
-                moved = true;
-            }
-            if ui.add_enabled(p < max_p, egui::Button::new("▶").small()).on_hover_text("Move later in the chain").clicked() {
-                p += 1;
-                moved = true;
-            }
-            if moved {
+            let cur = (if merge { jp } else { sp }).clamp(min_p, max_p);
+            if let Some(p) = shared::position_stepper(ui, cur, min_p, max_p) {
                 hlx::move_split_or_join(json, &dsp, merge, p, unit.positions);
                 *dirty = true;
             }

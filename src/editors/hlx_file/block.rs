@@ -313,7 +313,7 @@ fn knob_grid(
     let keys: Vec<String> = hlx::block(json, b).map(|o| ordered_keys(o, info)).unwrap_or_default();
     let mut moved: Option<(String, serde_json::Value)> = None;
     let to_msg_val = |v: &serde_json::Value, meta: Option<&Param>| msg_value(v, meta.map(|m| m.value_type));
-    let per_row = ((ui.available_width() + 6.0) / 116.0).floor().max(1.0) as usize;
+    let per_row = shared::knobs_per_row(ui.available_width());
     // In Focus the knobs the pad moves come first, the rest after them (dimmed), and a knob changed since the first pad
     // gesture gets a dot.
     let mut moved_ids: Vec<&str> = Vec::new();
@@ -444,7 +444,7 @@ fn cab_controls(
                 ui.add_space(4.0);
                 let mut cab_moved: Option<(String, serde_json::Value)> = None;
                 ui.push_id(&cab_block.key, |ui| {
-                    let per_row = ((ui.available_width() + 6.0) / 116.0).floor().max(1.0) as usize;
+                    let per_row = shared::knobs_per_row(ui.available_width());
                     for (row_no, row) in cab_keys.chunks(per_row).enumerate() {
                         if row_no > 0 {
                             ui.add_space(ROW_GAP);
