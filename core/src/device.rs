@@ -15,6 +15,7 @@ mod link;
 mod live;
 mod notes;
 mod refusal;
+mod retention;
 mod run;
 mod slots;
 
@@ -32,5 +33,7 @@ pub use link::*;
 use live::*;
 pub use notes::*;
 pub use refusal::*;
+pub(crate) use retention::prune_self_test_runs;
+pub use retention::{set_backup_retention, Retention, SELF_TEST_RUNS_KEPT};
 pub(crate) use run::run;
 pub use slots::*;

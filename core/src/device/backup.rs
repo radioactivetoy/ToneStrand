@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use super::retention::{backup_retention, parse_auto_name, prune_copies, same_as_newest, Kind};
 use super::*;
 use crate::session::Session;
 
@@ -79,32 +80,66 @@ pub(super) fn stamp() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Keep a copy of what a slot holds before writing over it. Returns a note for the person.
+/// Whether an identical earlier copy can stand for today's. When copies are kept by age, one from more than a day
+/// ago would be cleared out too soon, so a fresh one is made.
+fn reusable(file: &Path, kind: Kind) -> bool {
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    still_recent(parse_auto_name(name, kind).map(|n| n.secs), stamp(), backup_retention())
+}
+
+fn still_recent(made: Option<u64>, now: u64, policy: Retention) -> bool {
+    !matches!(policy, Retention::Days(_)) || made.is_some_and(|t| now.saturating_sub(t) < 86_400)
+}
+
+/// Keep a copy of what a slot holds before writing over it. Returns a note for the person. When the slot's newest
+/// copy already holds the same preset, no second one is made. Older copies are then cleared out as the person's
+/// setting says (see `retention`).
 pub(super) fn backup_slot(s: &mut Session, backup: &Path, setlist: i64, index: i64) -> Result<Option<String>, String> {
     let dir = ready_backup_dir(backup)?;
     let Some(old) = s.fetch_slot(setlist, index).map_err(|e| e.to_string())? else { return Ok(None) };
     let name = s.presets(setlist).ok().and_then(|p| p.get(index.max(0) as usize).cloned()).unwrap_or_default();
+    let slot = index.max(0) as usize;
+    let sl = u32::try_from(setlist.max(0)).unwrap_or(0);
+    if let Some(file) = same_as_newest(&dir, Kind::Preset, slot, sl, &name, &old).filter(|f| reusable(f, Kind::Preset)) {
+        return Ok(Some(format!("The old \"{name}\" is already kept in {}", file.display())));
+    }
+    let now = stamp();
+    // The first setlist is not named, so units without setlists keep the plain names.
+    let in_setlist = if sl > 0 { format!(" sl{sl}") } else { String::new() };
     let file = crate::files::unique_path(
         &dir,
-        &format!("{} {} - before overwrite {}.hxpreset", crate::proto::slot_label(index.max(0) as usize), sanitize(&name), stamp()),
+        &format!("{} {} - before overwrite {now}{in_setlist}.hxpreset", crate::proto::slot_label(slot), sanitize(&name)),
     );
     crate::files::write_atomic(&file, &old).map_err(|e| format!("can't keep a backup of the slot ({e}); nothing was written"))?;
     let _ = crate::files::write_name_sidecar(&file, &name);
+    let policy = backup_retention();
+    if policy != Retention::Everything {
+        // Not knowing how many setlists there are counts as several: then more is kept.
+        let several = sl > 0 || s.setlists().map_or(true, |l| l.len() > 1);
+        prune_copies(&dir, Kind::Preset, &file, now, policy, several, &crate::files::delete_automatic);
+    }
     Ok(Some(format!("The old \"{name}\" was kept in {}", file.display())))
 }
 
 /// Keep a copy of a User IR slot before it is replaced or removed (`IRs` in the backup
-/// folder). Empty slots need nothing. Returns a note for the person.
+/// folder). Empty slots need nothing. Returns a note for the person. Duplicates and old copies are handled as
+/// for presets.
 pub(super) fn backup_ir(s: &mut Session, backup: &Path, slot: i64, in_use: &[(i64, String)]) -> Result<Option<String>, String> {
     let dir = ready_backup_dir(backup)?.join("IRs");
     let Some((_, name)) = in_use.iter().find(|(n, _)| *n == slot) else { return Ok(None) };
     let audio = s.ir_audio(slot).map_err(|e| format!("can't read IR slot {} to back it up ({e}); nothing was changed", slot + 1))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("can't make the IR backup folder ({e}); nothing was changed"))?;
+    let wav = crate::irs::audio_to_wav(&audio);
+    if let Some(file) = same_as_newest(&dir, Kind::Ir, slot.max(0) as usize, 0, name, &wav).filter(|f| reusable(f, Kind::Ir)) {
+        return Ok(Some(format!("The old IR \"{name}\" is already kept in {}", file.display())));
+    }
     let base = crate::irs::file_name(slot, name);
     let stem = base.strip_suffix(".wav").unwrap_or(&base);
-    let file = crate::files::unique_path(&dir, &format!("{stem} - before overwrite {}.wav", stamp()));
-    crate::files::write_atomic(&file, &crate::irs::audio_to_wav(&audio))
+    let now = stamp();
+    let file = crate::files::unique_path(&dir, &format!("{stem} - before overwrite {now}.wav"));
+    crate::files::write_atomic(&file, &wav)
         .map_err(|e| format!("can't keep a backup of IR slot {} ({e}); nothing was changed", slot + 1))?;
+    prune_copies(&dir, Kind::Ir, &file, now, backup_retention(), false, &crate::files::delete_automatic);
     Ok(Some(format!("The old IR \"{name}\" was kept in {}", file.display())))
 }
 
@@ -143,6 +178,15 @@ mod tests {
         assert_eq!(sanitize("A/B"), "A_B");
         assert_eq!(sanitize("Name. "), "Name");
         assert_eq!(sanitize(&"x".repeat(300)).chars().count(), 100);
+    }
+
+    #[test]
+    fn by_age_only_a_copy_from_the_last_day_stands_for_today() {
+        let (now, day) = (1_800_000_000, 86_400);
+        assert!(still_recent(Some(now - 60 * day), now, Retention::PerSlot(10)));
+        assert!(still_recent(Some(now - 3600), now, Retention::Days(30)));
+        assert!(!still_recent(Some(now - 2 * day), now, Retention::Days(30)));
+        assert!(!still_recent(None, now, Retention::Days(30)));
     }
 
     #[test]

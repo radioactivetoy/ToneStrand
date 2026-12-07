@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- **Old backups are cleared out.** Settings, Pedal, "Backups made before a write": keep the newest of each slot (10 unless you change it) or the copies of the last so many days (30). It covers only the "before overwrite" copies of presets and IRs; backups you start yourself are never deleted, and each slot's newest copy always stays. Old ones go to the Recycle Bin, and are left where they are when Windows may not be able to take them there; on Android and macOS, which have no bin here, they are deleted for good. This starts with the default (10 per slot) at the first write after updating.
+- **Only the last 3 self-test runs are kept** (Windows): after a self-test with no failures, older run folders that hold nothing but what a run writes go to the Recycle Bin.
+
 ### Changed
 
+- **"Save on pedal" backs up what the slot holds first**, like other writes, and does not save if the backup can't be made.
+- **No second identical backup:** when a slot's newest automatic copy already holds the same preset (or IR) under the same name, no new file is made. New preset copies from a setlist other than the first say which one in their name (` sl2`).
 - **A new name on the live preset is sent to the pedal when you press Enter** (or leave the field); Escape cancels. Before, it waited for "Save on pedal" and could be lost when the tab was read from the pedal again.
 
 ### Fixed

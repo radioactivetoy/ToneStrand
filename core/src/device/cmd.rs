@@ -42,10 +42,12 @@ pub enum Cmd {
         setlist: i64,
         index: i64,
     },
+    /// Save the loaded preset into its slot. `backup`: the folder the slot's stored preset is kept in first.
     SaveCurrent {
         setlist: i64,
         index: i64,
         name: String,
+        backup: PathBuf,
     },
     SetParam {
         block: i64,

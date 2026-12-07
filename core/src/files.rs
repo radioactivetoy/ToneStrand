@@ -259,8 +259,199 @@ fn delete_file_only(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Not a link or junction, and (on Windows) really on this disk. OneDrive marks everything it syncs as a "reparse
+/// point" without it being a link, so that mark alone does not count; a file kept online only does, as removing
+/// one would skip this computer's Recycle Bin.
+pub(crate) fn is_plain(m: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        if online_only(m.file_attributes()) {
+            return false;
+        }
+    }
+    // On Windows this is true for symbolic links and junctions, the reparse points that lead somewhere else.
+    !m.file_type().is_symlink()
+}
+
+/// "Offline", "recall on open" or "recall on data access": the content is not on this disk.
+#[cfg(windows)]
+fn online_only(attributes: u32) -> bool {
+    attributes & (0x0000_1000 | 0x0004_0000 | 0x0040_0000) != 0
+}
+
+/// Remove one file that ToneStrand made by itself and is now clearing out, with nobody asking. On Windows only into
+/// the Recycle Bin, and only when the bin is sure to take it (else it stays and this is an error); elsewhere for
+/// good. A `.name` file beside it is not touched. The caller says which file; only a plain file is removed.
+pub(crate) fn delete_automatic(path: &Path) -> std::io::Result<()> {
+    let m = std::fs::symlink_metadata(path)?;
+    if !m.is_file() || !is_plain(&m) {
+        return Err(std::io::Error::other(format!("{} is not a plain file", path.display())));
+    }
+    #[cfg(windows)]
+    {
+        automatic_recycle(path, &[path.to_path_buf()], m.len())
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::remove_file(path)
+    }
+}
+
+/// The same for a folder of plain files. Only where there is a Recycle Bin: elsewhere it is always an error.
+pub(crate) fn recycle_folder_automatic(path: &Path) -> std::io::Result<()> {
+    let refuse = || std::io::Error::other(format!("{} is left where it is", path.display()));
+    let m = std::fs::symlink_metadata(path)?;
+    if !HAS_RECYCLE_BIN || !m.is_dir() || !is_plain(&m) {
+        return Err(refuse());
+    }
+    let mut all = vec![path.to_path_buf()];
+    let mut size = 0;
+    for e in std::fs::read_dir(path)? {
+        let p = e?.path();
+        let m = std::fs::symlink_metadata(&p)?;
+        if !m.is_file() || !is_plain(&m) {
+            return Err(refuse());
+        }
+        size += m.len();
+        all.push(p);
+    }
+    #[cfg(windows)]
+    {
+        automatic_recycle(path, &all, size)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (all, size);
+        Err(refuse())
+    }
+}
+
+/// Recycle without anyone watching: first make sure the bin will take it, as the shell can otherwise delete for good.
+#[cfg(windows)]
+fn automatic_recycle(path: &Path, all: &[PathBuf], size: u64) -> std::io::Result<()> {
+    let full = std::path::absolute(path)?;
+    // The shell cannot recycle a path of 260 characters or more.
+    let short = all.iter().all(|p| std::path::absolute(p).is_ok_and(|p| p.as_os_str().to_string_lossy().encode_utf16().count() < 260));
+    if !short || !bin::will_take(&full, size) {
+        return Err(std::io::Error::other(format!("the Recycle Bin may not take {}, so it is left", path.display())));
+    }
+    // Should Windows still mean to destroy it, it has to warn first.
+    const FOF_NO_CONNECTED_ELEMENTS: u16 = 0x2000;
+    const FOF_WANTNUKEWARNING: u16 = 0x4000;
+    shell_recycle(path, &full, FOF_NO_CONNECTED_ELEMENTS | FOF_WANTNUKEWARNING)
+}
+
+/// What Windows says about the Recycle Bin of a drive.
+#[cfg(windows)]
+mod bin {
+    use std::ffi::c_void;
+    use std::path::{Component, Path, Prefix};
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDriveTypeW(root: *const u16) -> u32;
+        fn GetVolumeNameForVolumeMountPointW(mount: *const u16, name: *mut u16, len: u32) -> i32;
+    }
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            key: *mut c_void,
+            subkey: *const u16,
+            value: *const u16,
+            flags: u32,
+            kind: *mut u32,
+            data: *mut c_void,
+            size: *mut u32,
+        ) -> i32;
+    }
+    const CURRENT_USER: u32 = 0x8000_0001;
+    const LOCAL_MACHINE: u32 = 0x8000_0002;
+    const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer";
+    const POLICIES: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain([0]).collect()
+    }
+
+    /// A number in the registry: Ok(None) when it is not set, Err when it can't be told.
+    fn number(root: u32, key: &str, value: &str) -> Result<Option<u32>, ()> {
+        const RRF_RT_REG_DWORD: u32 = 0x10;
+        const NOT_FOUND: i32 = 2;
+        let (key, value) = (wide(key), wide(value));
+        let mut data: u32 = 0;
+        let mut size: u32 = 4;
+        // The predefined keys are these numbers, sign extended.
+        let root = root as i32 as isize as *mut c_void;
+        let code = unsafe {
+            RegGetValueW(
+                root,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut data as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        match code {
+            0 => Ok(Some(data)),
+            NOT_FOUND => Ok(None),
+            _ => Err(()),
+        }
+    }
+
+    /// Whether something of `size` bytes at `full` (an absolute path) would go to the bin: a fixed local drive
+    /// whose bin is not switched off, with room set aside for it. Anything unclear is a no.
+    pub(super) fn will_take(full: &Path, size: u64) -> bool {
+        const DRIVE_FIXED: u32 = 3;
+        let Some(Component::Prefix(prefix)) = full.components().next() else { return false };
+        let Prefix::Disk(letter) = prefix.kind() else { return false };
+        let root = wide(&format!("{}:\\", letter as char));
+        if unsafe { GetDriveTypeW(root.as_ptr()) } != DRIVE_FIXED {
+            return false;
+        }
+        let off = |root: u32, key: &str, value: &str| !matches!(number(root, key, value), Ok(None | Some(0)));
+        if off(CURRENT_USER, POLICIES, "NoRecycleFiles")
+            || off(LOCAL_MACHINE, POLICIES, "NoRecycleFiles")
+            || off(CURRENT_USER, &format!(r"{EXPLORER}\BitBucket"), "NukeOnDelete")
+        {
+            return false;
+        }
+        // "\\?\Volume{...}\": the bin's settings are kept under the part in braces.
+        let mut name = [0u16; 64];
+        if unsafe { GetVolumeNameForVolumeMountPointW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32) } == 0 {
+            return false;
+        }
+        let name = String::from_utf16_lossy(&name);
+        let (Some(a), Some(b)) = (name.find('{'), name.find('}')) else { return false };
+        let volume = format!(r"{EXPLORER}\BitBucket\Volume\{}", &name[a..=b]);
+        if off(CURRENT_USER, &volume, "NukeOnDelete") {
+            return false;
+        }
+        match number(CURRENT_USER, &volume, "MaxCapacity") {
+            Ok(None) => true,
+            Ok(Some(megabytes)) => size < u64::from(megabytes) * 1024 * 1024,
+            Err(()) => false,
+        }
+    }
+}
+
 #[cfg(windows)]
 fn recycle(path: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+
+    // The shell only recycles a full path; a relative one would be deleted for good.
+    let full = std::path::absolute(path)?;
+    if !full.is_absolute() || !full.is_file() {
+        return Err(Error::new(ErrorKind::NotFound, format!("{} is not a file", path.display())));
+    }
+    shell_recycle(path, &full, 0)
+}
+
+/// Hand one full path (a file or a folder) to the shell to move to the Recycle Bin.
+#[cfg(windows)]
+fn shell_recycle(path: &Path, full: &Path, extra: u16) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
     use std::os::windows::ffi::OsStrExt;
 
@@ -284,10 +475,9 @@ fn recycle(path: &Path) -> std::io::Result<()> {
     const FOF_ALLOWUNDO: u16 = 0x0040;
     const FOF_NOERRORUI: u16 = 0x0400;
 
-    // The shell only recycles a full path; a relative one would be deleted for good.
-    let full = std::path::absolute(path)?;
-    if !full.is_absolute() || !full.is_file() {
-        return Err(Error::new(ErrorKind::NotFound, format!("{} is not a file", path.display())));
+    // A relative path would be deleted for good, and the shell reads * and ? as many files.
+    if !full.is_absolute() || full.file_name().is_none_or(|n| n.to_string_lossy().contains(['*', '?'])) {
+        return Err(Error::new(ErrorKind::InvalidInput, format!("{} can't be recycled", path.display())));
     }
     // A list of paths ends with two zero characters.
     let mut from: Vec<u16> = full.as_os_str().encode_wide().collect();
@@ -297,7 +487,7 @@ fn recycle(path: &Path) -> std::io::Result<()> {
         func: FO_DELETE,
         from: from.as_ptr(),
         to: core::ptr::null(),
-        flags: FOF_ALLOWUNDO | FOF_SILENT | FOF_NOERRORUI,
+        flags: FOF_ALLOWUNDO | FOF_SILENT | FOF_NOERRORUI | extra,
         aborted: 0,
         mappings: core::ptr::null_mut(),
         title: core::ptr::null(),
@@ -323,6 +513,46 @@ mod tests {
         delete_file(&p).unwrap();
         assert!(!p.exists());
         assert!(delete_file(&p).is_err());
+    }
+
+    /// Moves a scratch file and a scratch folder to the real Recycle Bin the way old backups go, so it is left out
+    /// of normal runs: `cargo test -p tonestrand-core -- --ignored clears_out_to_the_bin`.
+    #[test]
+    #[ignore]
+    fn clears_out_to_the_bin() {
+        let d = scratch("automatic");
+        let file = d.join("a.txt");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(recycle_folder_automatic(&file).is_err(), "not a folder");
+        assert!(delete_automatic(&d).is_err(), "not a file");
+        if HAS_RECYCLE_BIN {
+            delete_automatic(&file).unwrap();
+            assert!(!file.exists());
+            std::fs::write(d.join("b.txt"), b"x").unwrap();
+            std::fs::create_dir(d.join("sub")).unwrap();
+            assert!(recycle_folder_automatic(&d).is_err(), "a folder inside: left alone");
+            std::fs::remove_dir(d.join("sub")).unwrap();
+            recycle_folder_automatic(&d).unwrap();
+            assert!(!d.exists());
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn online_only_files_are_never_removed_but_synced_ones_may_be() {
+        const ARCHIVE_AND_REPARSE: u32 = 0x420;
+        assert!(!online_only(ARCHIVE_AND_REPARSE), "a OneDrive file that is on this disk");
+        for attr in [0x0000_1000, 0x0004_0000, 0x0040_0000] {
+            assert!(online_only(ARCHIVE_AND_REPARSE | attr), "{attr:#x}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_network_path_has_no_recycle_bin_to_count_on() {
+        assert!(!bin::will_take(Path::new(r"\\server\share\a.txt"), 1));
+        assert!(!bin::will_take(Path::new("a.txt"), 1));
     }
 
     fn scratch(tag: &str) -> PathBuf {

@@ -36,6 +36,8 @@ struct Run<'a> {
     failures: usize,
     /// The link to the pedal dropped: nothing more is sent (more writes can leave the pedal stuck).
     lost: bool,
+    /// A group of tests was cut short: the run is not a clean one, even with no failed step.
+    cut_short: bool,
 }
 
 /// Why a step failed: the words for the report, and whether the connection itself is gone (not just a refused step).
@@ -169,7 +171,7 @@ type IrBackup = (String, Vec<u8>);
 pub fn run(s: &mut Session, plan: Plan, send: &dyn Fn(Event)) {
     let (sl, ps) = (plan.setlist, plan.preset_slot);
     let label = slot_label(ps.max(0) as usize);
-    let mut t = Ctx { s, r: Run { send, failures: 0, lost: false }, plan, sl, ps, label };
+    let mut t = Ctx { s, r: Run { send, failures: 0, lost: false, cut_short: false }, plan, sl, ps, label };
     t.announce();
     let Some(Backed { start, names }) = t.back_up() else { return finish(&mut t.r) };
     let Some(original) = t.read_test_slot() else { return finish(&mut t.r) };
@@ -190,7 +192,24 @@ pub fn run(s: &mut Session, plan: Plan, send: &dyn Fn(Event)) {
         return stop_lost(&mut t.r, &t.plan);
     }
     t.final_state(&names, &start);
+    // Only after a clean run: an interrupted run's backup may be the only copy of what it changed.
+    if t.r.failures == 0 && !t.r.lost && !t.r.cut_short {
+        clear_old_runs(&t.r, &t.plan);
+    }
     finish(&mut t.r);
+}
+
+/// Move this self-test's older run folders to the Recycle Bin, keeping the newest few. Never changes the result.
+fn clear_old_runs(r: &Run, plan: &Plan) {
+    let (gone, failed) =
+        crate::device::prune_self_test_runs(&plan.folder, crate::files::HAS_RECYCLE_BIN, &crate::files::recycle_folder_automatic);
+    let name = "Old self-test backups";
+    if gone > 0 {
+        r.info(name, format!("{gone} moved to the Recycle Bin (the last {} runs are kept)", crate::device::SELF_TEST_RUNS_KEPT));
+    }
+    if let Some(why) = failed.first() {
+        r.info(name, format!("{} could not be moved and stay: {why}", failed.len()));
+    }
 }
 
 impl Ctx<'_> {
@@ -473,6 +492,7 @@ impl Ctx<'_> {
             return false;
         }
         if let Err(e) = res {
+            self.r.cut_short = true;
             self.r.info("Preset tests", format!("stopped ({e}); restoring now"));
         }
         if touched {
@@ -537,6 +557,7 @@ impl Ctx<'_> {
                 return false;
             }
             if let Err(e) = res {
+                self.r.cut_short = true;
                 self.r.info("IR tests", format!("stopped ({e}); restoring now"));
             }
             if touched {
@@ -724,7 +745,7 @@ mod tests {
             }
         };
         let plan = Plan { setlist: 0, preset_slot: 1, ir_slot: 0, folder, preset_writes: false, live_edit: false, ir_writes: true };
-        let mut t = Ctx { s, r: Run { send: &send, failures: 0, lost: false }, plan, sl: 0, ps: 1, label: "1A".into() };
+        let mut t = Ctx { s, r: Run { send: &send, failures: 0, lost: false, cut_short: false }, plan, sl: 0, ps: 1, label: "1A".into() };
         let got = t.read_irs();
         let lost = t.r.lost;
         (got, steps.into_inner().unwrap(), lost)

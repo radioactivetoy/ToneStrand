@@ -50,7 +50,11 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last: &mut Loade
             send(Event::Presets(sl, p));
             send(Event::Done("Slot cleared".into()));
         }
-        Cmd::SaveCurrent { setlist: sl, index, name } => {
+        Cmd::SaveCurrent { setlist: sl, index, name, backup } => {
+            send(Event::Busy("Backing up the slot...".into()));
+            if let Some(note) = backup_slot(s, &backup, sl, index)? {
+                send(Event::Info(note));
+            }
             send(Event::Busy("Saving on the pedal...".into()));
             s.save_current(sl, index, &name).map_err(|e| e.to_string())?;
             note_name(send, &name, PRESET_NAME_MAX);

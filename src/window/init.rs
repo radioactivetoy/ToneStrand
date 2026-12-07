@@ -12,6 +12,7 @@ impl App {
         theme::set_light(theme::wants_light(&theme_choice, &cc.egui_ctx));
         theme::apply(&cc.egui_ctx);
         crate::device::set_record_messages(settings.record_pedal_messages);
+        crate::device::set_backup_retention(settings.backup_retention());
         let (tx, box_rx) = channel();
         let tx_local = tx.clone();
         let mdns = if settings.discover_boxes { boxes::start_discovery(tx) } else { None };

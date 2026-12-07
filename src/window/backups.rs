@@ -48,7 +48,7 @@ pub(super) fn parse_slot_label(label: &str) -> Option<usize> {
 }
 
 /// Read a backup's file name: "<slot> <name> - before overwrite <secs>.hxpreset" (made by
-/// a write) or "<slot> <name>.hxpreset" (made by "Back up this setlist"). The slot is None when the
+/// a write; after the time it may say the setlist, " sl2") or "<slot> <name>.hxpreset" (made by "Back up this setlist"). The slot is None when the
 /// name doesn't start with one.
 pub(super) fn parse_backup_name(file_name: &str) -> (Option<usize>, String, Option<u64>, bool) {
     let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
@@ -253,6 +253,11 @@ mod tests {
     fn backup_names_are_read() {
         let (slot, name, when, before) = parse_backup_name("03B Clean - Dry - before overwrite 1763300000.hxpreset");
         assert_eq!((slot, name.as_str(), when, before), (Some(7), "Clean - Dry", Some(1763300000), true));
+        // The setlist and a same-second number come after the time.
+        for file in ["01A Lead - before overwrite 1763300000 sl2.hxpreset", "01A Lead - before overwrite 1763300000 sl2 (2).hxpreset"] {
+            let (slot, name, when, before) = parse_backup_name(file);
+            assert_eq!((slot, name.as_str(), when, before), (Some(0), "Lead", Some(1763300000), true));
+        }
         let (slot, name, when, before) = parse_backup_name("01A Lead (2).hxpreset");
         assert_eq!((slot, name.as_str(), when, before), (Some(0), "Lead (2)", None, false));
         let (slot, name, _, _) = parse_backup_name("My preset.hxpreset");

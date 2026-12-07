@@ -284,8 +284,12 @@ impl App {
                 let mut clean = false;
                 if let Origin::Live { setlist: sl, index } = origin {
                     let btn = egui::Button::new(RichText::new("Save on pedal").strong().color(on_accent())).fill(accent_fill());
-                    if ui.add_enabled(connected, btn).on_hover_text("Keep the live changes in this preset slot").clicked() {
-                        cmds.push(Cmd::SaveCurrent { setlist: *sl, index: *index, name: name.clone() });
+                    if ui
+                        .add_enabled(connected, btn)
+                        .on_hover_text("Keep the live changes in this preset slot (what the slot held is backed up first)")
+                        .clicked()
+                    {
+                        cmds.push(Cmd::SaveCurrent { setlist: *sl, index: *index, name: name.clone(), backup: backup.clone() });
                         clean = true;
                     }
                     // Live edits have no undo: this goes back to what the pedal has stored.

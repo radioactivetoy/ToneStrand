@@ -84,4 +84,19 @@ The code only moved, so these are quick checks that nothing came loose.
       is still there, unsaved; then "Save on pedal" keeps both. Escape cancels a typed name
 - [ ] "Rename..." in the pedal list on the loaded preset: the live tab's name follows
 
+## 8. Save on pedal backups and clearing out old copies (open)
+
+- [ ] Live tab: change a knob and a block, don't save, then "Save on pedal": the changes are kept on the unit, and
+      Activity names a backup file in `Pedal backups` holding what the slot stored before
+- [ ] Restore that file into the slot: the preset as it was before the save comes back
+- [ ] "Save on pedal" twice without other changes in between: the second note says "already kept" when the slot's
+      newest copy holds the same preset
+- [ ] Settings, Pedal: set "Keep the newest of each slot" to 2, write one slot three times with changes: two copies of
+      it remain, the oldest is in the Recycle Bin (with its `.name` file); other slots' newest copies and the
+      "Back up this setlist" folders are untouched
+- [ ] "Keep this many days": copies older than that go at the next write; each slot's newest stays
+- [ ] No Windows dialog appears while old copies are cleared out, and the write over a ToneStrand Box keeps its link
+- [ ] Self-test run a fourth time with no failures: only the newest 3 `backup-...` folders remain, the older one is in
+      the Recycle Bin; a folder with a file of your own added stays
+
 Result notes:

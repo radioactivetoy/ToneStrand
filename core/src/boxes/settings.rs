@@ -19,6 +19,11 @@ pub struct Settings {
     pub confirm_pedal: bool,
     /// Ask before deleting a preset file from the library.
     pub confirm_delete: bool,
+    /// Which old copies made before a write are cleared out: by age (`backup_days`) when true, else all but the
+    /// newest `backup_per_slot` of each slot.
+    pub backup_by_age: bool,
+    pub backup_per_slot: u32,
+    pub backup_days: u32,
     /// Open the sample preset when the app starts. Switched off after the first start.
     pub show_sample: bool,
     /// The sample preset has been opened once (so it is not opened again unless asked for).
@@ -90,6 +95,9 @@ impl Default for Settings {
             unit: None,
             confirm_pedal: true,
             confirm_delete: true,
+            backup_by_age: false,
+            backup_per_slot: 10,
+            backup_days: 30,
             show_sample: true,
             sample_seen: false,
             hide_getting_started: false,
@@ -190,6 +198,16 @@ impl Settings {
             }
         }
     }
+    /// What the settings say about the copies made before a write (never fewer than 1).
+    pub fn backup_retention(&self) -> crate::device::Retention {
+        use crate::device::Retention;
+        if self.backup_by_age {
+            Retention::Days(self.backup_days.max(1))
+        } else {
+            Retention::PerSlot(self.backup_per_slot.max(1))
+        }
+    }
+
     pub fn token_for(&self, b: &BoxInfo) -> Option<String> {
         self.tokens.get(&box_key(b)).cloned()
     }
@@ -234,6 +252,23 @@ mod tests {
         assert!(back.focus_default);
         assert_eq!(back.focus_models.get("HD2_AmpA"), Some(&false));
         assert_eq!(back.focus_models.get("HD2_DelayB"), Some(&true));
+    }
+
+    #[test]
+    fn backup_retention_defaults_to_ten_per_slot_and_round_trips() {
+        use crate::device::Retention;
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!s.backup_by_age);
+        assert_eq!((s.backup_per_slot, s.backup_days), (10, 30));
+        assert_eq!(s.backup_retention(), Retention::PerSlot(10));
+        let s = Settings { backup_by_age: true, backup_per_slot: 4, backup_days: 7, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!((back.backup_by_age, back.backup_per_slot, back.backup_days), (true, 4, 7));
+        assert_eq!(back.backup_retention(), Retention::Days(7));
+        // Never fewer than one.
+        let zero: Settings = serde_json::from_str(r#"{"backup_per_slot": 0, "backup_days": 0}"#).unwrap();
+        assert_eq!(zero.backup_retention(), Retention::PerSlot(1));
+        assert_eq!(Settings { backup_by_age: true, ..zero }.backup_retention(), Retention::Days(1));
     }
 
     #[test]

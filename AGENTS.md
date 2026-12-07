@@ -24,6 +24,9 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
    - Every write to a slot is preceded by a backup of that slot (`device::backup_slot`), and
      every IR import or delete by a backup of the IR (`device::backup_ir`). If no backup can
      be made, nothing is written.
+   - Automatic removal of old backups (`device/retention.rs`) touches only files and folders whose whole name and
+     contents are what ToneStrand writes, and keeps anything in doubt. Don't loosen those matches; a new backup
+     name must be added there with tests. On Windows it only ever goes to the Recycle Bin (`files::delete_automatic`).
    - Documents go to the pedal through `DevicePreset::encode_checked`, never `encode`.
    - Files on disk are written with `files::write_atomic`; new files that must not replace
      an existing one get their name from `files::unique_path`.

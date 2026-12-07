@@ -350,6 +350,33 @@ impl App {
         ui.add_space(10.0);
 
         theme::card(ui, |ui| {
+            theme::section(ui, "Backups made before a write");
+            let mut kept = false;
+            let s = &mut self.settings;
+            ui.horizontal(|ui| {
+                kept |= ui.radio_value(&mut s.backup_by_age, false, "Keep the newest of each slot:").changed();
+                kept |= ui.add_enabled(!s.backup_by_age, egui::DragValue::new(&mut s.backup_per_slot).range(1..=999)).changed();
+            });
+            ui.horizontal(|ui| {
+                kept |= ui.radio_value(&mut s.backup_by_age, true, "Keep this many days:").changed();
+                kept |= ui.add_enabled(s.backup_by_age, egui::DragValue::new(&mut s.backup_days).range(1..=3650)).changed();
+            });
+            let old = if crate::files::HAS_RECYCLE_BIN { "go to the Recycle Bin" } else { "are deleted for good" };
+            ui.label(
+                RichText::new(format!(
+                    "Only for the copies ToneStrand makes by itself before a write: old ones {old}. Backups you start yourself are never deleted."
+                ))
+                .small()
+                .color(muted()),
+            );
+            if kept {
+                crate::device::set_backup_retention(self.settings.backup_retention());
+                changed = true;
+            }
+        });
+        ui.add_space(10.0);
+
+        theme::card(ui, |ui| {
             theme::section_help(
                 ui,
                 "ToneStrand Boxes",

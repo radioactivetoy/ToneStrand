@@ -90,7 +90,12 @@ impl App {
                         }
                         let folder = self.tests.folder.clone().unwrap_or_else(|| self.library_dir.join("Self-test backups"));
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("Backups go to {}", folder.display())).small().color(muted()));
+                            let kept = if crate::files::HAS_RECYCLE_BIN {
+                                format!("; the last {} runs are kept, older ones go to the Recycle Bin", crate::device::SELF_TEST_RUNS_KEPT)
+                            } else {
+                                String::new()
+                            };
+                            ui.label(RichText::new(format!("Backups go to {}{kept}", folder.display())).small().color(muted()));
                             if ui.small_button("Change...").clicked() {
                                 let id = crate::platform::FileDialog::new().set_directory(&self.library_dir).pick_folder();
                                 self.start_pick(id, picks::Pick::TestsFolder);

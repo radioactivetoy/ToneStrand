@@ -146,6 +146,23 @@ The preset format Helix editors export. Code: `hlx/`, `snapshots.rs`, `controlle
 HX Edit files may contain `split`/`join` even when the path is a single lane (topology `"A"`,
 nothing on the lower lane); ToneStrand treats those as not split.
 
+## Backup file names (`Pedal backups`)
+
+Code: `device/backup.rs` (writing), `device/retention.rs` (clearing out old ones).
+
+- Before a write, a preset: `<slot> <name> - before overwrite <unix secs>[ sl<n>][ (k)].hxpreset`, with
+  `<same>.hxpreset.name` beside it. `<slot>` is `01A`..., `<name>` the name made safe for a file, `sl<n>` the setlist
+  counted from 0 (left out for the first one), ` (k)` (2 and up) when the name was taken.
+- Before a write, an IR, in `IRs/`: `<nnn> <name> - before overwrite <unix secs>[ (k)].wav` (`<nnn>`: 001-128).
+- Only names of exactly these forms (a 10-digit time) are ever removed by the retention setting. Copies of different
+  setlists are counted apart. On a pedal with several setlists, preset copies without `sl` are all kept (they may
+  be from the first setlist, or from any of them when made by an older version).
+- "Back up this setlist" and "Back up the whole pedal" write `<slot> <name>.hxpreset` into folders of their own;
+  those are never removed.
+- A self-test writes `backup-<unix secs>/` (in `Self-test backups` unless another folder is picked) holding
+  `<slot> <name>.hxpreset` files with their `.name` files, `ir-list.txt` and at most the test IR `<nnn> <name>.wav`.
+  Old runs are removed (Windows only) when a folder holds nothing else and has `ir-list.txt`.
+
 ## 3. HX Edit backups and setlists
 
 Code: `backup.rs`.

@@ -788,6 +788,59 @@ fn an_odd_reply_while_backing_up_stops_the_write() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A pedal whose slot 2 holds `stored` under the name "Old".
+fn holding_slot(stored: Vec<u8>) -> (Session, Arc<Mutex<Shared>>) {
+    open(move |opcode, args| match opcode {
+        op::FETCH_PRESET => Reply::Ok(Value::Bin(stored.clone(), 0xc4)),
+        op::LIST_PRESETS => {
+            let name = |n: &str| Value::Map(vec![(Value::int(0), Value::map(vec![(key::NAME, Value::str(n))]))], AUTO);
+            Reply::Ok(Value::Array(vec![name("\0"), name("\0"), name("Old\0")], AUTO))
+        }
+        _ => friendly(opcode, args),
+    })
+}
+
+#[test]
+fn save_on_pedal_keeps_the_stored_preset_first_and_not_twice() {
+    use crate::device::Cmd;
+    let old = tagged_document("OLD");
+    let dir = scratch_dir("save-current");
+    let (mut s, shared) = holding_slot(old.clone());
+    let save = || Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() };
+    let events = run_one(&mut s, save());
+    assert!(events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("was kept in"))));
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.starts_with("Saved"))));
+    assert_eq!(kept(&dir), vec![old.clone()]);
+    let ops: Vec<i64> = shared.lock().unwrap().requests.iter().map(|(o, _)| *o).collect();
+    let fetched = ops.iter().position(|o| *o == op::FETCH_PRESET).expect("the slot was read");
+    let saved = ops.iter().position(|o| *o == op::SAVE_PRESET).expect("saved");
+    assert!(fetched < saved);
+    // The slot still holds the same: no second copy, but the note says where the first one is.
+    let events = run_one(&mut s, save());
+    assert!(events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("already kept in"))));
+    assert_eq!(kept(&dir), vec![old]);
+    // Another setlist has copies of its own, named after the time.
+    run_one(&mut s, Cmd::SaveCurrent { setlist: 2, index: 2, name: "New".into(), backup: dir.clone() });
+    assert_eq!(kept(&dir).len(), 2);
+    assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(" sl2.hxpreset")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn save_on_pedal_does_nothing_when_no_backup_can_be_made() {
+    use crate::device::Cmd;
+    let dir = scratch_dir("save-blocked");
+    std::fs::create_dir_all(&dir).unwrap();
+    // A file where the backup folder should be.
+    let blocked = dir.join("Pedal backups");
+    std::fs::write(&blocked, b"in the way").unwrap();
+    let (mut s, shared) = holding_slot(tagged_document("OLD"));
+    let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: blocked });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was written"))));
+    assert!(!shared.lock().unwrap().requests.iter().any(|(o, _)| *o == op::SAVE_PRESET), "not saved");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn writes_made(shared: &Arc<Mutex<Shared>>) -> usize {
     shared.lock().unwrap().requests.iter().filter(|(o, _)| [op::WRITE_SLOT_NAMED, op::BEGIN].contains(o)).count()
 }
