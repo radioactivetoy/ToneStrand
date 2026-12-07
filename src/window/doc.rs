@@ -95,6 +95,69 @@ impl Doc {
         fresh
     }
 
+    /// The decision part of `App::track_history`: `before` is the preset as it was before this frame's edits,
+    /// `history` asks to undo (true) or redo (false). `gesture_active` says a Focus pad gesture is going on;
+    /// `start_pending` asks whether a new one has just begun, and `started` is called when this edit takes it.
+    pub(super) fn track_history(
+        &mut self,
+        before: Arc<DocKind>,
+        history: Option<bool>,
+        gesture_active: bool,
+        start_pending: impl FnOnce() -> bool,
+        started: impl FnOnce(),
+    ) {
+        if self.is_live() {
+            self.undo.clear();
+            self.redo.clear();
+            return;
+        }
+        match history {
+            Some(true) => {
+                if let Some(prev) = self.undo.pop() {
+                    self.redo.push(std::mem::replace(&mut self.kind, prev));
+                    self.dirty = true;
+                    self.last_edit = None;
+                }
+                return;
+            }
+            Some(false) => {
+                if let Some(next) = self.redo.pop() {
+                    self.undo.push(std::mem::replace(&mut self.kind, next));
+                    self.dirty = true;
+                    self.last_edit = None;
+                }
+                return;
+            }
+            None => {}
+        }
+        let changed = match (&*before, &self.kind) {
+            (DocKind::Hlx { json: a }, DocKind::Hlx { json: b }) => a != b,
+            (DocKind::Device { preset: a, .. }, DocKind::Device { preset: b, .. }) => !a.same_as(b),
+            _ => true,
+        };
+        if !changed {
+            return;
+        }
+        // A Focus pad gesture is one step however long it takes (a slow drag must not be split by the pause timer), and a
+        // new gesture is always a new step.
+        let new_step = if start_pending() {
+            started();
+            true
+        } else if gesture_active {
+            false
+        } else {
+            self.last_edit.is_none_or(|t| t.elapsed() > Duration::from_millis(700))
+        };
+        if new_step {
+            self.undo.push((*before).clone());
+            if self.undo.len() > 100 {
+                self.undo.drain(..1);
+            }
+            self.redo.clear();
+        }
+        self.last_edit = Some(Instant::now());
+    }
+
     pub(super) fn is_live(&self) -> bool {
         matches!(self.kind, DocKind::Device { origin: Origin::Live { .. }, .. })
     }
@@ -146,6 +209,113 @@ mod tests {
         assert!(!Arc::ptr_eq(&first, &second));
         assert!(second.same_as(&d.kind), "the new copy is the preset as it is now");
         assert!(!first.same_as(&d.kind));
+    }
+
+    fn set_a(d: &mut Doc, v: i64) {
+        if let DocKind::Hlx { json } = &mut d.kind {
+            json["a"] = serde_json::json!(v);
+        }
+    }
+
+    fn a_of(d: &Doc) -> i64 {
+        match &d.kind {
+            DocKind::Hlx { json } => json["a"].as_i64().unwrap(),
+            _ => unreachable!(),
+        }
+    }
+
+    /// One frame: take the "before" copy, let the edit happen, track it (no Focus gesture).
+    fn frame(d: &mut Doc, edit: Option<i64>, history: Option<bool>) {
+        let before = d.before_edit();
+        if let Some(v) = edit {
+            set_a(d, v);
+        }
+        d.track_history(before, history, false, || false, || {});
+    }
+
+    fn pause(d: &mut Doc) {
+        d.last_edit = Instant::now().checked_sub(Duration::from_secs(2));
+    }
+
+    #[test]
+    fn history_no_change_pushes_no_step() {
+        let mut d = hlx_doc(serde_json::json!({"a": 1}));
+        frame(&mut d, None, None);
+        assert!(d.undo.is_empty() && d.last_edit.is_none());
+    }
+
+    #[test]
+    fn history_an_edit_pushes_one_step_and_clears_redo() {
+        let mut d = hlx_doc(serde_json::json!({"a": 1}));
+        d.redo.push(DocKind::Hlx { json: serde_json::json!({"a": 9}) });
+        frame(&mut d, Some(2), None);
+        assert_eq!(d.undo.len(), 1);
+        assert!(d.redo.is_empty());
+        assert!(d.undo[0].same_as(&DocKind::Hlx { json: serde_json::json!({"a": 1}) }), "the step is the state before the edit");
+        assert!(d.last_edit.is_some());
+    }
+
+    #[test]
+    fn history_rapid_edits_coalesce_and_a_pause_starts_a_new_step() {
+        let mut d = hlx_doc(serde_json::json!({"a": 1}));
+        frame(&mut d, Some(2), None);
+        frame(&mut d, Some(3), None);
+        frame(&mut d, Some(4), None);
+        assert_eq!(d.undo.len(), 1, "a drag is one step");
+        pause(&mut d);
+        frame(&mut d, Some(5), None);
+        assert_eq!(d.undo.len(), 2);
+        assert!(d.undo[1].same_as(&DocKind::Hlx { json: serde_json::json!({"a": 4}) }));
+    }
+
+    #[test]
+    fn history_focus_gesture_is_one_step_however_long() {
+        let mut d = hlx_doc(serde_json::json!({"a": 1}));
+        let before = d.before_edit();
+        set_a(&mut d, 2);
+        let mut started = false;
+        d.track_history(before, None, true, || true, || started = true);
+        assert!(started && d.undo.len() == 1);
+        pause(&mut d);
+        let before = d.before_edit();
+        set_a(&mut d, 3);
+        d.track_history(before, None, true, || false, || panic!("not a new gesture"));
+        assert_eq!(d.undo.len(), 1, "the pause timer does not split a gesture");
+    }
+
+    #[test]
+    fn history_undo_then_redo_round_trip() {
+        let mut d = hlx_doc(serde_json::json!({"a": 1}));
+        frame(&mut d, Some(2), None);
+        pause(&mut d);
+        frame(&mut d, Some(3), None);
+        assert_eq!(d.undo.len(), 2);
+        frame(&mut d, None, Some(true));
+        assert_eq!(a_of(&d), 2);
+        assert!(d.dirty && d.last_edit.is_none());
+        frame(&mut d, None, Some(true));
+        assert_eq!(a_of(&d), 1);
+        frame(&mut d, None, Some(true));
+        assert_eq!(a_of(&d), 1, "nothing left to undo");
+        frame(&mut d, None, Some(false));
+        frame(&mut d, None, Some(false));
+        assert_eq!(a_of(&d), 3);
+        assert!(d.redo.is_empty() && d.undo.len() == 2);
+        // A new edit after an undo drops the redo steps.
+        frame(&mut d, None, Some(true));
+        assert_eq!(d.redo.len(), 1);
+        frame(&mut d, Some(7), None);
+        assert!(d.redo.is_empty());
+    }
+
+    #[test]
+    fn history_keeps_at_most_100_steps() {
+        let mut d = hlx_doc(serde_json::json!({"a": 0}));
+        for v in 1..=105 {
+            pause(&mut d);
+            frame(&mut d, Some(v), None);
+        }
+        assert_eq!(d.undo.len(), 100);
     }
 
     #[test]

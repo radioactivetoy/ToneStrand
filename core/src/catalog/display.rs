@@ -487,3 +487,100 @@ pub fn parse_shown(meta: Option<&Param>, text: &str) -> Option<f64> {
     };
     Some(clamp(v))
 }
+
+#[cfg(test)]
+mod format_pattern_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// Every distinct `format` / `format_units` string of the built-in list, from the parameters and their pieces.
+    fn builtin_patterns() -> (Catalog, BTreeSet<String>) {
+        let (_, bytes) = builtin().expect("built-in list");
+        let cat = Catalog::from_pack(bytes).unwrap();
+        let mut set = BTreeSet::new();
+        for info in cat.models.values() {
+            for m in &info.params {
+                let s = &m.spec;
+                set.extend(s.format.iter().chain(&s.format_units).cloned());
+                for p in &s.pieces {
+                    set.extend(p.format.iter().chain(&p.format_units).cloned());
+                }
+            }
+        }
+        (cat, set)
+    }
+
+    #[test]
+    fn every_builtin_format_pattern_formats_a_sample_without_panicking() {
+        let (_, patterns) = builtin_patterns();
+        assert!(!patterns.is_empty());
+        let samples = [f64::NEG_INFINITY, -20000.5, -12.0, -0.5, 0.0, 0.004, 0.5, 1.0, 2.5, 99.99, 20000.7, f64::INFINITY, f64::NAN];
+        let mut unsupported = Vec::new();
+        for pat in &patterns {
+            // Only literal percent signs (%%) may be left once the one conversion is replaced.
+            let literal = pat.matches("%%").count();
+            for v in samples {
+                let out = c_printf(pat, v);
+                if out.matches('%').count() != literal {
+                    unsupported.push(format!("{pat:?} at {v}: {out:?}"));
+                    break;
+                }
+            }
+        }
+        eprintln!("{} distinct patterns: {patterns:?}", patterns.len());
+        assert!(unsupported.is_empty(), "patterns c_printf leaves unconverted: {unsupported:#?}");
+    }
+
+    #[test]
+    fn c_printf_converts_each_supported_conversion_and_keeps_literal_percents() {
+        assert_eq!(c_printf("%+.1f dB", 3.0), "+3.0 dB");
+        assert_eq!(c_printf("%+.1f dB", -3.04), "-3.0 dB");
+        assert_eq!(c_printf("%.0f%%", 49.6), "50%");
+        assert_eq!(c_printf("%03d", 7.0), "007");
+        assert_eq!(c_printf("%+d", 2.4), "+2");
+        assert_eq!(c_printf("%d Hz", 440.4), "440 Hz");
+        assert_eq!(c_printf("%.3f s", 1.0), "1.000 s");
+        assert_eq!(c_printf("%f", 1.25), "1.2");
+        assert_eq!(c_printf("Off", 5.0), "Off");
+        assert_eq!(c_printf("100%%", 5.0), "100%");
+    }
+
+    /// What `format_value` shows parses back to a raw value that shows the same text, for every parameter of the
+    /// built-in list that is shown with a pattern and is not a choice list. (`every_builtin_param_round_trips` checks the
+    /// ends and the middle show the same text; this walks the whole range.)
+    #[test]
+    fn numeric_patterns_round_trip_to_the_same_text() {
+        let (cat, _) = builtin_patterns();
+        let (mut n, mut bad) = (0, Vec::new());
+        for info in cat.models.values() {
+            for m in &info.params {
+                let s = &m.spec;
+                let patterned = s.format.is_some() || s.format_units.is_some() || !s.pieces.is_empty();
+                if !patterned || !m.choices.is_empty() || m.max <= m.min {
+                    continue;
+                }
+                for k in 0..=20 {
+                    let v = m.min + (m.max - m.min) * f64::from(k) / 20.0;
+                    let shown = format_value(Some(m), v);
+                    n += 1;
+                    let Some(back) = parse_shown(Some(m), &shown) else {
+                        bad.push(format!("{}.{} {v}: {shown:?} does not parse", info.name, m.id));
+                        continue;
+                    };
+                    // The parsed value shows the same text (it may differ from v by what a whole-number display rounds away).
+                    let again = format_value(Some(m), back);
+                    // (At the edge between two pieces the same number may be worded two ways: "10.0 ms" and "10 ms".)
+                    let same_number = || shown_number(&again).map(|x| x.0) == shown_number(&shown).map(|x| x.0);
+                    if again != shown && !same_number() {
+                        bad.push(format!("{}.{} {v}: {shown:?} -> {back} -> {again:?}", info.name, m.id));
+                    }
+                }
+            }
+        }
+        eprintln!("checked {n} shown values, {} not round-tripping", bad.len());
+        for b in bad.iter().take(25) {
+            eprintln!("  {b}");
+        }
+        assert!(n > 100 && bad.is_empty(), "{} of {n} values do not round-trip", bad.len());
+    }
+}

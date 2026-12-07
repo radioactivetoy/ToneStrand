@@ -18,6 +18,13 @@ pub enum Reply {
     Refuse(i64),
     /// No answer at all.
     Silent,
+    /// A success with a notification of the pedal's own sent on the same channel, before the reply or behind it.
+    WithNotice {
+        result: Value,
+        event: i64,
+        args: Value,
+        behind: bool,
+    },
 }
 
 type Script = Box<dyn FnMut(i64, &Value) -> Reply + Send>;
@@ -122,6 +129,14 @@ impl FakePedal {
                         (key::RESULT, Value::map(vec![(key::ERROR_CODE, Value::int(code))])),
                     ]);
                     self.reply(ch, host, service, &v);
+                }
+                Reply::WithNotice { result, event, args, behind } => {
+                    let notice = Value::map(vec![(key::EVENT, Value::int(event)), (key::EVENT_ARGS, args)]);
+                    let v = Value::map(vec![(key::TXN, Value::int(txn)), (key::STATUS, Value::int(0)), (key::RESULT, result)]);
+                    let order = if behind { [&v, &notice] } else { [&notice, &v] };
+                    for m in order {
+                        self.reply(ch, host, service, m);
+                    }
                 }
                 Reply::Silent => {}
             }
@@ -359,6 +374,28 @@ fn a_flood_of_notifications_is_capped_to_the_newest_and_repeats_collapse() {
         FakePedal::notify(&shared, 22, Value::map(vec![(key::SNAPSHOT, Value::int(7))]));
     }
     assert_eq!(s.idle(Duration::from_millis(200)).unwrap().len(), 10);
+}
+
+#[test]
+fn request_keeps_a_notification_that_arrives_with_the_reply() {
+    for behind in [false, true] {
+        let (mut s, _) = open(move |op, args| {
+            if op == op::SET_ENABLED {
+                Reply::WithNotice { result: Value::int(5), event: 22, args: Value::map(vec![(key::SNAPSHOT, Value::int(3))]), behind }
+            } else {
+                friendly(op, args)
+            }
+        });
+        // The request gets its own answer ...
+        s.set_enabled(2, true).unwrap_or_else(|e| panic!("behind {behind}: {e}"));
+        // ... and the notification next to it is not lost: the next look at the link has it, once.
+        let got = s.idle(Duration::from_millis(100)).unwrap();
+        assert_eq!(got.len(), 1, "behind {behind}: {got:?}");
+        assert_eq!((got[0].0, got[0].1.get(key::SNAPSHOT).and_then(Value::as_i64)), (22, Some(3)));
+        assert!(s.idle(Duration::from_millis(30)).unwrap().is_empty(), "not delivered twice");
+        // And the session still answers the next request.
+        assert!(s.preset_info().is_ok());
+    }
 }
 
 // ------------------------------------------------- copying, moving and swapping slots ---

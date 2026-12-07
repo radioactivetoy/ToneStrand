@@ -222,56 +222,7 @@ impl App {
     pub(super) fn track_history(&mut self, i: usize, before: Arc<DocKind>, history: Option<bool>) {
         let active = crate::editors::focus_gesture_active();
         let Some(doc) = self.docs.get_mut(i) else { return };
-        if doc.is_live() {
-            doc.undo.clear();
-            doc.redo.clear();
-            return;
-        }
-        match history {
-            Some(true) => {
-                if let Some(prev) = doc.undo.pop() {
-                    doc.redo.push(std::mem::replace(&mut doc.kind, prev));
-                    doc.dirty = true;
-                    doc.last_edit = None;
-                }
-                return;
-            }
-            Some(false) => {
-                if let Some(next) = doc.redo.pop() {
-                    doc.undo.push(std::mem::replace(&mut doc.kind, next));
-                    doc.dirty = true;
-                    doc.last_edit = None;
-                }
-                return;
-            }
-            None => {}
-        }
-        let changed = match (&*before, &doc.kind) {
-            (DocKind::Hlx { json: a }, DocKind::Hlx { json: b }) => a != b,
-            (DocKind::Device { preset: a, .. }, DocKind::Device { preset: b, .. }) => !a.same_as(b),
-            _ => true,
-        };
-        if !changed {
-            return;
-        }
-        // A Focus pad gesture is one step however long it takes (a slow drag must not be split by the pause timer), and a
-        // new gesture is always a new step.
-        let new_step = if crate::editors::focus_gesture_start_pending() {
-            crate::editors::focus_gesture_started();
-            true
-        } else if active {
-            false
-        } else {
-            doc.last_edit.is_none_or(|t| t.elapsed() > Duration::from_millis(700))
-        };
-        if new_step {
-            doc.undo.push((*before).clone());
-            if doc.undo.len() > 100 {
-                doc.undo.drain(..1);
-            }
-            doc.redo.clear();
-        }
-        doc.last_edit = Some(Instant::now());
+        doc.track_history(before, history, active, crate::editors::focus_gesture_start_pending, crate::editors::focus_gesture_started);
     }
 
     /// Change the unit everything is made for, and convert the open .hlx presets to it.

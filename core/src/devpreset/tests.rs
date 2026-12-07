@@ -928,3 +928,121 @@ fn slot_at_matches_slots() {
     }
     assert!(doc.slot_at(5).is_none());
 }
+
+#[cfg(test)]
+mod assignment_limit_tests {
+    use super::*;
+
+    type Row = (i64, i64, i64, usize, bool, Vec<Option<(bool, Value)>>);
+
+    fn summary(d: &DevicePreset) -> Vec<Row> {
+        d.controllers().into_iter().map(|c| (c.controller, c.kind, c.wire, c.index, c.cab, c.snaps)).collect()
+    }
+
+    /// The pedal holds 64 assignments: the 65th knob is refused (false, nothing written), the first 64 stay as they were.
+    /// Needs a real preset (HX_PRESETS_DIR) with two snapshots, and a free knob.
+    #[test]
+    fn a_65th_assignment_is_refused_and_the_first_64_stay_intact() {
+        let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+        let mut checked = 0;
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.path().extension().and_then(|x| x.to_str()) != Some("hxpreset") {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
+            let Ok(mut d) = DevicePreset::parse(&bytes) else { continue };
+            if d.snapshot_names().len() < 2 {
+                continue;
+            }
+            let free = d.slots().into_iter().find_map(|s| {
+                let wire = 20 * s.path + s.position as i64;
+                let taken = d.controllers().iter().any(|c| c.wire == wire && c.index == 0);
+                (s.kind == Kind::Block && matches!(s.values.first(), Some(Value::F32(_))) && !taken).then_some(wire)
+            });
+            let Some(wire) = free else { continue };
+            // Fill up to 63 with made-up assignments on slots that do not exist (the first 63 of the list are kept).
+            let mut list = d.controllers();
+            list.truncate(63);
+            let ctrl = crate::snapshots::family_of_device(d.guess_device()).snapshots_ctrl;
+            let mut n = 0;
+            while list.len() < 63 {
+                let mut c = Ctl::knob(ctrl, 900 + n, 0);
+                (c.min, c.max, c.cc, c.snaps) =
+                    (Value::F32(0.0), Value::F32(1.0), 4, vec![Some((false, Value::F32(0.5))); d.snapshot_names().len()]);
+                list.push(c);
+                n += 1;
+            }
+            d.set_controllers(&list);
+            assert_eq!(d.controllers().len(), 63, "{}", e.path().display());
+            // The 64th fits ...
+            assert!(d.put_on_snapshots(wire, 0, Value::F32(0.0), Value::F32(1.0)), "{}", e.path().display());
+            assert_eq!(d.controllers().len(), 64);
+            let full = DevicePreset::parse(&d.encode_checked().unwrap()).unwrap();
+            let (before, bytes_before) = (summary(&full), full.encode());
+            // ... the 65th is refused, on any other free knob, and nothing changes.
+            let other = full.slots().into_iter().find_map(|s| {
+                let w = 20 * s.path + s.position as i64;
+                let taken = full.controllers().iter().any(|c| c.wire == w && c.index == 0);
+                (s.kind == Kind::Block && matches!(s.values.first(), Some(Value::F32(_))) && !taken).then_some(w)
+            });
+            let mut full = full;
+            if let Some(w) = other {
+                assert!(!full.put_on_snapshots(w, 0, Value::F32(0.0), Value::F32(1.0)), "65th must be refused");
+                assert_eq!(summary(&full), before, "the first 64 are kept intact");
+                assert_eq!(full.encode(), bytes_before, "nothing was written");
+            }
+            // A knob that is on a controller already is refused as well, and a full list keeps its size.
+            assert!(!full.put_on_snapshots(wire, 0, Value::F32(0.0), Value::F32(1.0)));
+            assert_eq!(full.controllers().len(), 64);
+            checked += 1;
+            if checked >= 3 {
+                break;
+            }
+        }
+        println!("checked the limit on {checked} presets");
+        assert!(checked > 0, "no preset with two snapshots and a free knob");
+    }
+}
+
+/// An Int, an F32 and an F64 value each keep their type (and the Int its width) through set_value and set_paired_value,
+/// and through encode and parse: the stored bytes are the new number in the old encoding.
+#[test]
+fn int_f32_and_f64_values_keep_variant_and_bytes_through_set_encode_parse() {
+    let auto = crate::msgpack::AUTO;
+    let list = || Value::Array(vec![Value::Int(3, 0xd2), Value::F32(0.25), Value::F64(0.125)], auto);
+    let container = || Value::map(vec![(key::ARRAY_VALUES, list())]);
+    let mut d = tiny(&[]);
+    let body = Value::map(vec![(key::VALUES, container()), (key::PAIRED_VALUES, container())]);
+    let slot = Value::map(vec![(key::KIND, Value::int(6)), (key::BODY, body)]);
+    d.tone = Value::map(vec![(0, Value::map(vec![(key::SLOTS, Value::Array(vec![slot], auto))]))]);
+    let want = vec![Value::Int(7, 0xd2), Value::F32(0.75), Value::F64(0.375)];
+    // The new numbers come in other types than the slots hold.
+    for i in 0..3 {
+        let new = [Value::F32(6.6), Value::F64(0.75), Value::F32(0.375)][i].clone();
+        d.set_value(0, 0, i, new.clone());
+        d.set_paired_value(0, 0, i, new);
+    }
+    let read = |d: &DevicePreset, k: i64| {
+        d.tone.at(&[0, key::SLOTS]).and_then(Value::as_array).unwrap()[0]
+            .get(key::BODY)
+            .and_then(|b| b.at(&[k, key::ARRAY_VALUES]))
+            .and_then(Value::as_array)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(read(&d, key::VALUES), want);
+    assert_eq!(read(&d, key::PAIRED_VALUES), want);
+    let blob = d.encode();
+    let back = DevicePreset::parse(&blob).unwrap();
+    assert_eq!(read(&back, key::VALUES), want, "variants and widths survive parse");
+    assert_eq!(read(&back, key::PAIRED_VALUES), want);
+    assert_eq!(back.encode(), blob, "and the bytes");
+    // The three encodings, byte for byte: int32 (0xd2), float32 (0xca), float64 (0xcb).
+    let mut bytes = vec![0xd2];
+    bytes.extend(7i32.to_be_bytes());
+    bytes.push(0xca);
+    bytes.extend(0.75f32.to_be_bytes());
+    bytes.push(0xcb);
+    bytes.extend(0.375f64.to_be_bytes());
+    assert_eq!(blob.windows(bytes.len()).filter(|w| *w == bytes.as_slice()).count(), 2, "once per list");
+}

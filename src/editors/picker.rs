@@ -309,7 +309,7 @@ fn picker_list(
                     listed.push((m.number, paired));
                 }
                 // The effect that is there now (or about to be), outlined.
-                if st.current == Some((m.number, paired.is_some())) {
+                if is_current(st.current, m.number, paired) {
                     if search.is_empty() {
                         current_pane = cat.symbol(m.number).map(|s| (s.to_owned(), pane_names.clone()));
                     }
@@ -419,6 +419,12 @@ fn picker_category_list(cat: &Catalog) -> Vec<(String, Color32, usize)> {
         }
     }
     categories
+}
+
+/// Whether list entry `number` (with the cab `paired` it brings, if any) is the effect marked as current: the same
+/// effect AND the same kind of entry, so an amp is marked in "Amp" or in "Amp+Cab", not both.
+fn is_current(current: Option<(i64, bool)>, number: i64, paired: Option<i64>) -> bool {
+    current == Some((number, paired.is_some()))
 }
 
 /// Set the list to the category and variant that hold the effect marked as current.
@@ -602,5 +608,46 @@ mod fit_tests {
         assert!(poly_taken(&cat, [amp, poly]));
         assert!(!poly_taken(&cat, [amp]));
         assert!(!poly_taken(&cat, []));
+    }
+}
+
+#[cfg(test)]
+mod current_tests {
+    use super::*;
+
+    fn mini() -> Catalog {
+        Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap()
+    }
+
+    #[test]
+    fn the_current_effect_is_marked_only_in_the_kind_of_entry_it_is() {
+        assert!(is_current(Some((5, false)), 5, None));
+        assert!(is_current(Some((5, true)), 5, Some(9)));
+        assert!(!is_current(Some((5, false)), 5, Some(9)), "an amp alone is not the amp+cab entry");
+        assert!(!is_current(Some((5, true)), 5, None));
+        assert!(!is_current(Some((5, false)), 6, None));
+        assert!(!is_current(None, 5, None));
+    }
+
+    #[test]
+    fn showing_the_current_opens_its_category_and_amp_or_amp_cab_list() {
+        let cat = mini();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+        let mut st = PickerState { current: Some((delay, false)), search: "zzz".into(), ..Default::default() };
+        picker_show_current(&mut st, &cat);
+        assert_eq!((st.category.as_str(), st.sub.as_str()), ("Delay", "Stereo"));
+        assert!(st.search.is_empty() && st.scroll_to_current);
+        let mut st = PickerState { current: Some((amp, false)), ..Default::default() };
+        picker_show_current(&mut st, &cat);
+        assert_eq!(st.category, "Amp");
+        let mut st = PickerState { current: Some((amp, true)), ..Default::default() };
+        picker_show_current(&mut st, &cat);
+        assert_eq!(st.category, "Amp+Cab");
+        // Nothing marked: the list stays where it is.
+        let mut st = PickerState { category: "Cab".into(), ..Default::default() };
+        picker_show_current(&mut st, &cat);
+        assert_eq!(st.category, "Cab");
+        assert!(!st.scroll_to_current);
     }
 }
