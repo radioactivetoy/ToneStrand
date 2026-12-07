@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A "Rename preset" question left open when the pedal disconnects is closed**, so it can't be sent to the next pedal.
+
 ## 1.0.0-beta.22 - 2026-12-07
 
 ### Fixed

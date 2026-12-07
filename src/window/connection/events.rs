@@ -110,6 +110,7 @@ impl App {
         self.confirm = None;
         self.picker = None;
         self.slot_drop = None;
+        self.rename = None;
         self.ir_rename = None;
         self.ir_plan = None;
         self.restore = None;

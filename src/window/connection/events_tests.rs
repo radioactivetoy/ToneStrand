@@ -196,7 +196,7 @@ fn disconnecting_clears_what_belonged_to_the_pedal() {
     assert!(app.ir_rename.is_none() && app.ir_plan.is_none() && !app.tests.running);
     assert!(app.refresh.arrived(Instant::now()), "no copy is waited for any more");
     // As it is today: the "Rename preset" question is not cleared. Change this line if that is fixed.
-    assert!(app.rename.is_some());
+    assert!(app.rename.is_none());
     // The live tab is an offline copy now; a slot tab is as it was.
     assert_eq!(titles(&app), ["Live · 01A A (offline)", "01B B"]);
     assert!(matches!(app.docs[0].kind, DocKind::Device { origin: Origin::File, .. }));

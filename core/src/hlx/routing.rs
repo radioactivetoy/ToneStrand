@@ -4,8 +4,6 @@ use serde_json::{Map, Value};
 
 use super::{blocks, dsp_index, split_of};
 
-/// Split a path on purpose (before any block is on the lower lane): the
-/// split goes before the first free position, starting with one parallel slot.
 /// Whether a path is really split: a split and merge that HX Edit keeps in the file while the
 /// path is a single lane (topology "A", nothing on the lower lane) don't count.
 pub fn split_active(doc: &Value, dsp: &str) -> bool {
