@@ -80,5 +80,8 @@ The code only moved, so these are quick checks that nothing came loose.
 - [ ] Focus pad: drag the puck, pick a tone, Undo
 - [ ] Chain: select, drag a block, add from the line, move a split or merge dot, arrow keys and Delete (then Undo)
 - [ ] Leave "Rename preset" open on a pedal slot and unplug: the question closes
+- [ ] Live tab: change a knob (don't save), type a new name, press Enter: the unit shows the name and the knob change
+      is still there, unsaved; then "Save on pedal" keeps both. Escape cancels a typed name
+- [ ] "Rename..." in the pedal list on the loaded preset: the live tab's name follows
 
 Result notes:

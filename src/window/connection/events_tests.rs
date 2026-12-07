@@ -450,3 +450,14 @@ fn the_simple_events_set_what_they_say() {
     app.on_event(Event::TestDone { failures: 2 });
     assert!(!app.tests.running && app.tests.done == Some(2) && app.tests.log.len() == 1);
 }
+
+#[test]
+fn a_new_name_for_the_loaded_slot_renames_the_live_tab() {
+    let mut app = app();
+    send_live(&mut app, "Old", Purpose::Follow);
+    app.on_event(Event::Renamed(0, 1, "Other".into()));
+    assert_eq!(app.docs[0].name, "Old", "another slot's name does not rename this tab");
+    app.on_event(Event::Renamed(0, 0, "New".into()));
+    assert_eq!(app.docs[0].name, "New");
+    assert!(app.docs[0].title.ends_with(" New") && !app.docs[0].dirty);
+}

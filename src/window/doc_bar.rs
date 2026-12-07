@@ -129,7 +129,7 @@ impl App {
         let doc = &mut self.docs[i];
         let before = doc.before_edit();
 
-        let header = |ui: &mut egui::Ui, doc: &mut Doc, compact: bool| {
+        let header = |ui: &mut egui::Ui, doc: &mut Doc, compact: bool, cmds: &mut Vec<Cmd>| {
             let w = if compact { 190.0 } else { 320.0 };
             let font = if compact { egui::TextStyle::Body } else { egui::TextStyle::Heading };
             match &mut doc.kind {
@@ -147,6 +147,36 @@ impl App {
                     }
                     if !compact {
                         theme::pill(ui, "HLX file", blue());
+                    }
+                }
+                DocKind::Device { origin: Origin::Live { setlist: sl, index }, .. } => {
+                    // The live preset's name goes to the pedal when it is entered, not letter by letter. What is being
+                    // typed is kept apart, so a fresh copy from the pedal does not overwrite it.
+                    let (sl, index) = (*sl, *index);
+                    let id = egui::Id::new(("live-name", doc.id, sl, index));
+                    let mut name = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| doc.name.clone());
+                    let r = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut name)
+                                .id(id)
+                                .font(font)
+                                .desired_width(w)
+                                .char_limit(crate::session::PRESET_NAME_MAX),
+                        )
+                        .on_hover_text("Press Enter to rename it on the pedal (sound changes still wait for Save on pedal)");
+                    focus_if_asked(ui, &r, name.chars().count());
+                    if r.has_focus() {
+                        theme::name_hint(ui, &name, crate::session::PRESET_NAME_MAX);
+                        ui.data_mut(|d| d.insert_temp(id, name));
+                    } else {
+                        ui.data_mut(|d| d.remove::<String>(id));
+                        let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                        if let Some(new) = (r.lost_focus() && connected).then(|| live_rename(&name, &doc.name, escaped)).flatten() {
+                            cmds.push(Cmd::Rename { setlist: sl, index, name: new.clone() });
+                            doc.title = format!("Live · {} {new}", slot_label(index.max(0) as usize));
+                            // Also so that Save on pedal, right after, keeps the new name.
+                            doc.name = new;
+                        }
                     }
                 }
                 DocKind::Device { origin, .. } => {
@@ -351,7 +381,7 @@ impl App {
         let live = doc.is_live();
         match mode {
             1 => {
-                header(ui, doc, true);
+                header(ui, doc, true, &mut cmds);
                 if live && sent_recently {
                     // A live change just went to the pedal (a failure shows in red in the status bar).
                     ui.label(RichText::new("sent").small().color(good()));
@@ -404,5 +434,25 @@ impl App {
         if let Some(as_) = save {
             self.save_doc(i, as_);
         }
+    }
+}
+
+/// The name to send to the pedal when the live preset's name field is left: nothing after Escape, for an empty
+/// name, or when it did not change.
+fn live_rename(typed: &str, current: &str, escaped: bool) -> Option<String> {
+    let typed = typed.trim();
+    (!escaped && !typed.is_empty() && typed != current).then(|| typed.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::live_rename;
+
+    #[test]
+    fn a_live_name_is_sent_only_when_it_was_really_changed() {
+        assert_eq!(live_rename(" New ", "Old", false).as_deref(), Some("New"));
+        assert_eq!(live_rename("Old", "Old", false), None);
+        assert_eq!(live_rename("  ", "Old", false), None);
+        assert_eq!(live_rename("New", "Old", true), None);
     }
 }

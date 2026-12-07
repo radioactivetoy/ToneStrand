@@ -60,7 +60,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
 - **Follows the unit**: footswitches, knobs, effect changes, moves, snapshots, tempo and preset changes made on
   the pedal show on the screen ([docs/FOLLOWING.md](docs/FOLLOWING.md)).
 - **Live editing** of the preset loaded on the pedal: every knob, switch, effect swap, move,
-  split/merge and snapshot change is heard at once; "Save on pedal" keeps it.
+  split/merge and snapshot change is heard at once; "Save on pedal" keeps it. A new name is the exception: Enter renames the preset on the pedal at once.
 - **Try effects and amps one after another**: pin the effects list beside the editor, click or step
   with Up and Down, and "Back to ..." returns what was there, with its knobs and assignments.
 - **Offline editing** of `.hlx` files (the JSON format Helix editors export) and of the pedal's

@@ -35,7 +35,13 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last: &mut Loade
             s.rename_slot(sl, index, &name).map_err(|e| e.to_string())?;
             note_name(send, &name, PRESET_NAME_MAX);
             let p = s.presets(sl).map_err(|e| e.to_string())?;
+            // The loaded preset has a new name too: say so, as the live tab is named after it.
+            let loaded = *last == Loaded { setlist: sl.max(0), index };
+            let stored = p.get(index.max(0) as usize).filter(|_| loaded).cloned();
             send(Event::Presets(sl, p));
+            if let Some(n) = stored {
+                send(Event::Renamed(sl, index, n));
+            }
             send(Event::Done(format!("Renamed to \"{name}\"")));
         }
         Cmd::Clear { setlist: sl, index } => {

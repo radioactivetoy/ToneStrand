@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- **A new name on the live preset is sent to the pedal when you press Enter** (or leave the field); Escape cancels. Before, it waited for "Save on pedal" and could be lost when the tab was read from the pedal again.
+
 ### Fixed
 
+- **Renaming the loaded preset from the pedal list also renames its live tab**, so "Save on pedal" no longer brings the old name back.
 - **A "Rename preset" question left open when the pedal disconnects is closed**, so it can't be sent to the next pedal.
 
 ## 1.0.0-beta.22 - 2026-12-07

@@ -261,6 +261,8 @@ pub enum Event {
     Setlists(Vec<String>),
     Presets(i64, Vec<String>),
     Current(i64, i64, String),
+    /// The loaded preset was given a new name (setlist, slot, the name as the pedal stores it).
+    Renamed(i64, i64, String),
     /// A block was switched on or off on the pedal itself: (wire block, on).
     BlockEnabled(i64, bool),
     /// A knob was turned on the pedal itself: (wire block, 1 when it is the paired cab's, value index, value).

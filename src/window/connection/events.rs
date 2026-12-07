@@ -34,6 +34,7 @@ impl App {
                 self.presets = p;
             }
             Event::Current(sl, idx, name) => self.current = Some((sl, idx, name)),
+            Event::Renamed(sl, idx, name) => self.on_renamed(sl, idx, name),
             Event::ParamChanged(block, cab, index, value) => self.on_param_changed(block, cab, index, value),
             Event::SnapshotPicked(i) => self.on_snapshot_picked(i),
             Event::TempoChanged(bpm) => self.on_tempo_changed(bpm),
@@ -213,6 +214,19 @@ impl App {
                 }
             }
         }
+    }
+
+    fn on_renamed(&mut self, setlist: i64, index: i64, name: String) {
+        // The loaded preset's live tab takes its new name at once, and later copies of it are named so too.
+        for doc in &mut self.docs {
+            if let DocKind::Device { origin: Origin::Live { setlist: sl, index: i }, .. } = doc.kind {
+                if sl == setlist && i == index && !name.is_empty() {
+                    doc.title = format!("Live · {} {name}", slot_label(index.max(0) as usize));
+                    doc.name = name.clone();
+                }
+            }
+        }
+        self.current = Some((setlist, index, name));
     }
 
     fn on_block_enabled(&mut self, block: i64, on: bool) {
