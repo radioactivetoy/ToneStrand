@@ -88,8 +88,8 @@ The code only moved, so these are quick checks that nothing came loose.
 
 - [x] Live tab: change a knob and a block, don't save, then "Save on pedal": the changes are kept on the unit, and
       Activity names a backup file in `Pedal backups` holding what the slot stored before
-- [ ] "Clear slot" on a spare preset: it is emptied, and Activity names the backup, which restores it
-- [ ] Restore that file into the slot: the preset as it was before the save comes back
+- [x] "Clear slot" on a spare preset: it is emptied, and Activity names the backup, which restores it
+- [x] Restore that file into the slot: the preset as it was before the save comes back
 - [ ] "Save on pedal" twice without other changes in between: the second note says "already kept" when the slot's
       newest copy holds the same preset
 - [ ] Settings, Pedal: set "Keep the newest of each slot" to 2, write one slot three times with changes: two copies of
