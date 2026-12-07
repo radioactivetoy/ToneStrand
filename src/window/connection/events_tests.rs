@@ -245,6 +245,60 @@ fn an_older_copy_after_several_edits_is_ignored() {
 }
 
 #[test]
+fn loading_a_preset_by_hand_brings_the_live_tab_to_the_front() {
+    let mut app = app();
+    let (link, _rx) = Link::for_tests();
+    app.link = Some(link);
+    app.docs = vec![doc("Other", Origin::File), doc("Live · 01B Old", Origin::Live { setlist: 0, index: 1 })];
+    app.active = 0;
+    app.view = View::Library;
+
+    app.send(Cmd::Select(0, 0));
+    // A late copy of the preset that was loaded before does not count as the answer.
+    app.view = View::Editor;
+    app.on_event(Event::Document { setlist: 0, index: 1, live: true, purpose: Purpose::Follow, blob: Some(blob()) });
+    assert_eq!(app.active, 0);
+
+    send_live(&mut app, "Tone", Purpose::Edit);
+    assert_eq!(app.active, 1);
+
+    // Once only: later refreshes leave the person where they are.
+    app.active = 0;
+    send_live(&mut app, "Tone", Purpose::Follow);
+    assert_eq!(app.active, 0);
+}
+
+#[test]
+fn loading_by_hand_brings_back_a_closed_live_tab() {
+    let mut app = app();
+    let (link, _rx) = Link::for_tests();
+    app.link = Some(link);
+    app.live_focused = true;
+    app.docs = vec![doc("Other", Origin::File)];
+    app.docs[0].dirty = true;
+    app.view = View::Settings;
+
+    app.send(Cmd::Select(0, 0));
+    send_live(&mut app, "Tone", Purpose::Edit);
+    assert_eq!((app.docs.len(), app.active), (2, 1));
+    assert!(app.view == View::Editor);
+}
+
+#[test]
+fn a_load_that_failed_does_not_move_the_person_later() {
+    let mut app = app();
+    let (link, _rx) = Link::for_tests();
+    app.link = Some(link);
+    app.docs = vec![doc("Other", Origin::File), doc("Live · 01A Tone", live())];
+    app.active = 0;
+
+    app.send(Cmd::Select(0, 0));
+    app.on_event(Event::Error("the pedal did not finish switching".into()));
+    send_live(&mut app, "Tone", Purpose::Follow);
+    assert_eq!(app.active, 0);
+}
+
+#[test]
 fn the_first_live_copy_opens_a_tab_and_takes_the_focus_once() {
     let mut app = app();
     app.docs = vec![doc("Other", Origin::File)];

@@ -16,6 +16,7 @@ impl App {
             Event::EditFailed => self.refresh.failed(),
             Event::Error(m) => {
                 self.busy = None;
+                self.show_loaded = None;
                 self.note(LogLevel::Bad, m);
             }
             Event::Done(m) => {
@@ -114,6 +115,7 @@ impl App {
         self.ir_kinds.clear();
         self.current = None;
         self.chosen = None;
+        self.show_loaded = None;
         // Whatever was waiting for an answer, or built for this pedal, must not outlive the link: it could be
         // accepted after connecting another pedal.
         self.confirm = None;
@@ -280,6 +282,12 @@ impl App {
                 let origin = if live { Origin::Live { setlist, index } } else { Origin::Slot { setlist, index } };
                 let label = slot_label(slot);
                 let title = if live { format!("Live · {label} {name}") } else { format!("{label} {name}") };
+                // A preset loaded by hand (list, menu, Revert) is shown at once, whatever else is in front.
+                let asked = live && self.show_loaded == Some((setlist, index));
+                if asked {
+                    self.show_loaded = None;
+                    self.view = View::Editor;
+                }
                 // There is one live tab: it follows whatever the pedal is playing.
                 // A slot tab with changes you haven't saved is never replaced: the pedal's copy opens next to it.
                 let existing = if live {
@@ -298,7 +306,7 @@ impl App {
                     self.docs[i].title = title;
                     self.docs[i].name = name;
                     self.docs[i].selected = keep;
-                    if live && !self.docs[self.active.min(self.docs.len() - 1)].is_live() && self.view == View::Editor {
+                    if live && !asked && !self.docs[self.active.min(self.docs.len() - 1)].is_live() && self.view == View::Editor {
                         // Do not pull the person away from another tab on a refresh.
                     } else {
                         self.active = i;
@@ -335,7 +343,7 @@ impl App {
                     let elsewhere = self.docs.get(self.active).is_some_and(|d| !d.is_live() && d.dirty) && self.view == View::Editor;
                     // Nor does it when the person closed it: only the first one of a connection takes the focus.
                     let first = live && !std::mem::replace(&mut self.live_focused, true);
-                    if !live || (!elsewhere && first) {
+                    if !live || asked || (!elsewhere && first) {
                         self.active = self.docs.len() - 1;
                     }
                 }

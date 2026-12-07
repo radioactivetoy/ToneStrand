@@ -212,6 +212,7 @@ impl App {
         self.last_target = Some(target.clone());
         self.refresh.reset();
         self.live_focused = false;
+        self.show_loaded = None;
         let c = ctx.clone();
         self.link = Some(device::connect(target, move || c.request_repaint()));
         self.connecting = true;

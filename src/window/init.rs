@@ -225,6 +225,7 @@ impl App {
             last_target: None,
             reconnect: None,
             live_focused: false,
+            show_loaded: None,
             user_disconnected: false,
             catalog_card_hidden: false,
             pending: std::collections::HashMap::new(),

@@ -171,6 +171,8 @@ pub struct App {
     pub(super) reconnect: Option<connection::Reconnect>,
     /// The live tab has taken the focus once on this connection (a tab the person closed and the follow brings back doesn't).
     pub(super) live_focused: bool,
+    /// The slot (setlist, index) the person asked the pedal to load: when its live copy comes, show the live tab.
+    pub(super) show_loaded: Option<(i64, i64)>,
     /// The person pressed Disconnect: never reconnect by itself after that.
     pub(super) user_disconnected: bool,
     /// "Not now" was clicked on the card that explains HX Edit is missing.
@@ -267,6 +269,9 @@ impl App {
             }
             if cmd.refreshes_live() {
                 self.refresh.sent(Instant::now());
+            }
+            if let Cmd::Select(setlist, index) = cmd {
+                self.show_loaded = Some((setlist.max(0), index));
             }
             if let Cmd::SetParam { block, path, index, value } = &cmd {
                 self.sent_knobs.sent(Instant::now(), *block, *path, *index, value);
