@@ -1,7 +1,7 @@
 # Hardware test
 
-The first run (before beta.21) went fine. Sections 1 to 5 are that list; section 6 covers what was added after
-beta.21 and is untested. Turn on Settings → Pedal "Write the pedal's own messages to Activity"
+Sections 1 to 5 were run before beta.21 and section 6 before beta.22: all passed on Windows with an HX Stomp via a
+Box (2026-12-07). Only the Android and Helix lines are still open. Turn on Settings → Pedal "Write the pedal's own messages to Activity"
 so a miss can be sent as a log. Tick each line; note what happened if it did not work.
 
 ## 1. Following the unit (HX Stomp, then a Helix if possible)
@@ -46,7 +46,7 @@ so a miss can be sent as a log. Tick each line; note what happened if it did not
 - [ ] `tonestrand --send-hlx` with a file saved with a BOM
 - [ ] Self-test (Ctrl+Shift+T) on a spare slot, if you want it
 
-## 6. After beta.21 (not yet tested)
+## 6. After beta.21 (passed, except the Android line)
 
 Library and IRs
 - [ ] Library page: "Scanning..." shows briefly and clears; save, delete, move a preset and add a tag: the list updates and the tag stays
