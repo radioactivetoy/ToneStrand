@@ -88,7 +88,7 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 | Connecting, pairing, device events | `window/connection.rs` |
 | Library / IRs / Settings / Tests pages | `window/library_page.rs`, `window/irs.rs`, `window/settings.rs`, `window/tests_page.rs` |
 | Restore from a slot backup (`Pedal backups`), window-wide shortcuts, drag and drop | `window/backups.rs`, `window/mod.rs` (`shortcuts`, `drop_files`) |
-| Command-line tools | `cli.rs` |
+| Command-line tools | `cli/` (`mod.rs`: flag list, help, dispatch, shared helpers; `checks.rs`, `convert.rs`, `command_center.rs`, `connect.rs`, `write.rs`) |
 | A pedal operation | `core/src/session.rs` (request), `core/src/device.rs` (Cmd/Event), `core/src/proto.rs` (opcode) |
 | Pedal document fields | `core/src/devpreset.rs` (+ `docs/FILE_FORMATS.md`) |
 | `.hlx` editing | `core/src/hlx/` (`mod.rs` reading; `blocks.rs`, `splits.rs`, `lanes.rs`, `routing.rs`, `documents.rs`), `core/src/snapshots.rs`, `core/src/units.rs`, `controllers.rs` (drawing) |
