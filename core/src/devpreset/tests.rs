@@ -1046,3 +1046,26 @@ fn int_f32_and_f64_values_keep_variant_and_bytes_through_set_encode_parse() {
     bytes.extend(0.375f64.to_be_bytes());
     assert_eq!(blob.windows(bytes.len()).filter(|w| *w == bytes.as_slice()).count(), 2, "once per list");
 }
+
+/// The snapshot section says how many knobs are on controllers. A wrong number makes the pedal refuse every
+/// snapshot change ("no such block or setting"), so writing the controller list has to write the number too.
+#[test]
+fn writing_the_controllers_writes_how_many_there_are() {
+    let mut d = tiny(&[]);
+    d.tone = Value::map(vec![
+        (4, Value::Array(vec![Value::Nil; 10], crate::msgpack::AUTO)),
+        (
+            key::SNAPSHOT_SECTION,
+            Value::map(vec![
+                (6, Value::int(0)),
+                (8, Value::int(7)),
+                (key::SNAPSHOTS, Value::Array(vec![Value::map(vec![(5, Value::F32(120.0))])], crate::msgpack::AUTO)),
+            ]),
+        ),
+    ]);
+    let count = |d: &DevicePreset| d.tone.at(&[key::SNAPSHOT_SECTION, 8]).and_then(Value::as_i64);
+    d.set_controllers(&[Ctl::knob(9, 3, 0), Ctl::knob(9, 3, 5)]);
+    assert_eq!(count(&d), Some(2));
+    d.set_controllers(&[]);
+    assert_eq!(count(&d), Some(0));
+}

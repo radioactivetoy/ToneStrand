@@ -47,6 +47,9 @@ impl Ctl {
 /// How many knob assignments a preset holds (each snapshot has this many value records).
 const MAX_ASSIGNMENTS: usize = 64;
 
+/// The field of the snapshot section that says how many assignments the controller table holds.
+const SNAPSHOT_ASSIGNMENTS: i64 = 8;
+
 /// A footswitch record while sorting: (primary flag, kind order, ordinal) and the record.
 pub(super) type FootswitchEntry = ((i64, i64, i64), Vec<(i64, Value)>);
 
@@ -104,6 +107,15 @@ impl DevicePreset {
             if let Some(v) = items.get_mut(2).filter(|v| **v != Value::Nil) {
                 *v = super::like(v, value.clone());
             }
+        }
+    }
+
+    /// Keep the snapshot section's count of assignments true to the table. The pedal goes by the number: with a
+    /// wrong one it refuses every snapshot change.
+    pub(super) fn count_assignments(&mut self) {
+        let n = self.controllers_raw().count() as i64;
+        if let Some(v) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, SNAPSHOT_ASSIGNMENTS]) {
+            *v = Value::int(n);
         }
     }
 
@@ -204,6 +216,7 @@ impl DevicePreset {
         if let Some(slot) = self.tone.get_mut(4) {
             *slot = Value::Array(table, fmt);
         }
+        self.count_assignments();
         if let Some(Value::Array(snaps, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
             for (s, snap) in snaps.iter_mut().enumerate() {
                 let Some(Value::Array(old, f2)) = snap.get(2).cloned() else { continue };

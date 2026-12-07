@@ -71,6 +71,10 @@ Routing rules (two-path units; issue #3, from Line 6's manuals; `routes::path_en
 
 ### Snapshots (`tone[10][10]`)
 
+`tone[10][8]` is the number of records in the controller table (below): equal in 125 of 126 presets read from an HX Stomp
+(the other had been written by ToneStrand). It must be true: with a number too high the pedal refuses every snapshot
+change (code -3). ToneStrand writes it whenever it writes the table (`count_assignments`).
+
 Each snapshot entry: `4` name, `5` tempo, `2` knob values for the controller assignments
 (64 records `[footswitch on, assignment order t, value]`, unused `[false, 64, nil]`),
 `3` per-slot on/off (indexed by wire number, element 1).

@@ -383,6 +383,8 @@ impl DevicePreset {
             notes.push("This pedal's preset has no controller table; controllers were left out.".into());
         }
 
+        self.count_assignments();
+
         // Each snapshot's values for the assigned knobs (field 2: [footswitch on, which, value] x 64).
         let snaps = self.snapshot_names().len();
         if let Some(Value::Array(snap_list, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
