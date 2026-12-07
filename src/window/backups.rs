@@ -81,7 +81,9 @@ pub(super) fn scan_backups(dir: &Path) -> Vec<BackupFile> {
             continue;
         }
         let file = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_owned();
-        let (slot, name, stamp, before_write) = parse_backup_name(&file);
+        let (slot, parsed, stamp, before_write) = parse_backup_name(&file);
+        // The name kept next to the file is exact; the file name has lost the characters it cannot hold.
+        let name = crate::files::read_name_sidecar(&path).unwrap_or(parsed);
         let modified = e
             .metadata()
             .ok()
@@ -271,6 +273,29 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].name, "Two");
         assert_eq!(list[1].path, a.join("01A One - before overwrite 200.hxpreset"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_kept_name_beats_the_file_name_and_a_bad_one_falls_back() {
+        let d = std::env::temp_dir().join(format!("tonestrand-backup-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b, c) =
+            (d.join("01A A_B_ _x___ - before overwrite 100.hxpreset"), d.join("02A Two.hxpreset"), d.join("03A Three.hxpreset"));
+        for f in [&a, &b, &c] {
+            std::fs::write(f, "x").unwrap();
+        }
+        crate::files::write_name_sidecar(&a, "A/B: \"x\"?*").unwrap();
+        std::fs::write(crate::files::name_sidecar_path(&b), [0xff, 0xfe]).unwrap();
+        std::fs::write(crate::files::name_sidecar_path(&c), "  ").unwrap();
+        let list = scan_backups(&d);
+        let name_of = |p: &PathBuf| list.iter().find(|f| &f.path == p).unwrap().name.clone();
+        assert_eq!(name_of(&a), "A/B: \"x\"?*");
+        assert_eq!(name_of(&b), "Two");
+        assert_eq!(name_of(&c), "Three");
+        // The sidecars are not listed as backups of their own.
+        assert_eq!(list.len(), 3);
         let _ = std::fs::remove_dir_all(&d);
     }
 

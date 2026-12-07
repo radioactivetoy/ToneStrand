@@ -46,4 +46,8 @@ opt-level = 2
 
 [patch.crates-io]
 webbrowser = { path = "vendor/webbrowser" }
+# autocfg: upstream autocfg 1.1.0 (the version Cargo.lock pins) with one change in src/lib.rs: the check of the scratch
+# folder no longer refuses a folder Windows reports as read-only, which OneDrive does for synced folders (a build whose
+# target folder is inside one then fails its probes). Anywhere else the upstream crate builds fine: without this line
+# `cargo check` works (the lock then moves to autocfg 1.5.1). See docs/BUILDING.md.
 autocfg = { path = "vendor/autocfg" }

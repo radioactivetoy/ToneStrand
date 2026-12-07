@@ -20,7 +20,8 @@ pub(super) enum Pick {
     NamOutFolder(Vec<PathBuf>),
     /// Save a document (its `Doc::id`) as a file; the bytes are what to write.
     SaveAs(u64, Vec<u8>),
-    SavePedalPreset(Vec<u8>),
+    /// A slot's document and the preset's name (kept in a sidecar next to the file).
+    SavePedalPreset(Vec<u8>, String),
     SaveLog,
     /// Back up a setlist (number, count and names as they were at the click) into the folder.
     BackupAllFolder(i64, usize, Vec<String>),
@@ -36,7 +37,7 @@ impl Pick {
     /// The start of the note when the dialog failed.
     fn failure(&self) -> &'static str {
         match self {
-            Pick::SaveAs(..) | Pick::SavePedalPreset(_) => "Could not save",
+            Pick::SaveAs(..) | Pick::SavePedalPreset(..) => "Could not save",
             Pick::SaveLog => "Could not save the log",
             Pick::OpenPreset | Pick::ComparePick(_) | Pick::ImportLibrary | Pick::ImportTones(_) | Pick::UploadIrs | Pick::NamCaptures => {
                 "Could not pick the file"
@@ -108,7 +109,7 @@ impl App {
         // A save waits for its file to be written (SaveTo), then for the platform to deliver it (Saved).
         if let PickResult::SaveTo(path) = &result {
             let bytes = match &pick {
-                Pick::SaveAs(_, b) | Pick::SavePedalPreset(b) => Some(b.clone()),
+                Pick::SaveAs(_, b) | Pick::SavePedalPreset(b, _) => Some(b.clone()),
                 Pick::SaveLog => Some(self.log_text().into_bytes()),
                 _ => None,
             };
@@ -176,6 +177,9 @@ impl App {
                 if let Some(doc) = found.and_then(|i| self.docs.get_mut(i)) {
                     if rememberable(&path) {
                         doc.path = Some(path.clone());
+                        if !doc.name.is_empty() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("hxpreset")) {
+                            let _ = crate::files::write_name_sidecar(&path, &doc.name);
+                        }
                     }
                     // Edited while the dialog was open: what was written is not what is on screen, so it stays unsaved.
                     if save_is_current(&saved_bytes, &doc.kind.doc().encode()) {
@@ -195,7 +199,10 @@ impl App {
                     _ => {}
                 }
             }
-            Pick::SavePedalPreset(_) => {
+            Pick::SavePedalPreset(_, name) => {
+                if rememberable(&path) && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("hxpreset")) {
+                    let _ = crate::files::write_name_sidecar(&path, &name);
+                }
                 self.note(LogLevel::Good, format!("Saved {shown}"));
                 self.scan_library();
             }

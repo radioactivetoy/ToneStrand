@@ -32,6 +32,68 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// The sidecar that keeps a pedal preset's real name next to its file: `X.hxpreset` has `X.hxpreset.name`.
+/// A pedal preset document has no name of its own, and a file name cannot hold every character a name can.
+pub fn name_sidecar_path(file: &Path) -> PathBuf {
+    let mut s = file.as_os_str().to_owned();
+    s.push(".name");
+    PathBuf::from(s)
+}
+
+/// Keep `name` next to `file` (UTF-8 text). Best effort: a name that cannot be kept only costs the exact
+/// spelling, so callers ignore the result. A stale sidecar is removed when the new one cannot be written.
+pub fn write_name_sidecar(file: &Path, name: &str) -> std::io::Result<()> {
+    let side = name_sidecar_path(file);
+    let name = name.trim();
+    let result = if name.is_empty() { std::fs::remove_file(&side) } else { write_atomic(&side, name.as_bytes()) };
+    if result.is_err() {
+        let _ = std::fs::remove_file(&side);
+    }
+    result
+}
+
+/// The name kept next to `file`, if there is one: valid UTF-8, not empty after trimming. At most 256 bytes are read.
+pub fn read_name_sidecar(file: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut buf = Vec::new();
+    std::fs::File::open(name_sidecar_path(file)).ok()?.take(256).read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8(buf).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Move, copy or remove the sidecar along with a file (when it has one); failures are ignored.
+fn carry_sidecar(from: &Path, to: Option<&Path>, copy: bool) {
+    let side = name_sidecar_path(from);
+    if !side.is_file() {
+        // A stale sidecar left at the destination must not name the wrong preset.
+        if let Some(to) = to {
+            let _ = std::fs::remove_file(name_sidecar_path(to));
+        }
+        return;
+    }
+    match (to, copy) {
+        (Some(to), true) => {
+            let _ = std::fs::copy(&side, name_sidecar_path(to));
+        }
+        (Some(to), false) => {
+            if std::fs::rename(&side, name_sidecar_path(to)).is_err() {
+                let _ = std::fs::remove_file(&side);
+            }
+        }
+        (None, _) => {
+            let _ = std::fs::remove_file(&side);
+        }
+    }
+}
+
+/// Move a file and its name sidecar to `to` (a rename).
+pub fn rename_with_sidecar(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::rename(from, to)?;
+    carry_sidecar(from, Some(to), false);
+    Ok(())
+}
+
 /// `dir/file_name`, or `dir/stem (2).ext`, `dir/stem (3).ext`, ... when that is taken.
 pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
     let first = dir.join(file_name);
@@ -52,6 +114,7 @@ pub fn copy_into(from: &Path, dir: &Path) -> std::io::Result<PathBuf> {
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no file name"))?;
     let to = unique_path(dir, &name);
     std::fs::copy(from, &to)?;
+    carry_sidecar(from, Some(&to), true);
     Ok(to)
 }
 
@@ -180,6 +243,12 @@ pub const HAS_RECYCLE_BIN: bool = cfg!(windows);
 /// taken back), for good elsewhere. On Windows a file that can't be recycled is left alone
 /// and an error returned; it is never deleted for good as a fallback.
 pub fn delete_file(path: &Path) -> std::io::Result<()> {
+    delete_file_only(path)?;
+    carry_sidecar(path, None, false);
+    Ok(())
+}
+
+fn delete_file_only(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         recycle(path)
@@ -339,6 +408,71 @@ mod tests {
         assert_eq!(r.failed.len(), 1);
         assert!(r.failed[0].0.ends_with("a.txt"));
         assert!(to.join("b.txt").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_name_the_file_name_cannot_hold_round_trips_through_the_sidecar() {
+        let d = scratch("sidecar-a");
+        let f = d.join("01A A_B_ _x___.hxpreset");
+        std::fs::write(&f, b"doc").unwrap();
+        assert_eq!(read_name_sidecar(&f), None);
+        let name = "A/B: \"x\"?*";
+        write_name_sidecar(&f, name).unwrap();
+        assert_eq!(name_sidecar_path(&f), d.join("01A A_B_ _x___.hxpreset.name"));
+        assert_eq!(read_name_sidecar(&f).as_deref(), Some(name));
+        write_name_sidecar(&f, "  Café ★ \n").unwrap();
+        assert_eq!(read_name_sidecar(&f).as_deref(), Some("Café ★"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_empty_or_invalid_or_missing_sidecar_reads_as_none() {
+        let d = scratch("sidecar-b");
+        let f = d.join("x.hxpreset");
+        std::fs::write(&f, b"doc").unwrap();
+        assert_eq!(read_name_sidecar(&f), None);
+        std::fs::write(name_sidecar_path(&f), b"  \r\n ").unwrap();
+        assert_eq!(read_name_sidecar(&f), None);
+        std::fs::write(name_sidecar_path(&f), [0xff, 0xfe, b'a']).unwrap();
+        assert_eq!(read_name_sidecar(&f), None);
+        // Writing an empty name removes the sidecar rather than leaving a blank one.
+        write_name_sidecar(&f, "Real").unwrap();
+        let _ = write_name_sidecar(&f, " ");
+        assert!(!name_sidecar_path(&f).exists());
+        // Only the first 256 bytes are read.
+        std::fs::write(name_sidecar_path(&f), "a".repeat(1000)).unwrap();
+        assert_eq!(read_name_sidecar(&f).unwrap().len(), 256);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_sidecar_follows_a_rename_a_copy_and_a_delete() {
+        let d = scratch("sidecar-c");
+        let a = d.join("a.hxpreset");
+        std::fs::write(&a, b"doc").unwrap();
+        write_name_sidecar(&a, "A/B").unwrap();
+        let b = d.join("b.hxpreset");
+        rename_with_sidecar(&a, &b).unwrap();
+        assert!(!name_sidecar_path(&a).exists());
+        assert_eq!(read_name_sidecar(&b).as_deref(), Some("A/B"));
+        let sub = d.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let c = copy_into(&b, &sub).unwrap();
+        assert_eq!(read_name_sidecar(&c).as_deref(), Some("A/B"));
+        assert_eq!(read_name_sidecar(&b).as_deref(), Some("A/B"));
+        // A stale sidecar at the destination is not taken for the new file's.
+        std::fs::write(name_sidecar_path(&sub.join("plain (2).hxpreset")), "Stale").unwrap();
+        std::fs::write(d.join("plain.hxpreset"), b"x").unwrap();
+        std::fs::write(sub.join("plain.hxpreset"), b"x").unwrap();
+        let p = copy_into(&d.join("plain.hxpreset"), &sub).unwrap();
+        assert!(p.ends_with("plain (2).hxpreset"));
+        assert_eq!(read_name_sidecar(&p), None);
+        #[cfg(not(windows))]
+        {
+            delete_file(&c).unwrap();
+            assert!(!name_sidecar_path(&c).exists());
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

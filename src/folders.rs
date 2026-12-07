@@ -64,7 +64,8 @@ pub fn move_into(file: &Path, dir: &Path) -> Result<PathBuf, String> {
         return Ok(file.to_owned());
     }
     let to = crate::files::unique_path(dir, &name);
-    std::fs::rename(file, &to).map_err(|e| e.to_string())?;
+    // The name kept next to a pedal preset moves with it.
+    crate::files::rename_with_sidecar(file, &to).map_err(|e| e.to_string())?;
     Ok(to)
 }
 
@@ -260,4 +261,23 @@ fn ui_paint_drop(r: &egui::Response) {
         egui::Stroke::new(2.0_f32, accent()),
         egui::StrokeKind::Outside,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_a_preset_takes_its_kept_name_along() {
+        let d = std::env::temp_dir().join(format!("tonestrand-move-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("01A Lead.hxpreset");
+        std::fs::write(&f, "x").unwrap();
+        crate::files::write_name_sidecar(&f, "A/B: \"x\"?*").unwrap();
+        let to = move_into(&f, &d.join("Rock")).unwrap();
+        assert_eq!(crate::files::read_name_sidecar(&to).as_deref(), Some("A/B: \"x\"?*"));
+        assert!(!crate::files::name_sidecar_path(&f).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

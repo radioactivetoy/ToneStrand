@@ -155,7 +155,7 @@ fn commands_tool(rest: &[String]) {
         return;
     };
     let Some(p) = load_source(src, rest.get(1).map(String::as_str)) else { return };
-    for l in crate::cmdtool::describe(&p, &crate::cmdtool::unit_slots()) {
+    for l in crate::cmdtool::describe(&p, &crate::cmdtool::unit_slots(p.guess_device())) {
         println!("{l}");
     }
 }
@@ -169,7 +169,7 @@ fn cc_compare_tool(rest: &[String]) {
     let Some(text) = need(std::fs::read_to_string(hlx_path), hlx_path) else { return };
     let Some(json) = need(hlx::parse_text(&text), hlx_path) else { return };
     let Some(p) = load_source(src, rest.get(2).map(String::as_str)) else { return };
-    let slots = crate::cmdtool::unit_slots();
+    let slots = crate::cmdtool::unit_slots(p.guess_device());
     let dev = crate::cmdtool::device_commands(&p);
     let hlx_cmds = crate::cmdtool::hlx_commands(&json);
     println!("pedal: {} command(s) set in {} slots; .hlx: {} command(s)", dev.len(), p.command_count(), hlx_cmds.len());
@@ -210,7 +210,7 @@ fn cc_raw_tool(rest: &[String]) {
     }
     let Some(back) = need(s.read_current(), "reading it back").and_then(|b| need(devpreset::DevicePreset::parse(&b), "it")) else { return };
     println!("written to the pedal's edit buffer (not saved). The loaded preset now has:");
-    for l in crate::cmdtool::describe(&back, &crate::cmdtool::unit_slots()) {
+    for l in crate::cmdtool::describe(&back, &crate::cmdtool::unit_slots(back.guess_device())) {
         println!("{l}");
     }
 }
@@ -237,7 +237,7 @@ fn cc_snap_tool(rest: &[String]) {
     }
     let Some(back) = need(s.read_current(), "reading it back").and_then(|b| need(devpreset::DevicePreset::parse(&b), "it")) else { return };
     println!("written to the pedal's edit buffer (not saved). The loaded preset now has:");
-    for l in crate::cmdtool::describe(&back, &crate::cmdtool::unit_slots()) {
+    for l in crate::cmdtool::describe(&back, &crate::cmdtool::unit_slots(back.guess_device())) {
         println!("{l}");
     }
 }
@@ -294,7 +294,7 @@ fn cc_live_tool(rest: &[String]) {
         }
     }
     let Some(back) = need(s.read_current(), "reading it back").and_then(|b| need(devpreset::DevicePreset::parse(&b), "it")) else { return };
-    for l in crate::cmdtool::describe(&back, &crate::cmdtool::unit_slots()) {
+    for l in crate::cmdtool::describe(&back, &crate::cmdtool::unit_slots(back.guess_device())) {
         println!("{l}");
     }
 }
@@ -351,6 +351,16 @@ fn dump_loaded_tool(rest: &[String]) {
     }
 }
 
+/// A `.hlx` made for another unit than the slot's is converted to the slot's unit (`target`) first, as the app does
+/// when a preset is sent to the pedal. Ok carries what was adjusted (empty if the unit already matches); Err says
+/// why the preset doesn't fit, and the preset is left as it was.
+fn hlx_for_unit(json: &mut serde_json::Value, target: i64, cat: Option<&catalog::Catalog>) -> Result<Vec<String>, Vec<String>> {
+    if crate::snapshots::device(json) == target {
+        return Ok(Vec::new());
+    }
+    crate::units::convert(json, target, cat)
+}
+
 /// `--send-hlx <box address> <slot like 42B> <file.hlx> <backup folder>`: WRITES a `.hlx` preset to a slot,
 /// as the app does (the slot's own document is the template), after saving the slot's current document into
 /// the folder. Reads the slot back and says whether it came back the same.
@@ -365,7 +375,7 @@ fn send_hlx_tool(rest: &[String]) {
     };
     let Some(cat) = tool_catalog() else { return };
     let Some(text) = need(std::fs::read_to_string(file), file) else { return };
-    let Some(json) = need(hlx::parse_text(&text), file) else { return };
+    let Some(mut json) = need(hlx::parse_text(&text), file) else { return };
     let name = json.pointer("/data/meta/name").and_then(serde_json::Value::as_str).unwrap_or("Preset").to_owned();
     let Some(mut s) = open_session(Some(host)) else { return };
     let Some(Some(old)) = need(s.fetch_slot(0, slot as i64), "reading the slot") else {
@@ -380,6 +390,21 @@ fn send_hlx_tool(rest: &[String]) {
     }
     println!("backed up {label} to {}", backup.display());
     let Some(template) = need(devpreset::DevicePreset::parse(&old), "the slot's document") else { return };
+    // A .hlx made for another unit is converted to the slot's unit first (nothing has been written yet).
+    let target = template.guess_device();
+    let unit_notes = match hlx_for_unit(&mut json, target, Some(&cat)) {
+        Ok(changes) => changes,
+        Err(why) => {
+            bad!("the .hlx doesn't fit the {} in slot {label}; nothing written:", crate::units::unit_name(target));
+            for w in why {
+                bad!("  - {w}");
+            }
+            return;
+        }
+    };
+    for n in &unit_notes {
+        println!("note: {n}");
+    }
     let Some((doc, notes)) = need(devpreset::DevicePreset::from_hlx(&template, &json, &cat), "converting the .hlx") else { return };
     for n in &notes {
         println!("note: {n}");
@@ -1103,6 +1128,20 @@ fn op_raw_tool(rest: &[String]) {
 mod tests {
     use super::*;
     use crate::catalog::{read_pack_meta, Catalog, PACK_FORMAT};
+
+    #[test]
+    fn a_hlx_is_converted_to_the_slots_unit_only_when_it_differs() {
+        let (stomp, helix) = (2162694, 2162689);
+        // Same unit: untouched, no notes.
+        let mut same = hlx::blank_for("A", stomp);
+        let before = same.clone();
+        assert_eq!(hlx_for_unit(&mut same, stomp, None), Ok(Vec::new()));
+        assert_eq!(same, before);
+        // Another unit: made for the slot's.
+        let mut other = hlx::blank_for("A", helix);
+        assert!(hlx_for_unit(&mut other, stomp, None).is_ok());
+        assert_eq!(crate::snapshots::device(&other), stomp);
+    }
 
     #[test]
     fn a_failed_step_makes_the_tool_exit_nonzero() {

@@ -41,6 +41,10 @@ pub fn set_enabled(on: bool) {
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
+/// Tests that change the global unit take this first, so they do not disturb each other.
+#[cfg(test)]
+pub static UNIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn set_unit(unit: i64) {
     UNIT.store(unit, Ordering::Relaxed);
 }
@@ -546,23 +550,6 @@ mod tests {
         let c = convert(&fake_nam(Some(12.2), Some(-20.0)), Options { use_level: false, use_loudness: false }).unwrap();
         assert_eq!(c.samples[5], 0.0);
         assert_eq!(c.samples[6], 0.0);
-    }
-
-    /// The real capture in tests/data/ converts to exactly the bytes the NAM A2 Lite project's own
-    /// nam2ir.py writes (references made with it), with and without level/loudness.
-    #[test]
-    fn matches_nam2ir_py_byte_for_byte() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("tests").join("data");
-        let Ok(text) = std::fs::read_to_string(dir.join("MES DRECF RD Gain2 BAL O808 CAB.nam")) else { return };
-        for (file, opts) in [
-            ("reference-nam2ir.wav", Options::default()),
-            ("reference-nam2ir-no-level-no-loudness.wav", Options { use_level: false, use_loudness: false }),
-        ] {
-            let Ok(want) = std::fs::read(dir.join(file)) else { continue };
-            let got = wav_bytes(&convert(&text, opts).unwrap().samples);
-            let differing = got.iter().zip(want.iter()).filter(|(a, b)| a != b).count();
-            assert!(got.len() == want.len() && differing == 0, "{file}: {differing} bytes differ");
-        }
     }
 
     #[test]

@@ -555,7 +555,7 @@ pub fn device_command_center(
     let fam = snapshots::family_of_device(crate::nam::unit());
     let device = crate::nam::unit();
     let count = preset.command_count();
-    let slots = unit_slots();
+    let slots = unit_slots(device);
     {
         if count == 0 {
             ui.label(RichText::new("This preset has no Command Center.").color(muted()));

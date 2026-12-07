@@ -274,6 +274,9 @@ impl App {
         let path = crate::files::unique_path(&dir, &format!("{base}.{ext}"));
         match crate::files::write_atomic(&path, &bytes) {
             Ok(_) => {
+                if ext == "hxpreset" && !doc.name.is_empty() {
+                    let _ = crate::files::write_name_sidecar(&path, &doc.name);
+                }
                 self.note(LogLevel::Good, format!("Saved to your library as {}", path.file_name().and_then(|s| s.to_str()).unwrap_or("")))
             }
             Err(e) => self.note(LogLevel::Bad, format!("Could not save to the library: {e}")),

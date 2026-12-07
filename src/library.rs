@@ -242,6 +242,8 @@ impl Library {
                 let (name, blocks, snapshots, hxtra) = blocks_of(&p, pedal_file, cat);
                 let tags = tag_map.get(&tag_key(&p)).cloned().unwrap_or_default();
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset").to_owned();
+                // A pedal preset has no name inside: the one kept next to it is exact, the file name is not.
+                let name = name.or_else(|| pedal_file.then(|| crate::files::read_name_sidecar(&p)).flatten());
                 entries.push(Entry {
                     name: name.unwrap_or(stem),
                     setlist: setlist.to_owned(),

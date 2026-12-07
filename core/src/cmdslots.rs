@@ -540,9 +540,9 @@ pub fn device_slots(fam: snapshots::Family) -> Vec<CmdSlot> {
     v
 }
 
-/// The slots of the unit the app is set up for.
-pub fn unit_slots() -> Vec<CmdSlot> {
-    device_slots(snapshots::family_of_device(crate::nam::unit()))
+/// The slots of a unit (`device` is a document's own unit, see `DevicePreset::guess_device`, or the one the app is set up for).
+pub fn unit_slots(device: i64) -> Vec<CmdSlot> {
+    device_slots(snapshots::family_of_device(device))
 }
 
 /// Whether a unit's Command Center layout has been checked on a pedal (the HX Stomp only).
@@ -570,7 +570,7 @@ pub fn device_defaults(id: i64) -> Vec<i64> {
 }
 
 /// A command type's `.hlx` field names in the pedal's argument order (`@channel`, `@cc`, ...), for the
-/// kind of trigger it sits on.
+/// kind of trigger it sits on, for the unit the app is set up for. A document has its own unit: use `hlx_arg_keys_for`.
 pub fn hlx_arg_keys(kind: SlotKind, id: i64) -> Vec<&'static str> {
     hlx_arg_keys_for(crate::nam::unit(), kind, id)
 }
@@ -591,9 +591,9 @@ pub fn hlx_arg_keys_for(device: i64, kind: SlotKind, id: i64) -> Vec<&'static st
         .unwrap_or_default()
 }
 
-/// The HX Stomp's slot number for a `.hlx` key such as `commandFS2`.
-pub fn unit_slot_of_hlx_key(key: &str) -> Option<usize> {
-    unit_slots().iter().position(|s| s.key == key)
+/// A unit's slot number for a `.hlx` key such as `commandFS2`.
+pub fn unit_slot_of_hlx_key(device: i64, key: &str) -> Option<usize> {
+    unit_slots(device).iter().position(|s| s.key == key)
 }
 
 #[cfg(test)]
@@ -636,10 +636,27 @@ mod tests {
         assert!(active_commands(&doc).is_empty());
     }
 
+    /// A document's field names come from its own unit, not from the unit the app happens to be set up for.
+    #[test]
+    fn arg_keys_follow_the_given_unit_not_the_global_one() {
+        let _lock = crate::nam::UNIT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (stomp, helix) = (2162694, 2162689);
+        let before = crate::nam::unit();
+        // Ext Amp (instant, id 8) exists on a Helix only.
+        for global in [stomp, helix] {
+            crate::nam::set_unit(global);
+            assert!(hlx_arg_keys_for(stomp, SlotKind::Instant, 8).is_empty());
+            assert_eq!(hlx_arg_keys_for(helix, SlotKind::Instant, 8), ["@select", "@waittime"]);
+            assert_eq!(unit_slots(stomp).len(), 13);
+            assert_eq!(unit_slots(helix).len(), 24);
+        }
+        crate::nam::set_unit(before);
+    }
+
     /// The pedal's slot order, confirmed from live traffic: Instant 1-6, FS 1-5, EXP 1-2.
     #[test]
     fn the_stomps_slots_are_in_the_pedals_order() {
-        let s = unit_slots();
+        let s = unit_slots(2162694);
         assert_eq!(s.len(), 13);
         assert_eq!(s[0].title, "Instant 1");
         assert_eq!(s[5].title, "Instant 6");
@@ -707,7 +724,7 @@ mod tests {
     /// Whatever type a slot is given, the defaults fit its fields and every type offered is known.
     #[test]
     fn defaults_fit_every_offered_type() {
-        let slots = unit_slots();
+        let slots = unit_slots(2162694);
         for slot in &slots {
             for spec in specs_for(slot.kind, 2162694, 3).iter().filter(|s| s.id != 7 && s.id != 8) {
                 assert!(device_defaults(spec.id).len() <= 6, "type {}", spec.id);
@@ -724,7 +741,7 @@ mod tests {
         use crate::devpreset::DevicePreset;
         let Ok(path) = std::env::var("HX_COMMANDS_FIXTURE") else { return };
         let mut d = DevicePreset::parse(&std::fs::read(path).unwrap()).unwrap();
-        for (i, slot) in unit_slots().iter().enumerate() {
+        for (i, slot) in unit_slots(2162694).iter().enumerate() {
             for spec in specs_for(slot.kind, 2162694, 3).iter().filter(|s| s.id != 7 && s.id != 8) {
                 let args = device_defaults(spec.id);
                 assert!(d.set_command(i, spec.id, &args));

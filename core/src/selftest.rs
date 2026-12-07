@@ -257,6 +257,7 @@ impl Ctx<'_> {
                 Ok(Some(blob)) => {
                     let file = self.plan.folder.join(format!("{} {}.hxpreset", slot_label(i), sanitize(n)));
                     if crate::files::write_atomic(&file, &blob).is_ok() {
+                        let _ = crate::files::write_name_sidecar(&file, n);
                         saved += 1;
                     } else {
                         backup_ok = false;

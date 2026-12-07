@@ -5,6 +5,8 @@
 What the pedal stores in a slot and sends for "fetch slot" / "read loaded preset". ToneStrand
 saves it byte for byte as `.hxpreset`. Code: `devpreset.rs`, `msgpack.rs`.
 
+The document has no name field, so ToneStrand keeps the preset's exact name in a sidecar next to the file, `X.hxpreset.name` (UTF-8 text, the name only; at most 256 bytes are read). Without it the name is read from the file name. Code: `files.rs` (`write_name_sidecar`, `read_name_sidecar`).
+
 ```
 "l6-helix\0"            MessagePack string
 offset table (48 bytes) stored with the *string* type (str16)
@@ -185,8 +187,8 @@ HX Effects; firmware 3.80). The block takes the place of the mono Xenomorph Fuzz
   stays within ±15.5; the rest 0. Level word `10^(-dBu/20)` (input level, 11.5 dBu reference),
   loudness word `10^((-18 - loudness)/20)` (0 when it isn't below 15.8489). Captures not at
   48 kHz, or not the A2 Lite shape, are refused.
-- `tests/data/` holds a real capture and the reference outputs of the project's own
-  `nam2ir.py` (with and without `--no-level --no-loudness`); the test
-  `matches_nam2ir_py_byte_for_byte` checks the converter against them.
+- The converter was checked byte for byte against the NAM A2 Lite project's own `nam2ir.py` on a real capture. That
+  capture and its reference outputs were removed from the repository because their rights were not checked, and
+  the test with them; the unit tests use a made-up capture.
 - Without the firmware the pedal refuses these files and the transfer can hang; the upload
   window asks the person to confirm they have it.

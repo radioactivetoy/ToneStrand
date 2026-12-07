@@ -53,7 +53,10 @@ pub(super) fn backup_setlist(
             let Some(blob) = blob else { return Ok(false) };
             let n = names.get(i).cloned().unwrap_or_default();
             let file = crate::files::unique_path(folder, &format!("{label} {}.hxpreset", sanitize(&n)));
-            crate::files::write_atomic(&file, &blob).map_err(|e| e.to_string()).map(|_| true)
+            crate::files::write_atomic(&file, &blob).map_err(|e| e.to_string())?;
+            // The exact name (the file name cannot hold every character); never a reason to fail the backup.
+            let _ = crate::files::write_name_sidecar(&file, &n);
+            Ok(true)
         });
         if run.record(&label, outcome) {
             return true;
@@ -86,6 +89,7 @@ pub(super) fn backup_slot(s: &mut Session, backup: &Path, setlist: i64, index: i
         &format!("{} {} - before overwrite {}.hxpreset", crate::proto::slot_label(index.max(0) as usize), sanitize(&name), stamp()),
     );
     crate::files::write_atomic(&file, &old).map_err(|e| format!("can't keep a backup of the slot ({e}); nothing was written"))?;
+    let _ = crate::files::write_name_sidecar(&file, &name);
     Ok(Some(format!("The old \"{name}\" was kept in {}", file.display())))
 }
 

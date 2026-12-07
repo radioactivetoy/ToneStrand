@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- **Making a `.hlx` from a pedal preset uses the Command Center settings of the preset's own unit**, not the unit the app happens to be set up for.
+- **`--send-hlx` converts a `.hlx` made for another unit** to the unit of the slot it is sent to (before, it used the preset as it was), shows what was adjusted, and stops before writing anything if the preset doesn't fit.
 - **The app now notices another preset with the same number in another setlist** when it follows the pedal: the setlist is compared as well as the number, so picking preset 5 of another setlist on the unit reads that preset instead of staying on the old one.
 - **A long command can no longer pile up the pedal's own messages without end.** The messages that come while a command runs keep only the newest 256, and a flood of the same message is stored once.
 - **The self-test tells a lost connection from a refused step by what went wrong**, not by the words in the message. A reply that never comes now stops the self-test like the other signs of a lost connection (it says to check the test slots), and a refusal does not.
@@ -13,9 +15,12 @@
 - **The window no longer freezes while the preset library is read.** Looking through the library folder (opening a page, saving, importing, moving, deleting, changing a folder) happens in the background; the page keeps showing the list it had, with "Scanning..." beside the title, and updates when the new list is ready. An answer for an older look (the folder was changed meanwhile) is dropped.
 - **The file dialogs (Open, Save as, pick a folder) no longer stop the window.** On Windows and Linux they open on a thread of their own, so the window keeps drawing and answering while a dialog is open.
 - **Reading the USB list every few seconds and "Turn relay mode on" for a box no longer block the window**; both run in the background and report when done.
+- **Restoring a backup keeps the preset's exact name.** A pedal preset document has no name inside, and a file name loses characters it cannot hold (slashes, quotes, trailing dots, long names), so every backup and every pedal preset saved to a file now has a small `.name` file beside it (`X.hxpreset.name`) with the real name. Restoring, the backups list, the library and Open read it; moving, copying or deleting a preset in the library carries it along. Older backups, and files without one, still take the name from the file name.
 
 ### Changed
 
+- **The IR and NAM library no longer stops the window while it reads its folder.** Looking again (opening the page, "Look again", moving, deleting, converting) runs in the background with "Scanning..." beside the title, and the page no longer copies every file's details on each frame.
+- **Android: the native library is asked to line up on 16 KB pages** (needed by newer Android devices); checked on the built library.
 - **Less work on every frame in the editor.** The copy of the open preset kept for undo is reused while nothing changes (it used to be copied several times each frame), one block's knob values are read without reading the whole chain, and the library page no longer copies every preset card each frame.
 - **Capture (.nam) checks are remembered.** The IR and NAM library no longer converts each capture again on every scan to see whether it can be converted; the answer is kept while the file stays the same.
 

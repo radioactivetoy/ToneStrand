@@ -470,7 +470,10 @@ impl App {
                     let n_conv = self.tones.entries.iter().filter(|e| e.converted.is_some()).count();
                     ui.label(RichText::new(format!("{} files · {n_conv} of {n_nam} captures converted", self.tones.entries.len())).color(muted()));
                     if ui.small_button("⟳").on_hover_text("Look again").clicked() {
-                        self.tones.scan(opts);
+                        self.start_tones_scan(opts);
+                    }
+                    if self.tones.scanning {
+                        ui.label(RichText::new("Scanning...").small().color(accent()));
                     }
                 });
                 ui.add_space(8.0);

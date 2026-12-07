@@ -385,7 +385,7 @@ impl DevicePreset {
         if self.command_count() == cc_slots.len() {
             for (i, slot) in cc_slots.iter().enumerate() {
                 let Some((id, args)) = self.command(i) else { continue };
-                let keys = crate::cmdslots::hlx_arg_keys(slot.kind, id);
+                let keys = crate::cmdslots::hlx_arg_keys_for(device, slot.kind, id);
                 let mut obj = serde_json::Map::new();
                 obj.insert("@command".into(), json!(id));
                 for (k, a) in keys.iter().zip(&args) {
@@ -420,6 +420,35 @@ impl DevicePreset {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A preset's Command Center keys come from the unit it is made for, whatever unit the app is set up for.
+    #[test]
+    fn command_center_keys_do_not_depend_on_the_global_unit() {
+        let (Ok(dir), Some(cat_dir)) = (std::env::var("HX_PRESETS_DIR"), crate::catalog::find_dir(None)) else { return };
+        let _lock = crate::nam::UNIT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let cat = Catalog::load(&cat_dir).unwrap();
+        let before = crate::nam::unit();
+        let mut checked = 0;
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("hxpreset") {
+                continue;
+            }
+            let p = DevicePreset::parse(&std::fs::read(&path).unwrap()).unwrap();
+            let device = p.guess_device();
+            let other = if device == 2162689 { 2162694 } else { 2162689 };
+            let mut made = Vec::new();
+            for global in [device, other] {
+                crate::nam::set_unit(global);
+                made.push(p.to_hlx(&cat, device, "t").unwrap().0);
+            }
+            crate::nam::set_unit(before);
+            assert_eq!(made[0], made[1], "{}", path.display());
+            checked += 1;
+        }
+        crate::nam::set_unit(before);
+        assert!(checked > 0);
+    }
 
     /// The real presets, made for another unit through the `.hlx`: the larger Stomp XL takes all of them, and a Helix
     /// takes them with the usual adjustments (a report, never a failure for a preset that fits).

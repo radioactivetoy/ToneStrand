@@ -64,7 +64,10 @@ pub(super) fn scan_full_backup(folder: &Path, setlists: &[String]) -> (Vec<FullP
         for f in files.into_iter().filter(|f| f.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset"))) {
             let file = f.file_name().and_then(|s| s.to_str()).unwrap_or("").to_owned();
             match parse_backup_name(&file) {
-                (Some(slot), name, _, _) => presets.push(FullPreset { setlist, slot, name, path: f, take: true }),
+                (Some(slot), parsed, _, _) => {
+                    let name = crate::files::read_name_sidecar(&f).unwrap_or(parsed);
+                    presets.push(FullPreset { setlist, slot, name, path: f, take: true });
+                }
                 _ => problems.push(format!("{dname}/{file}: the file name doesn't start with a slot like 01A")),
             }
         }

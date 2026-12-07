@@ -53,6 +53,93 @@ pub struct ToneLib {
     pub view: usize,
     pane: FolderPane,
     confirm_delete: Option<Vec<PathBuf>>,
+    /// A look at the folder is running in the background (the list shown is the one from before).
+    pub scanning: bool,
+    scans: Scans,
+}
+
+/// What a look at the library folder found.
+struct ScanDone {
+    gen: u64,
+    root: PathBuf,
+    folders: Vec<String>,
+    entries: Vec<Entry>,
+}
+
+/// The background looks at the folder: each one asked for gets a number; only the newest one's result is taken.
+struct Scans {
+    gen: u64,
+    tx: std::sync::mpsc::Sender<ScanDone>,
+    rx: std::sync::mpsc::Receiver<ScanDone>,
+}
+
+impl Default for Scans {
+    fn default() -> Scans {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Scans { gen: 0, tx, rx }
+    }
+}
+
+impl Scans {
+    fn begin(&mut self) -> u64 {
+        self.gen += 1;
+        self.gen
+    }
+
+    /// The finished look that is still the newest one asked for (older results are dropped).
+    fn take_current(&mut self) -> Option<ScanDone> {
+        let mut found = None;
+        while let Ok(done) = self.rx.try_recv() {
+            if done.gen == self.gen {
+                found = Some(done);
+            }
+        }
+        found
+    }
+}
+
+/// Read the library folder: its sub-folders and every IR and capture in them, sorted.
+fn read_library(root: &Path, opts: crate::nam::Options) -> (Vec<String>, Vec<Entry>) {
+    let _ = std::fs::create_dir_all(root);
+    let found_folders = folders::scan(root, &[], 4);
+    let mut dirs = vec![root.to_path_buf()];
+    dirs.extend(found_folders.iter().map(|f| root.join(f)));
+    let mut entries = Vec::new();
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+        let ext = |p: &Path| p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let nams: Vec<&PathBuf> = files.iter().filter(|p| ext(p) == "nam").collect();
+        let paired: Vec<PathBuf> = nams.iter().map(|n| converted_path(n)).collect();
+        for p in &files {
+            let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_owned();
+            let folder = folders::folder_of(root, p);
+            match ext(p).as_str() {
+                "nam" => {
+                    let c = converted_path(p);
+                    let problem = nam_problem(p, opts);
+                    entries.push(Entry { kind: Kind::Nam, path: p.clone(), name, folder, converted: c.is_file().then_some(c), problem });
+                }
+                "wav" if !paired.contains(p) => {
+                    let nam_wav = std::fs::read(p)
+                        .ok()
+                        .and_then(|b| crate::irs::wav_to_audio(&b).ok())
+                        .is_some_and(|(a, _)| crate::irs::is_nam_capture(&a));
+                    entries.push(Entry {
+                        kind: if nam_wav { Kind::NamWav } else { Kind::Ir },
+                        path: p.clone(),
+                        name,
+                        folder,
+                        converted: None,
+                        problem: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    entries.sort_by_key(|e| (e.folder.to_lowercase(), e.name.to_lowercase()));
+    (found_folders, entries)
 }
 
 /// The converted file a capture gets: "<name> NAM.wav" beside it (as the converter writes).
@@ -108,53 +195,39 @@ impl ToneLib {
         }
     }
 
+    /// Read the folder again here and now (pictures, and where nothing else is going on). The window uses `start_scan`.
     pub fn scan(&mut self, opts: crate::nam::Options) {
-        let _ = std::fs::create_dir_all(&self.root);
-        self.folders = folders::scan(&self.root, &[], 4);
-        let mut dirs = vec![self.root.clone()];
-        dirs.extend(self.folders.iter().map(|f| self.root.join(f)));
-        let mut entries = Vec::new();
-        for dir in dirs {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-            let files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
-            let ext = |p: &Path| p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            let nams: Vec<&PathBuf> = files.iter().filter(|p| ext(p) == "nam").collect();
-            let paired: Vec<PathBuf> = nams.iter().map(|n| converted_path(n)).collect();
-            for p in &files {
-                let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_owned();
-                let folder = folders::folder_of(&self.root, p);
-                match ext(p).as_str() {
-                    "nam" => {
-                        let c = converted_path(p);
-                        let problem = nam_problem(p, opts);
-                        entries.push(Entry {
-                            kind: Kind::Nam,
-                            path: p.clone(),
-                            name,
-                            folder,
-                            converted: c.is_file().then_some(c),
-                            problem,
-                        });
-                    }
-                    "wav" if !paired.contains(p) => {
-                        let nam_wav = std::fs::read(p)
-                            .ok()
-                            .and_then(|b| crate::irs::wav_to_audio(&b).ok())
-                            .is_some_and(|(a, _)| crate::irs::is_nam_capture(&a));
-                        entries.push(Entry {
-                            kind: if nam_wav { Kind::NamWav } else { Kind::Ir },
-                            path: p.clone(),
-                            name,
-                            folder,
-                            converted: None,
-                            problem: None,
-                        });
-                    }
-                    _ => {}
-                }
+        let (folders, entries) = read_library(&self.root, opts);
+        self.apply(folders, entries);
+        self.scans.begin();
+        self.scanning = false;
+    }
+
+    /// Read the folder again on another thread; the list shown stays until `poll_scan` takes the result. A result
+    /// for an older call is dropped.
+    pub fn start_scan(&mut self, opts: crate::nam::Options, ctx: &egui::Context) {
+        let (gen, root, tx, ctx) = (self.scans.begin(), self.root.clone(), self.scans.tx.clone(), ctx.clone());
+        self.scanning = true;
+        std::thread::spawn(move || {
+            let (folders, entries) = read_library(&root, opts);
+            let _ = tx.send(ScanDone { gen, root, folders, entries });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Start of each frame: take the look that finished, if it is the newest one asked for.
+    pub fn poll_scan(&mut self) {
+        if let Some(done) = self.scans.take_current() {
+            // A look at a folder that is no longer the library shows nothing.
+            if done.root == self.root {
+                self.apply(done.folders, done.entries);
+                self.scanning = false;
             }
         }
-        entries.sort_by_key(|e| (e.folder.to_lowercase(), e.name.to_lowercase()));
+    }
+
+    fn apply(&mut self, folders: Vec<String>, entries: Vec<Entry>) {
+        self.folders = folders;
         self.selected.retain(|p| entries.iter().any(|e| &e.path == p));
         self.entries = entries;
         if self.current.as_ref().is_some_and(|c| !c.is_empty() && !self.folders.contains(c)) {
@@ -162,18 +235,20 @@ impl ToneLib {
         }
     }
 
-    fn shown(&self) -> Vec<Entry> {
+    /// The entries to show now, as places in `entries`.
+    fn shown(&self) -> Vec<usize> {
         let q = self.search.trim().to_lowercase();
         self.entries
             .iter()
-            .filter(|e| self.current.as_ref().is_none_or(|c| &e.folder == c))
-            .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q) || e.folder.to_lowercase().contains(&q))
-            .filter(|e| match self.view {
+            .enumerate()
+            .filter(|(_, e)| self.current.as_ref().is_none_or(|c| &e.folder == c))
+            .filter(|(_, e)| q.is_empty() || e.name.to_lowercase().contains(&q) || e.folder.to_lowercase().contains(&q))
+            .filter(|(_, e)| match self.view {
                 1 => e.kind == Kind::Ir,
                 2 => e.kind != Kind::Ir,
                 _ => true,
             })
-            .cloned()
+            .map(|(i, _)| i)
             .collect()
     }
 
@@ -182,7 +257,7 @@ impl ToneLib {
         e.converted.clone().unwrap_or_else(|| e.path.clone())
     }
 
-    fn convert(&mut self, which: &[Entry], opts: crate::nam::Options) -> Vec<Action> {
+    fn convert(&mut self, which: &[Entry], opts: crate::nam::Options, ctx: &egui::Context) -> Vec<Action> {
         let mut ok = 0;
         let mut bad = Vec::new();
         for e in which.iter().filter(|e| e.kind == Kind::Nam) {
@@ -192,7 +267,7 @@ impl ToneLib {
                 Err(err) => bad.push(format!("{}: {err}", e.name)),
             }
         }
-        self.scan(opts);
+        self.start_scan(opts, ctx);
         let mut out = vec![Action::Note(bad.is_empty(), format!("Converted {ok} capture{}", if ok == 1 { "" } else { "s" }))];
         for b in bad {
             out.push(Action::Note(false, b));
@@ -215,8 +290,7 @@ impl ToneLib {
                     None => entries.len(),
                     Some(f) => entries.iter().filter(|e| e.folder == f).count(),
                 };
-                let fl = self.folders.clone();
-                let events = folders::pane(ui, &mut self.pane, &self.root, &fl, &mut self.current, &count, "Everything");
+                let events = folders::pane(ui, &mut self.pane, &self.root, &self.folders, &mut self.current, &count, "Everything");
                 for ev in events {
                     match ev {
                         FolderEvent::Dropped(files, to) => {
@@ -240,8 +314,15 @@ impl ToneLib {
             // Files.
             ui.vertical(|ui| {
                 let shown = self.shown();
-                let picked: Vec<Entry> = shown.iter().filter(|e| self.selected.contains(&e.path)).cloned().collect();
-                let unconverted: Vec<Entry> = shown.iter().filter(|e| e.kind == Kind::Nam && e.converted.is_none() && e.problem.is_none()).cloned().collect();
+                let picked: Vec<usize> = shown.iter().copied().filter(|&i| self.selected.contains(&self.entries[i].path)).collect();
+                let unconverted: Vec<usize> = shown
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        let e = &self.entries[i];
+                        e.kind == Kind::Nam && e.converted.is_none() && e.problem.is_none()
+                    })
+                    .collect();
                 ui.horizontal(|ui| {
                     let in_folder = |k: &dyn Fn(&Kind) -> bool| {
                         self.entries.iter().filter(|e| self.current.as_ref().is_none_or(|c| &e.folder == c) && k(&e.kind)).count()
@@ -263,19 +344,22 @@ impl ToneLib {
                     if ui.button("Import files...").on_hover_text("Copy .wav IRs and .nam captures into the selected folder").clicked() {
                         actions.push(Action::Import);
                     }
-                    let to_convert: Vec<Entry> = if picked.iter().any(|e| e.kind == Kind::Nam) { picked.iter().filter(|e| e.kind == Kind::Nam).cloned().collect() } else { unconverted.clone() };
-                    let label = if picked.iter().any(|e| e.kind == Kind::Nam) { format!("Convert selected ({})", to_convert.len()) } else { format!("Convert all not converted ({})", to_convert.len()) };
+                    let picked_nam = picked.iter().any(|&i| self.entries[i].kind == Kind::Nam);
+                    let to_convert: Vec<usize> =
+                        if picked_nam { picked.iter().copied().filter(|&i| self.entries[i].kind == Kind::Nam).collect() } else { unconverted };
+                    let label = if picked_nam { format!("Convert selected ({})", to_convert.len()) } else { format!("Convert all not converted ({})", to_convert.len()) };
                     if ui.add_enabled(!to_convert.is_empty(), egui::Button::new(label)).on_hover_text("Write the .wav each capture needs for the NAM A2 Lite block, beside it").clicked() {
-                        actions.extend(self.convert(&to_convert, opts));
+                        let which: Vec<Entry> = to_convert.iter().map(|&i| self.entries[i].clone()).collect();
+                        actions.extend(self.convert(&which, opts, ui.ctx()));
                     }
                     let send = ui.add_enabled(can_send && !picked.is_empty(), egui::Button::new(format!("⬆ Send selected to pedal ({})", picked.len())));
                     let send = send.on_disabled_hover_text(if can_send { "Select files first" } else { "Connect a pedal and read its IR list first (On the pedal)" });
                     if send.clicked() {
-                        actions.push(Action::SendToPedal(picked.iter().map(Self::send_path).collect()));
+                        actions.push(Action::SendToPedal(picked.iter().map(|&i| Self::send_path(&self.entries[i])).collect()));
                     }
                     if ui.add_enabled(!picked.is_empty(), egui::Button::new(RichText::new("Delete...").color(bad()))).clicked() {
-                        let mut files: Vec<PathBuf> = picked.iter().map(|e| e.path.clone()).collect();
-                        files.extend(picked.iter().filter_map(|e| e.converted.clone()));
+                        let mut files: Vec<PathBuf> = picked.iter().map(|&i| self.entries[i].path.clone()).collect();
+                        files.extend(picked.iter().filter_map(|&i| self.entries[i].converted.clone()));
                         self.confirm_delete = Some(files);
                     }
                     if !picked.is_empty() && ui.small_button("Clear selection").clicked() {
@@ -284,6 +368,9 @@ impl ToneLib {
                 });
                 ui.add_space(6.0);
                 if shown.is_empty() {
+                    if self.scanning {
+                        return;
+                    }
                     theme::card(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             ui.add_space(16.0);
@@ -296,7 +383,8 @@ impl ToneLib {
                 }
                 let multi = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
                 egui::ScrollArea::vertical().id_salt("tonelib").auto_shrink([false, false]).drag_to_scroll(!theme::carrying(ui.ctx())).show(ui, |ui| {
-                    for e in &shown {
+                    for &i in &shown {
+                        let e = &self.entries[i];
                         let on = self.selected.contains(&e.path);
                         let r = egui::Frame::new()
                             .fill(if on { accent().linear_multiply(0.18) } else { card_bg() })
@@ -346,16 +434,21 @@ impl ToneLib {
                                 self.selected.insert(e.path.clone());
                             }
                         }
+                        let mut convert_this = false;
                         theme::row_menu(&r, |ui| {
                             if !cfg!(target_os = "android") && ui.button("Show in Explorer").clicked() {
                                 folders::open_in_explorer(e.path.parent().unwrap_or(&self.root));
                                 ui.close_menu();
                             }
                             if e.kind == Kind::Nam && e.problem.is_none() && ui.button(if e.converted.is_some() { "Convert again" } else { "Convert" }).clicked() {
-                                actions.extend(self.convert(std::slice::from_ref(e), opts));
+                                convert_this = true;
                                 ui.close_menu();
                             }
                         });
+                        if convert_this {
+                            let one = e.clone();
+                            actions.extend(self.convert(&[one], opts, ui.ctx()));
+                        }
                         ui.add_space(3.0);
                     }
                     ui.add_space(4.0);
@@ -414,7 +507,7 @@ impl ToneLib {
             }
         }
         if rescan {
-            self.scan(opts);
+            self.start_scan(opts, ui.ctx());
         }
         actions
     }
@@ -429,6 +522,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn only_the_newest_look_is_taken() {
+        let done = |gen, root: &str| ScanDone { gen, root: PathBuf::from(root), folders: Vec::new(), entries: Vec::new() };
+        let mut s = Scans::default();
+        let first = s.begin();
+        let second = s.begin();
+        s.tx.send(done(first, "old")).unwrap();
+        assert!(s.take_current().is_none(), "a result for an older look is dropped");
+        s.tx.send(done(second, "new")).unwrap();
+        s.tx.send(done(first, "old")).unwrap();
+        assert_eq!(s.take_current().expect("the newest result").root, PathBuf::from("new"));
+        assert!(s.take_current().is_none(), "taken once");
+    }
+
+    #[test]
+    fn a_background_look_finds_what_a_direct_one_finds() {
+        let d = scratch("bg");
+        std::fs::create_dir_all(d.join("Amps")).unwrap();
+        std::fs::write(d.join("b.wav"), b"not audio").unwrap();
+        std::fs::write(d.join("Amps").join("a.nam"), b"not a capture").unwrap();
+        let opts = crate::nam::Options::default();
+        let mut direct = ToneLib::new(d.clone());
+        direct.scan(opts);
+        let mut bg = ToneLib::new(d.clone());
+        bg.start_scan(opts, &egui::Context::default());
+        assert!(bg.scanning && bg.entries.is_empty(), "the old list stays until the result is taken");
+        for _ in 0..200 {
+            bg.poll_scan();
+            if !bg.scanning {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!bg.scanning);
+        let names = |l: &ToneLib| l.entries.iter().map(|e| (e.folder.clone(), e.name.clone())).collect::<Vec<_>>();
+        assert_eq!(names(&bg), names(&direct));
+        assert_eq!(bg.folders, direct.folders);
+        assert_eq!(bg.entries.len(), 2);
+        // The entries to show are places in the list, in order, and follow the search.
+        bg.search = "b".into();
+        assert_eq!(bg.shown().iter().map(|&i| bg.entries[i].name.as_str()).collect::<Vec<_>>(), ["b"]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -231,8 +231,8 @@ pub fn compare(dev: &[DevCmd], hlx: &[HlxCmd], slots: &[CmdSlot]) -> Vec<String>
 }
 
 /// The HX Stomp's Command Center triggers in the order of the pedal document's slots (the only layout read so far).
-pub fn unit_slots() -> Vec<CmdSlot> {
-    cmdslots::unit_slots()
+pub fn unit_slots(device: i64) -> Vec<CmdSlot> {
+    cmdslots::unit_slots(device)
 }
 
 /// "42B" (a slot label) to the slot's index.
@@ -257,7 +257,7 @@ mod tests {
     use serde_json::json;
 
     fn slots() -> Vec<CmdSlot> {
-        unit_slots()
+        unit_slots(2162694)
     }
 
     #[test]

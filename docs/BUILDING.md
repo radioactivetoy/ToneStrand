@@ -41,7 +41,10 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
   MSVC toolchain (`x86_64-pc-windows-msvc`) `shlwapi` is available, so remove the `webbrowser`
   line under `[patch.crates-io]` in `Cargo.toml` and delete this folder; then build once with
   the MSVC toolchain and check that a link in the window still opens. Keep it for GNU builds.
-- `vendor/autocfg`: a copy of the upstream crate, kept so offline builds resolve.
+- `vendor/autocfg`: upstream autocfg 1.1.0 with one change in `src/lib.rs`: its check of the scratch folder no longer
+  refuses a folder Windows reports as read-only (OneDrive does that for synced folders, which broke builds there).
+  Elsewhere the upstream crate works: without the `[patch.crates-io]` line `cargo check` builds (checked 2026-12-07; the lock
+  moves to autocfg 1.5.1).
 
 If you prefer the upstream crates, remove the `[patch.crates-io]` section and the `vendor/`
 folder.
@@ -65,8 +68,7 @@ cargo fmt --check   # run `cargo fmt` to fix
 Over 300 tests (two crates, `cargo test --workspace`): the session against a fake pedal (`fakepedal.rs`: handshake order, refusals,
 Ignored on purpose: `cargo test -- --ignored recycles_to_the_bin` moves a scratch file into the real Windows Recycle Bin.
 timeouts, chunked writes, half-finished transfers, pings), the MessagePack codec, the pedal document round trip, `.hlx` editing,
-snapshots and controllers, unit conversion, IR/NAM conversion (byte-for-byte against the NAM
-A2 Lite project's own converter, using `tests/data/`), icons, catalog value formatting.
+snapshots and controllers, unit conversion, IR/NAM conversion, icons, catalog value formatting.
 Some tests read HX Edit's files when present and skip themselves otherwise; the built-in effects list tests always run.
 
 ## Checking the UI without a person

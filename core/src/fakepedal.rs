@@ -463,7 +463,15 @@ fn scratch_dir(tag: &str) -> std::path::PathBuf {
 
 /// The documents kept in a backup folder.
 fn kept(dir: &std::path::Path) -> Vec<Vec<u8>> {
-    std::fs::read_dir(dir).map(|rd| rd.flatten().filter_map(|e| std::fs::read(e.path()).ok()).collect()).unwrap_or_default()
+    // The backups themselves, not the `.name` files kept beside them.
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "hxpreset"))
+                .filter_map(|e| std::fs::read(e.path()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn quiet(_: Event) {}

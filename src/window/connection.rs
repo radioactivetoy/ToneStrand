@@ -407,7 +407,7 @@ impl App {
                         .set_file_name(&default)
                         .add_filter("Pedal preset", &["hxpreset"])
                         .save_file();
-                    self.start_pick(id, picks::Pick::SavePedalPreset(blob));
+                    self.start_pick(id, picks::Pick::SavePedalPreset(blob, name));
                     return;
                 }
                 match DevicePreset::parse(&blob) {

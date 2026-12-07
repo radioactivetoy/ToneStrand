@@ -1,0 +1,5 @@
+# Android 15+ devices need native libraries aligned to 16 KB pages. NDK r27 (the one used here) links with 4 KB
+# alignment unless told otherwise; r28 and later default to 16 KB.
+# The flag is kept as a guard: the library built with and without it had 16 KB alignment (2026-12-07), as the Rust target already asks for it.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]

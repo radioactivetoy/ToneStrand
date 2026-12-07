@@ -18,7 +18,17 @@ impl App {
             self.tones = crate::tonelib::ToneLib::new(dir);
         }
         let opts = self.nam_opts();
-        self.tones.scan(opts);
+        self.start_tones_scan(opts);
+    }
+
+    /// Look at the IR and NAM folder: in the background, or here and now for a picture (`--screenshot`).
+    pub(super) fn start_tones_scan(&mut self, opts: crate::nam::Options) {
+        if self.screenshot.is_some() {
+            self.tones.scan(opts);
+        } else {
+            let ctx = self.scan.ctx.clone();
+            self.tones.start_scan(opts, &ctx);
+        }
     }
 
     /// Where a slot or IR is kept before the pedal writes over it (sent with each write).

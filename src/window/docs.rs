@@ -26,7 +26,8 @@ impl App {
             DocKind::Hlx { json } => (hlx::name(json), String::new()),
             _ => {
                 // Files saved from the pedal start with the slot label; drop it for the name.
-                let name = backups::strip_slot_label(&stem).to_owned();
+                // The name kept next to the file (when there is one) is exact; the file name is not.
+                let name = crate::files::read_name_sidecar(path).unwrap_or_else(|| backups::strip_slot_label(&stem).to_owned());
                 (stem.clone(), name)
             }
         };
@@ -108,6 +109,9 @@ impl App {
         };
         match crate::files::write_atomic(&path, &bytes) {
             Ok(_) => {
+                if ext == "hxpreset" && !doc.name.is_empty() {
+                    let _ = crate::files::write_name_sidecar(&path, &doc.name);
+                }
                 doc.path = Some(path.clone());
                 doc.dirty = false;
                 doc.example = false;
