@@ -6,6 +6,7 @@ use super::*;
 impl App {
     pub(in crate::window) fn on_event(&mut self, e: Event) {
         match e {
+            Event::ProductId(pid) => self.product_id = Some(pid),
             Event::Connected(name) => self.on_connected(name),
             Event::Failed(why) => self.on_failed(why),
             Event::Disconnected(why) => self.on_disconnected(why),
@@ -55,8 +56,12 @@ impl App {
         self.connecting = false;
         self.busy = None;
         self.note(LogLevel::Good, format!("Connected to {name}"));
-        // The connected pedal decides the unit.
-        if let Some(u) = crate::snapshots::unit_for_product(&name) {
+        // The connected pedal decides the unit: by its USB id first, as a Helix LT calls itself just "HELIX".
+        let pid = self.product_id;
+        self.ask_helix = crate::snapshots::helix_model_unknown(pid, &name);
+        let by_name = || crate::snapshots::unit_for_product(&name);
+        let chosen = self.settings.helix_model.filter(|_| self.ask_helix);
+        if let Some(u) = chosen.or_else(|| pid.and_then(crate::snapshots::unit_for_pid)).or_else(by_name) {
             if u != self.unit {
                 self.note(LogLevel::Info, format!("Detected {}", crate::units::unit_name(u)));
                 self.set_unit(u);
@@ -71,6 +76,7 @@ impl App {
     }
 
     fn on_failed(&mut self, why: String) {
+        self.product_id = None;
         self.connecting = false;
         self.busy = None;
         self.link = None;
@@ -99,6 +105,8 @@ impl App {
         self.busy = None;
         self.link = None;
         self.connected = None;
+        self.product_id = None;
+        self.ask_helix = false;
         self.presets.clear();
         self.setlists.clear();
         self.irs = None;

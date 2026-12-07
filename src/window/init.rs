@@ -197,6 +197,8 @@ impl App {
             errors_unseen: 0,
             show_shortcuts: false,
             unit_notice: None,
+            product_id: None,
+            ask_helix: false,
             slot_drop: None,
             last_live_send: None,
             sent_knobs: Default::default(),

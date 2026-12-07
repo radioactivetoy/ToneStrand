@@ -257,7 +257,21 @@ impl App {
                         }
                         let mut pick = None;
                         let locked = self.connected.is_some();
-                        if locked {
+                        if locked && self.ask_helix {
+                            egui::ComboBox::from_id_salt("app-helix")
+                                .selected_text(RichText::new(crate::units::unit_name(self.unit)).strong())
+                                .show_ui(ui, |ui| {
+                                    for (d, n) in crate::snapshots::UNITS.into_iter().filter(|(_, n)| n.starts_with("Helix")) {
+                                        if ui.selectable_label(d == self.unit, n).clicked() && d != self.unit {
+                                            pick = Some(d);
+                                            self.settings.helix_model = Some(d);
+                                            self.settings.save();
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text("This pedal only calls itself \"HELIX\": pick which one it is");
+                        } else if locked {
                             // Connected: the pedal decides, so plain text, not a greyed-out menu.
                             ui.label(RichText::new(crate::units::unit_name(self.unit)).strong())
                                 .on_hover_text("Detected from the connected pedal");

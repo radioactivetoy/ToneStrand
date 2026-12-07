@@ -247,6 +247,8 @@ pub enum Purpose {
 }
 
 pub enum Event {
+    /// The pedal's USB product id, sent just before `Connected`.
+    ProductId(u16),
     Connected(String),
     Failed(String),
     Disconnected(String),

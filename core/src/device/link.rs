@@ -59,6 +59,9 @@ pub fn connect(target: Target, repaint: impl Fn() + Send + 'static) -> Link {
             Ok(s) => s,
             Err(e) => return send(Event::Failed(e.to_string())),
         };
+        if let Some(pid) = s.product_id() {
+            send(Event::ProductId(pid));
+        }
         send(Event::Connected(s.describe()));
         run(&mut s, &cmd_rx, &send);
     });

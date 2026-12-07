@@ -51,6 +51,26 @@ pub const UNITS: [(i64, &str); 6] = [
     (2162690, "Helix Rack"),
 ];
 
+/// The device number for a pedal's USB product id (Line 6's vendor id), as the Linux kernel's `sound/usb/format.c`
+/// lists them: the Helixes have one id for old firmware and one from 2.82. The HX Effects' is not listed there.
+pub fn unit_for_pid(pid: u16) -> Option<i64> {
+    match pid {
+        0x4241 | 0x4248 => Some(2162689), // Helix Floor
+        0x4242 | 0x4249 => Some(2162690), // Helix Rack
+        0x4244 | 0x424a => Some(2162692), // Helix LT
+        0x4246 => Some(2162694),          // HX Stomp
+        0x4253 => Some(2162699),          // HX Stomp XL
+        _ => None,
+    }
+}
+
+/// Whether neither the id nor the name says which Helix this is: the name is only "HELIX".
+pub fn helix_model_unknown(pid: Option<u16>, product: &str) -> bool {
+    let lower = product.to_ascii_lowercase();
+    let name = lower.split(" via ").next().unwrap_or(&lower);
+    pid.and_then(unit_for_pid).is_none() && unit_for_product(product) == Some(2162689) && !name.contains("floor")
+}
+
 /// The device number for a pedal's USB product name ("HX Stomp", "HELIX LT"...).
 pub fn unit_for_product(product: &str) -> Option<i64> {
     // "HX Stomp (USB)" or "Helix LT via Stage box": only the pedal's own name counts, not the
@@ -781,5 +801,25 @@ mod unit_tests {
         assert!(hlx::remove_split(&mut doc, "dsp0", 8));
         assert!(hlx::split_of(&doc, "dsp0").is_none());
         assert!(hlx::blocks(&doc).iter().all(|b| b.path == 0));
+    }
+}
+
+#[cfg(test)]
+mod pid_tests {
+    use super::*;
+
+    #[test]
+    fn the_product_id_tells_the_helixes_apart() {
+        for (pid, device) in [(0x4241, 2162689), (0x4248, 2162689), (0x4244, 2162692), (0x424a, 2162692), (0x4249, 2162690)] {
+            assert_eq!(unit_for_pid(pid), Some(device), "{pid:#x}");
+        }
+        assert_eq!(unit_for_pid(0x4246), Some(2162694));
+        assert_eq!(unit_for_pid(0x4247), None, "a POD Go is not one of them");
+        // Only a bare "HELIX" with an id nobody knows is left to the person.
+        assert!(helix_model_unknown(None, "HELIX (USB)"));
+        assert!(helix_model_unknown(Some(0x9999), "HELIX via Floor box"), "the box's name does not count");
+        assert!(!helix_model_unknown(Some(0x424a), "HELIX (USB)"));
+        assert!(!helix_model_unknown(None, "Helix LT (USB)"));
+        assert!(!helix_model_unknown(None, "HX Stomp (USB)"));
     }
 }

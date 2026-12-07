@@ -461,3 +461,12 @@ fn a_new_name_for_the_loaded_slot_renames_the_live_tab() {
     assert_eq!(app.docs[0].name, "New");
     assert!(app.docs[0].title.ends_with(" New") && !app.docs[0].dirty);
 }
+
+#[test]
+fn the_product_id_is_remembered_for_the_connection_only() {
+    let mut app = app();
+    app.on_event(Event::ProductId(0x424a));
+    assert_eq!(app.product_id, Some(0x424a));
+    app.on_event(Event::Disconnected("gone".into()));
+    assert!(app.product_id.is_none() && !app.ask_helix);
+}

@@ -53,6 +53,11 @@ impl Session {
         Ok(s)
     }
 
+    /// The connected pedal's USB product id, when the link knows it.
+    pub fn product_id(&self) -> Option<u16> {
+        self.wire.product_id()
+    }
+
     pub fn describe(&self) -> String {
         self.wire.describe()
     }

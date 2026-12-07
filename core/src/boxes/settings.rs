@@ -15,6 +15,8 @@ pub struct Settings {
     pub hx_edit: Option<String>,
     /// The unit picked when no pedal is connected (its device number).
     pub unit: Option<i64>,
+    /// Which Helix a pedal that only calls itself "HELIX" is, as the person chose it.
+    pub helix_model: Option<i64>,
     /// Ask before writing to or clearing a slot on the pedal.
     pub confirm_pedal: bool,
     /// Ask before deleting a preset file from the library.
@@ -93,6 +95,7 @@ impl Default for Settings {
             library: None,
             hx_edit: None,
             unit: None,
+            helix_model: None,
             confirm_pedal: true,
             confirm_delete: true,
             backup_by_age: false,

@@ -120,6 +120,10 @@ pub struct App {
     pub(super) show_shortcuts: bool,
     /// A unit connected for the first time: shows what has been checked on it.
     pub(super) unit_notice: Option<i64>,
+    /// The connected pedal's USB product id.
+    pub(super) product_id: Option<u16>,
+    /// The connected pedal does not say which Helix it is: the person picks.
+    pub(super) ask_helix: bool,
     /// A preset dropped on another slot, waiting for "copy, swap or move" (from, to).
     pub(super) slot_drop: Option<(usize, usize)>,
     /// When a live change was last sent to the pedal (shows "sent" for a moment).

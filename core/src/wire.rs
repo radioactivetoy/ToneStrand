@@ -14,6 +14,10 @@ pub trait Wire: Send {
         Ok(())
     }
     fn describe(&self) -> String;
+    /// The pedal's USB product id, when the link knows it: it tells a Helix LT from a Floor, which the name does not.
+    fn product_id(&self) -> Option<u16> {
+        None
+    }
     /// A link that needs gentler pacing of large transfers (the ToneStrand Box relays USB over Wi-Fi).
     fn slow(&self) -> bool {
         false
@@ -56,6 +60,7 @@ pub fn list_usb_pedals() -> Vec<UsbPedal> {
 
 pub struct UsbWire {
     name: String,
+    pid: u16,
     _interface: nusb::Interface,
     out_q: nusb::transfer::Queue<Vec<u8>>,
     in_q: nusb::transfer::Queue<nusb::transfer::RequestBuffer>,
@@ -78,7 +83,7 @@ impl UsbWire {
         let out_q = interface.bulk_out_queue(EP_OUT);
         let mut in_q = interface.bulk_in_queue(EP_IN);
         in_q.submit(nusb::transfer::RequestBuffer::new(512));
-        Ok(UsbWire { name, _interface: interface, out_q, in_q })
+        Ok(UsbWire { name, pid, _interface: interface, out_q, in_q })
     }
 }
 
@@ -116,6 +121,10 @@ fn wait_until<F: std::future::Future>(f: F, deadline: Instant) -> Option<F::Outp
 }
 
 impl Wire for UsbWire {
+    fn product_id(&self) -> Option<u16> {
+        Some(self.pid)
+    }
+
     fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.out_q.submit(bytes.to_vec());
         if let Some(c) = wait_until(self.out_q.next_complete(), Instant::now() + Duration::from_secs(2)) {
@@ -148,6 +157,8 @@ impl Wire for UsbWire {
 
 pub struct BoxWire {
     name: String,
+    /// As the box's hello gives it.
+    pid: Option<u16>,
     ws: tungstenite::WebSocket<TcpStream>,
     last_sent: Instant,
 }
@@ -200,7 +211,8 @@ impl BoxWire {
             return Err("no pedal is plugged into the box".into());
         }
         let product = v.get("product").and_then(|p| p.as_str()).unwrap_or("Helix").trim().to_owned();
-        Ok(BoxWire { name: format!("{product} via {label}"), ws, last_sent: Instant::now() })
+        let pid = v.get("pid").and_then(|p| p.as_u64()).and_then(|p| u16::try_from(p).ok());
+        Ok(BoxWire { name: format!("{product} via {label}"), pid, ws, last_sent: Instant::now() })
     }
 }
 
@@ -230,6 +242,10 @@ pub fn explain_box_error(code: &str) -> String {
 }
 
 impl Wire for BoxWire {
+    fn product_id(&self) -> Option<u16> {
+        self.pid
+    }
+
     fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.last_sent = Instant::now();
         self.ws.send(tungstenite::Message::Binary(bytes.to_vec())).map_err(|e| format!("lost the box: {e}"))

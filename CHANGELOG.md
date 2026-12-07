@@ -9,6 +9,7 @@
 
 ### Changed
 
+- **A Helix LT or Rack is recognised by its USB number**, not only its name (an LT calls itself "HELIX" and was taken for a Floor). A Helix with a number not known can be picked while connected. Not tried on an LT or Rack.
 - **"Save on pedal" backs up what the slot holds first**, like other writes, and does not save if the backup can't be made.
 - **No second identical backup:** when a slot's newest automatic copy already holds the same preset (or IR) under the same name, no new file is made. New preset copies from a setlist other than the first say which one in their name (` sl2`).
 - **A new name on the live preset is sent to the pedal when you press Enter** (or leave the field); Escape cancels. Before, it waited for "Save on pedal" and could be lost when the tab was read from the pedal again.
