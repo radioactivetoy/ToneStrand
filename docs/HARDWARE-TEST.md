@@ -84,9 +84,9 @@ The code only moved, so these are quick checks that nothing came loose.
       is still there, unsaved; then "Save on pedal" keeps both. Escape cancels a typed name
 - [ ] "Rename..." in the pedal list on the loaded preset: the live tab's name follows
 
-## 8. Save on pedal backups and clearing out old copies (open)
+## 8. Save on pedal backups and clearing out old copies (main check passed 2026-12-07, HX Stomp)
 
-- [ ] Live tab: change a knob and a block, don't save, then "Save on pedal": the changes are kept on the unit, and
+- [x] Live tab: change a knob and a block, don't save, then "Save on pedal": the changes are kept on the unit, and
       Activity names a backup file in `Pedal backups` holding what the slot stored before
 - [ ] Restore that file into the slot: the preset as it was before the save comes back
 - [ ] "Save on pedal" twice without other changes in between: the second note says "already kept" when the slot's
