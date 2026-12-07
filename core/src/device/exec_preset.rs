@@ -44,7 +44,11 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last: &mut Loade
             }
             send(Event::Done(format!("Renamed to \"{name}\"")));
         }
-        Cmd::Clear { setlist: sl, index } => {
+        Cmd::Clear { setlist: sl, index, backup } => {
+            send(Event::Busy("Backing up the slot...".into()));
+            if let Some(note) = backup_slot(s, &backup, sl, index)? {
+                send(Event::Info(note));
+            }
             s.clear_slot(sl, index).map_err(|e| e.to_string())?;
             let p = s.presets(sl).map_err(|e| e.to_string())?;
             send(Event::Presets(sl, p));

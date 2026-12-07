@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **"Clear slot" backs up the preset first**, like every other slot write, and leaves the slot alone if the backup can't be made.
+
 ## 1.0.0-beta.23 - 2026-12-07
 
 ### Added

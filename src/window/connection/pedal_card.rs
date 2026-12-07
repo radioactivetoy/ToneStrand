@@ -167,8 +167,12 @@ impl App {
                             ui.separator();
                             if ui.button(RichText::new("Clear slot").color(bad())).clicked() {
                                 self.confirm = Some((
-                                    format!("Clear {} \"{}\"? This empties the slot on the pedal.", slot_label(i), name),
-                                    Cmd::Clear { setlist: sl, index: i as i64 },
+                                    format!(
+                                        "Clear {} \"{}\"? This empties the slot on the pedal. The preset is backed up first.",
+                                        slot_label(i),
+                                        name
+                                    ),
+                                    Cmd::Clear { setlist: sl, index: i as i64, backup: self.backup_dir() },
                                 ));
                                 ui.close_menu();
                             }

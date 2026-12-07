@@ -83,7 +83,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   whole-pedal backup, after a list of what it holds.
 - **Backups**: the **Backups** menu of the pedal's preset list has "Back up this setlist..." and "Back up the whole
   pedal..." (every setlist and all User IRs). Writing to a preset slot ("Save on pedal" included) or replacing or
-  removing an IR backs up what was there first ("Clear slot" in the pedal list does not). Of those automatic copies, ToneStrand keeps the newest 10 of each slot
+  removing an IR backs up what was there first. Of those automatic copies, ToneStrand keeps the newest 10 of each slot
   or those of the last 30 days (Settings, Pedal); older ones go to the Recycle Bin on Windows and are deleted for good
   on Android and macOS. Backups you start yourself are never deleted.
   A backed-up preset is a `.hxpreset` file with a small `X.hxpreset.name` beside it that holds the exact preset name:

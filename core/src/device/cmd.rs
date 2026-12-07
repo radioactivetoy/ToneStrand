@@ -41,6 +41,8 @@ pub enum Cmd {
     Clear {
         setlist: i64,
         index: i64,
+        /// Where what the slot holds is kept first.
+        backup: PathBuf,
     },
     /// Save the loaded preset into its slot. `backup`: the folder the slot's stored preset is kept in first.
     SaveCurrent {

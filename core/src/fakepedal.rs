@@ -841,6 +841,32 @@ fn save_on_pedal_does_nothing_when_no_backup_can_be_made() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn clearing_a_slot_keeps_its_preset_first() {
+    use crate::device::Cmd;
+    let old = tagged_document("OLD");
+    let dir = scratch_dir("clear-slot");
+    let (mut s, shared) = holding_slot(old.clone());
+    let events = run_one(&mut s, Cmd::Clear { setlist: 0, index: 2, backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("was kept in"))));
+    assert_eq!(kept(&dir), vec![old]);
+    let ops: Vec<i64> = shared.lock().unwrap().requests.iter().map(|(o, _)| *o).collect();
+    let fetched = ops.iter().position(|o| *o == op::FETCH_PRESET).expect("the slot was read");
+    let cleared = ops.iter().position(|o| *o == op::CLEAR_SLOT).expect("cleared");
+    assert!(fetched < cleared);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // No folder to keep it in: the slot is left as it is.
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocked = dir.join("Pedal backups");
+    std::fs::write(&blocked, b"in the way").unwrap();
+    let (mut s, shared) = holding_slot(tagged_document("OLD"));
+    let events = run_one(&mut s, Cmd::Clear { setlist: 0, index: 2, backup: blocked });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was written"))));
+    assert!(!shared.lock().unwrap().requests.iter().any(|(o, _)| *o == op::CLEAR_SLOT), "not cleared");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn writes_made(shared: &Arc<Mutex<Shared>>) -> usize {
     shared.lock().unwrap().requests.iter().filter(|(o, _)| [op::WRITE_SLOT_NAMED, op::BEGIN].contains(o)).count()
 }
