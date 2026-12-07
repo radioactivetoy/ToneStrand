@@ -1,0 +1,340 @@
+//! What the pedal thread says: one method per event that needs more than a line.
+
+use super::link::{reconnect_delay, RECONNECT_TRIES};
+use super::*;
+
+impl App {
+    pub(in crate::window) fn on_event(&mut self, e: Event) {
+        match e {
+            Event::Connected(name) => self.on_connected(name),
+            Event::Failed(why) => self.on_failed(why),
+            Event::Disconnected(why) => self.on_disconnected(why),
+            Event::Busy(m) => self.busy = Some(m),
+            Event::Info(m) => self.note(LogLevel::Info, m),
+            Event::Refused { code, action } => self.on_refused(code, action),
+            Event::EditFailed => self.refresh.failed(),
+            Event::Error(m) => {
+                self.busy = None;
+                self.note(LogLevel::Bad, m);
+            }
+            Event::Done(m) => {
+                self.busy = None;
+                self.note(LogLevel::Good, m);
+            }
+            Event::TestStep { name, ok, detail } => self.tests.log.push((name, ok, detail)),
+            Event::TestDone { failures } => {
+                self.tests.running = false;
+                self.tests.done = Some(failures);
+            }
+            Event::Irs(list) => self.on_irs(list),
+            Event::IrKinds(kinds) => self.on_ir_kinds(kinds),
+            Event::Setlists(s) => self.setlists = s,
+            Event::Presets(sl, p) => {
+                self.setlist = sl;
+                self.presets = p;
+            }
+            Event::Current(sl, idx, name) => self.current = Some((sl, idx, name)),
+            Event::ParamChanged(block, cab, index, value) => self.on_param_changed(block, cab, index, value),
+            Event::SnapshotPicked(i) => self.on_snapshot_picked(i),
+            Event::TempoChanged(bpm) => self.on_tempo_changed(bpm),
+            Event::BlockSelected(block) => self.on_block_selected(block),
+            Event::BlockEnabled(block, on) => self.on_block_enabled(block, on),
+            Event::Document { setlist, index, live, purpose, blob } => self.on_document(setlist, index, live, purpose, blob),
+        }
+    }
+
+    fn on_connected(&mut self, name: String) {
+        self.reconnect = None;
+        self.last_error = None;
+        if !self.settings.hide_getting_started {
+            self.settings.hide_getting_started = true;
+            self.settings.save();
+        }
+        self.view = View::Editor;
+        self.connecting = false;
+        self.busy = None;
+        self.note(LogLevel::Good, format!("Connected to {name}"));
+        // The connected pedal decides the unit.
+        if let Some(u) = crate::snapshots::unit_for_product(&name) {
+            if u != self.unit {
+                self.note(LogLevel::Info, format!("Detected {}", crate::units::unit_name(u)));
+                self.set_unit(u);
+            }
+        }
+        self.connected = Some(name);
+        if !self.settings.units_seen.contains(&self.unit) && self.screenshot.is_none() {
+            self.settings.units_seen.push(self.unit);
+            self.settings.save();
+            self.unit_notice = Some(self.unit);
+        }
+    }
+
+    fn on_failed(&mut self, why: String) {
+        self.connecting = false;
+        self.busy = None;
+        self.link = None;
+        self.last_error = Some(why.clone());
+        match self.reconnect.as_mut().filter(|r| r.trying) {
+            Some(r) => {
+                r.trying = false;
+                r.tries += 1;
+                if r.tries >= RECONNECT_TRIES {
+                    self.reconnect = None;
+                    self.note(LogLevel::Bad, format!("Could not connect again: {why}. Gave up; connect by hand."));
+                } else {
+                    r.next = Instant::now() + reconnect_delay(r.tries);
+                    let (n, wait) = (r.tries, reconnect_delay(r.tries).as_secs());
+                    self.note(LogLevel::Info, format!("Could not connect again ({why}); try {} of {RECONNECT_TRIES} in {wait} s", n + 1));
+                }
+            }
+            None => {
+                self.reconnect = None;
+                self.note(LogLevel::Bad, format!("Could not connect: {why}"));
+            }
+        }
+    }
+
+    fn on_disconnected(&mut self, why: String) {
+        self.busy = None;
+        self.link = None;
+        self.connected = None;
+        self.presets.clear();
+        self.setlists.clear();
+        self.irs = None;
+        self.ir_sel.clear();
+        self.ir_kinds.clear();
+        self.current = None;
+        self.chosen = None;
+        // Whatever was waiting for an answer, or built for this pedal, must not outlive the link: it could be
+        // accepted after connecting another pedal.
+        self.confirm = None;
+        self.picker = None;
+        self.slot_drop = None;
+        self.ir_rename = None;
+        self.ir_plan = None;
+        self.restore = None;
+        self.restore_all = None;
+        self.tests.running = false;
+        self.refresh.reset();
+        for d in &mut self.docs {
+            if let DocKind::Device { origin, .. } = &mut d.kind {
+                if matches!(origin, Origin::Live { .. }) {
+                    *origin = Origin::File;
+                    d.title = format!("{} (offline)", d.title);
+                }
+            }
+        }
+        self.note(LogLevel::Info, why);
+        if self.settings.auto_reconnect && !self.user_disconnected {
+            if let Some(t) = self.last_target.clone() {
+                self.reconnect = Some(Reconnect::new(t));
+                self.note(LogLevel::Info, "It will try to connect again");
+            }
+        }
+    }
+
+    fn on_refused(&mut self, code: i64, action: device::RefusedAction) {
+        // The Error that follows keeps it in the Activity log and the status line.
+        let cat = self.catalog.clone();
+        let name = |n: i64| cat.as_ref().map(|c| c.model_name(n)).unwrap_or_else(|| format!("Model {n}"));
+        self.refusal = Some((device::refusal_message(code, &action, name), Instant::now()));
+    }
+
+    fn on_irs(&mut self, list: Vec<(i64, String)>) {
+        crate::nam::set_ir_names(&list);
+        // Slots not looked at yet (or holding something new) get sorted into IRs and NAM captures.
+        let unknown: Vec<(i64, String)> = list.iter().filter(|(s, n)| !self.ir_kinds.contains_key(&(*s, n.clone()))).cloned().collect();
+        self.ir_kinds.retain(|k, _| list.contains(k));
+        crate::nam::set_slot_kinds(self.ir_kinds.iter().map(|((s, _), n)| (*s, *n)).collect());
+        self.irs = Some(list);
+        if let Some(irs) = &self.irs {
+            keep_existing_irs(&mut self.ir_sel, irs);
+        }
+        if !unknown.is_empty() {
+            if let Some(l) = &self.link {
+                if l.tx.send(Cmd::IrKinds(unknown)).is_err() {
+                    self.link_dead = true;
+                }
+            }
+        }
+    }
+
+    fn on_ir_kinds(&mut self, kinds: Vec<(i64, String, bool)>) {
+        self.busy = None;
+        for (s, n, nam) in kinds {
+            self.ir_kinds.insert((s, n), nam);
+        }
+        crate::nam::set_slot_kinds(self.ir_kinds.iter().map(|((s, _), n)| (*s, *n)).collect());
+    }
+
+    fn on_param_changed(&mut self, block: i64, cab: i64, index: usize, value: crate::msgpack::Value) {
+        // A knob turned on the pedal. The pedal also says it for what this window sent a moment ago: that is
+        // skipped (the same knob and value), so that an older value doesn't pull a knob back while it is being
+        // dragged. Any other message is a knob turned on the unit and is shown.
+        let ours = self.sent_knobs.is_echo(Instant::now(), block, cab, index as i64, &value);
+        if !ours {
+            if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+                if let DocKind::Device { preset, .. } = &mut doc.kind {
+                    let (path, position) = (block.div_euclid(20), block.rem_euclid(20) as usize);
+                    if cab == 1 {
+                        preset.set_paired_value(path, position, index, value);
+                    } else {
+                        preset.set_value(path, position, index, value);
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_snapshot_picked(&mut self, i: usize) {
+        if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+            if let DocKind::Device { preset, .. } = &mut doc.kind {
+                preset.show_snapshot(i);
+            }
+        }
+    }
+
+    fn on_tempo_changed(&mut self, bpm: f64) {
+        // The window never sends a tempo to the pedal (the BPM box only edits the document), so a tempo message
+        // is always the unit's own and is always shown.
+        if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+            if let DocKind::Device { preset, .. } = &mut doc.kind {
+                preset.set_tempo(bpm);
+            }
+        }
+    }
+
+    fn on_block_selected(&mut self, block: i64) {
+        if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+            if let DocKind::Device { preset, .. } = &doc.kind {
+                if let Some(s) = preset.slots().iter().find(|s| s.wire_block() == block) {
+                    doc.selected = Some(s.global);
+                }
+            }
+        }
+    }
+
+    fn on_block_enabled(&mut self, block: i64, on: bool) {
+        // A footswitch on the pedal: show it in the live tab. Nothing goes back to the pedal, and it is not
+        // an edit (not undoable, the tab is not marked changed).
+        if let Some(doc) = self.docs.iter_mut().find(|d| matches!(d.kind, DocKind::Device { origin: Origin::Live { .. }, .. })) {
+            if let DocKind::Device { preset, .. } = &mut doc.kind {
+                preset.set_enabled(block.div_euclid(20), block.rem_euclid(20) as usize, on);
+            }
+        }
+    }
+
+    fn on_document(&mut self, setlist: i64, index: i64, live: bool, purpose: Purpose, blob: Option<Vec<u8>>) {
+        // Edits sent in a row each bring a copy of the loaded preset back; only the last one is current.
+        // An older copy would put the state from before the newest edit back on screen.
+        if live && purpose == Purpose::Edit && !self.refresh.arrived(std::time::Instant::now()) {
+            return;
+        }
+        self.busy = None;
+        let slot = index.max(0) as usize;
+        // The pedal's own name for it (sent just before) when it is for this slot; else the list's.
+        let name = match &self.current {
+            Some((sl, idx, n)) if *idx == index && *sl == setlist && !n.is_empty() => n.clone(),
+            _ => self.presets.get(slot).cloned().unwrap_or_default(),
+        };
+        let Some(blob) = blob else {
+            self.note(LogLevel::Info, format!("{} is empty", slot_label(slot)));
+            return;
+        };
+        if purpose == Purpose::SaveToFile {
+            let _ = std::fs::create_dir_all(&self.library_dir);
+            let default = format!("{} {}.hxpreset", slot_label(slot), device::sanitize(&name));
+            let id = crate::platform::FileDialog::new()
+                .set_directory(&self.library_dir)
+                .set_file_name(&default)
+                .add_filter("Pedal preset", &["hxpreset"])
+                .save_file();
+            self.start_pick(id, picks::Pick::SavePedalPreset(blob, name));
+            return;
+        }
+        match DevicePreset::parse(&blob) {
+            Ok(preset) => {
+                let origin = if live { Origin::Live { setlist, index } } else { Origin::Slot { setlist, index } };
+                let label = slot_label(slot);
+                let title = if live { format!("Live · {label} {name}") } else { format!("{label} {name}") };
+                // There is one live tab: it follows whatever the pedal is playing.
+                // A slot tab with changes you haven't saved is never replaced: the pedal's copy opens next to it.
+                let existing = if live {
+                    self.docs.iter().position(|d| d.is_live())
+                } else {
+                    self.docs.iter().position(|d| d.title == title && !d.dirty)
+                };
+                if let Some(i) = existing {
+                    if !live {
+                        self.docs[i].undo.clear();
+                        self.docs[i].redo.clear();
+                    }
+                    let keep = self.docs[i].selected.filter(|_| self.docs[i].name == name);
+                    self.docs[i].kind = DocKind::Device { preset, origin };
+                    self.docs[i].dirty = false;
+                    self.docs[i].title = title;
+                    self.docs[i].name = name;
+                    self.docs[i].selected = keep;
+                    if live && !self.docs[self.active.min(self.docs.len() - 1)].is_live() && self.view == View::Editor {
+                        // Do not pull the person away from another tab on a refresh.
+                    } else {
+                        self.active = i;
+                    }
+                } else {
+                    // The copies kept from an earlier link are out of date now: the live tab replaces them.
+                    // (One with changes is kept.)
+                    if live {
+                        while let Some(i) = self.docs.iter().position(|d| {
+                            !d.dirty
+                                && d.path.is_none()
+                                && d.title.ends_with(" (offline)")
+                                && matches!(d.kind, DocKind::Device { origin: Origin::File, .. })
+                        }) {
+                            self.close_tab(i);
+                        }
+                    }
+                    self.docs.push(Doc {
+                        id: next_doc_id(),
+                        title,
+                        name,
+                        path: None,
+                        kind: DocKind::Device { preset, origin },
+                        dirty: false,
+                        selected: None,
+                        example: false,
+                        undo: Vec::new(),
+                        redo: Vec::new(),
+                        last_edit: None,
+                        snap: None,
+                    });
+                    // A live tab that comes back (it was closed, or the link was made again) does not pull the
+                    // person off a tab with changes they have not saved.
+                    let elsewhere = self.docs.get(self.active).is_some_and(|d| !d.is_live() && d.dirty) && self.view == View::Editor;
+                    // Nor does it when the person closed it: only the first one of a connection takes the focus.
+                    let first = live && !std::mem::replace(&mut self.live_focused, true);
+                    if !live || (!elsewhere && first) {
+                        self.active = self.docs.len() - 1;
+                    }
+                }
+            }
+            Err(e) => self.note(LogLevel::Bad, e),
+        }
+    }
+}
+
+/// Drop the selected IR slots that are not in the new list.
+fn keep_existing_irs(sel: &mut std::collections::BTreeSet<i64>, list: &[(i64, String)]) {
+    sel.retain(|s| list.iter().any(|(slot, _)| slot == s));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_keeps_only_slots_that_still_exist() {
+        let mut sel: std::collections::BTreeSet<i64> = [1, 2, 9].into_iter().collect();
+        keep_existing_irs(&mut sel, &[(1, "A".into()), (2, "B".into()), (3, "C".into())]);
+        assert_eq!(sel.into_iter().collect::<Vec<_>>(), vec![1, 2]);
+    }
+}

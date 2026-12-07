@@ -85,7 +85,7 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 | Window layout, tabs, dialogs, saving | `window/mod.rs` |
 | The pinned effects list ("Pin" in the picker) | `window/pinned.rs`, `editors/mod.rs` (`picker_panel`, `can_pin`) |
 | Top bars, status bar, left panel | `window/bars.rs` |
-| Connecting, pairing, device events | `window/connection.rs` |
+| Connecting, pairing, device events | `window/connection/` (`link.rs`: polling, connect, reconnect; `events.rs`: one method per device event; `devices.rs`: Connect card, pairing, moved box; `pedal_card.rs`, `slot_drop.rs`, `prompt.rs`) |
 | Library / IRs / Settings / Tests pages | `window/library_page.rs`, `window/irs.rs`, `window/settings.rs`, `window/tests_page.rs` |
 | Restore from a slot backup (`Pedal backups`), window-wide shortcuts, drag and drop | `window/backups.rs`, `window/mod.rs` (`shortcuts`, `drop_files`) |
 | Command-line tools | `cli/` (`mod.rs`: flag list, help, dispatch, shared helpers; `checks.rs`, `convert.rs`, `command_center.rs`, `connect.rs`, `write.rs`) |
