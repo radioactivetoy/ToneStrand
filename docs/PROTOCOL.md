@@ -137,7 +137,7 @@ Keys used in arguments: `107` setlist, `108` preset index, `109` name, `110` doc
 |---|---|---|
 | 0 | list setlists | — |
 | 1 | list presets | `{107, 101: 2}` |
-| 4 | fetch slot | `{107, 108, 101: 2}` → document bytes |
+| 4 | fetch slot | `{107, 108, 101: 2}` → document bytes; a zero-length binary for an empty slot, Nil for a cleared one (HX Stomp) |
 | 6 | rename preset | `{107, 108, 109}` |
 | 8 | write slot | `{107, 108, 109 name (16), 123: false, 124: false, 125: 0, 110: document as str16}` |
 | 16 | clear slot | `{107, 108}` |

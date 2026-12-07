@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **A cleared slot can be written again.** Since beta.21, writing or restoring into a slot that had been cleared stopped with "the pedal's answer ... was not a preset document"; the pedal's answer for such a slot now counts as empty.
 - **"Clear slot" backs up the preset first**, like every other slot write, and leaves the slot alone if the backup can't be made.
 
 ## 1.0.0-beta.23 - 2026-12-07

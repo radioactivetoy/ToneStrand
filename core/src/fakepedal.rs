@@ -761,8 +761,8 @@ fn an_empty_slot_is_empty_but_an_odd_reply_is_an_error() {
     // Zero-length binary: a slot with nothing in it.
     let (mut s, _) = open(|op, args| if op == op::FETCH_PRESET { Reply::Ok(Value::Bin(vec![], 0xc4)) } else { friendly(op, args) });
     assert_eq!(s.fetch_slot(0, 3).unwrap(), None);
-    // Anything else that isn't a preset document is not "empty".
-    let (mut s, _) = open(|op, args| if op == op::FETCH_PRESET { Reply::Ok(Value::Nil) } else { friendly(op, args) });
+    // Anything else that isn't a preset document (or Nil, a cleared slot) is not "empty".
+    let (mut s, _) = open(|op, args| if op == op::FETCH_PRESET { Reply::Ok(Value::int(1)) } else { friendly(op, args) });
     assert!(s.fetch_slot(0, 3).is_err());
     let (mut s, _) =
         open(|op, args| if op == op::FETCH_PRESET { Reply::Ok(Value::Bin(b"junk".to_vec(), 0xc4)) } else { friendly(op, args) });
@@ -779,7 +779,7 @@ fn an_odd_reply_while_backing_up_stops_the_write() {
     let dir = scratch_dir("odd-fetch");
     let (mut s, shared) = open(move |op, args| match op {
         op::READ_PRESET => Reply::Ok(Value::Bin(loaded.clone(), 0xc4)),
-        op::FETCH_PRESET => Reply::Ok(Value::Nil),
+        op::FETCH_PRESET => Reply::Ok(Value::int(1)),
         _ => friendly(op, args),
     });
     let events = run_one(&mut s, Cmd::WriteSlot { setlist: 0, index: 2, name: "A".into(), doc, backup: dir.clone() });
@@ -865,6 +865,16 @@ fn clearing_a_slot_keeps_its_preset_first() {
     assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was written"))));
     assert!(!shared.lock().unwrap().requests.iter().any(|(o, _)| *o == op::CLEAR_SLOT), "not cleared");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A cleared slot answers Nil: it is empty, so it can be written (a backup restored into it) with nothing to keep.
+#[test]
+fn a_cleared_slot_counts_as_empty() {
+    let (mut s, _) = open(|opcode, args| match opcode {
+        op::FETCH_PRESET => Reply::Ok(Value::Nil),
+        _ => friendly(opcode, args),
+    });
+    assert!(matches!(s.fetch_slot(0, 2), Ok(None)));
 }
 
 fn writes_made(shared: &Arc<Mutex<Shared>>) -> usize {

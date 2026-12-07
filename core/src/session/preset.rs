@@ -98,19 +98,24 @@ impl Session {
         Ok(bytes)
     }
 
-    /// Any slot's stored document, without loading it. None for an empty slot (the pedal answers
-    /// with a zero-length binary). Any other kind of reply is an error, not an empty slot: callers
-    /// back the slot up before writing, so a reply they can't understand must stop them.
+    /// Any slot's stored document, without loading it. None for an empty slot: the pedal answers with a
+    /// zero-length binary, or with Nil for a slot that was cleared (seen on an HX Stomp). Any other kind of
+    /// reply is an error, not an empty slot: callers back the slot up before writing, so a reply they can't
+    /// understand must stop them.
     pub fn fetch_slot(&mut self, setlist: i64, index: i64) -> Result<Option<Vec<u8>>> {
         self.open_browse();
         let (_, v) = self.request(
             op::FETCH_PRESET,
             Value::map(vec![(key::SETLIST, Value::int(setlist)), (key::PRESET_INDEX, Value::int(index)), (key::ARGS, Value::int(2))]),
         )?;
+        if matches!(v, Value::Nil) {
+            return Ok(None);
+        }
         let Some(bytes) = v.as_bin() else {
             return Err(SessionError::Protocol(format!(
-                "the pedal's answer for slot {} was not a preset document",
-                slot_label(index.max(0) as usize)
+                "the pedal's answer for slot {} was not a preset document: {}",
+                slot_label(index.max(0) as usize),
+                format!("{v:?}").chars().take(200).collect::<String>()
             )));
         };
         if bytes.is_empty() {
