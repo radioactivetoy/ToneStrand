@@ -318,6 +318,31 @@ fn make_room_for_lane_end(preset: &mut DevicePreset, live: bool, cmds: &mut Vec<
     }
 }
 
+/// Moves the effects that make room on the main lane, and the split and merge with them.
+fn open_room(preset: &mut DevicePreset, live: bool, cmds: &mut Vec<Cmd>, lanes: &Lanes, room: &shared::Room) {
+    for &(from, to) in &room.moves {
+        let (a, b) = (lanes.main[from], lanes.main[to]);
+        if live {
+            cmds.push(Cmd::MoveBlock { from: a.wire_block(), to: b.wire_block() });
+        }
+        preset.swap_slots(a.path, a.position, b.position);
+    }
+    if !lanes.show_lower || room.moves.is_empty() {
+        return;
+    }
+    let later = room.moves.first().is_some_and(|(from, to)| to > from);
+    let split = lanes.split_slot.map(|s| (s, lanes.split_col, false));
+    let merge = lanes.join_slot.filter(|s| preset.lanes_merge(s.path)).map(|s| (s, lanes.merge_col, true));
+    // The pedal refuses a split after its merge, even for a moment: the one in front of the move goes first.
+    let order = if later { [merge, split] } else { [split, merge] };
+    for (slot, col, is_merge) in order.into_iter().flatten() {
+        let new = room.marker(col).min(lanes.cols);
+        if new != col {
+            put_marker(preset, live, cmds, slot, lanes.attach_before(new), is_merge);
+        }
+    }
+}
+
 /// What one hit on a path's drawing does: a selection or picker now, or an entry in act for after the paths.
 fn on_hit(
     hit: chain::Hit,
@@ -382,11 +407,13 @@ fn on_hit(
             }
         }
         chain::Hit::GapAdd(col) | chain::Hit::GapSendReturn(col, _) => {
-            // The free place nearest the line that was clicked.
-            let (is_return, category, search) = shared::gap_request(&hit);
-            let free_at = shared::nearest_free(main.len(), col, is_return, |c| main[c].kind == Kind::Empty);
-            match free_at.map(|c| main[c]) {
-                Some(s) => {
+            // A place right where the line was clicked, moving effects along when both sides are taken.
+            let (category, search) = shared::gap_request(&hit);
+            match shared::room_at(main.len(), col, |c| main[c].kind == Kind::Empty) {
+                Some(room) => {
+                    open_room(preset, live, cmds, lanes, &room);
+                    *dirty |= !room.moves.is_empty();
+                    let s = main[room.col];
                     *selected = Some(s.global);
                     *picker = Some(PickerState {
                         block: s.wire_block(),
@@ -399,7 +426,7 @@ fn on_hit(
                         ..Default::default()
                     });
                 }
-                None => note(ui.ctx(), shared::no_free_place_note(is_return)),
+                None => note(ui.ctx(), shared::NO_FREE_PLACE),
             }
         }
         chain::Hit::Drop(from, to) => {

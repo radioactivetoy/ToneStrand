@@ -107,6 +107,7 @@ struct Actions {
     drop_extend: Option<HlxDrag>,
     move_marker: Option<(String, bool, i64)>,
     gap_split: Option<(String, i64, usize)>,
+    open_room: Option<(String, shared::Room)>,
 }
 
 /// What the hits of one path need to know about it.
@@ -278,21 +279,24 @@ fn on_hit(
             }
         }
         chain::Hit::GapAdd(col) | chain::Hit::GapSendReturn(col, _) => {
-            // The free place on the main lane nearest the line that was clicked.
-            let (is_return, category, search) = shared::gap_request(&hit);
-            let free_at = shared::nearest_free(main_cols.max(0) as usize, col, is_return, |c| index_at(0, c).is_none());
-            if let (Some(c), false) = (free_at, full) {
+            // A place right where the line was clicked, moving effects along when both sides are taken.
+            let (category, search) = shared::gap_request(&hit);
+            let room = shared::room_at(main_cols.max(0) as usize, col, |c| index_at(0, c).is_none());
+            if let (Some(room), false) = (room, full) {
                 *picker = Some(PickerState {
                     path: 0,
-                    position: c,
+                    position: room.col,
                     hlx_dsp: Some(dsp.clone()),
                     free: 100.0 - used,
                     category,
                     search,
                     ..Default::default()
                 });
+                if !room.moves.is_empty() {
+                    a.open_room = Some((dsp.clone(), room));
+                }
             } else {
-                note(ui.ctx(), shared::no_free_place_note(is_return));
+                note(ui.ctx(), shared::NO_FREE_PLACE);
             }
         }
         chain::Hit::Drop(from, to) => {
@@ -326,6 +330,30 @@ fn on_hit(
     }
 }
 
+/// Moves the effects that make room on the main lane, and the split and merge with them.
+fn make_room(json: &mut serde_json::Value, dsp: &str, room: &shared::Room, positions: i64) {
+    let split = hlx::split_of(json, dsp).map(|(_, sp, jp)| (sp, jp));
+    for &(from, to) in &room.moves {
+        let block =
+            hlx::blocks(json).into_iter().find(|b| b.dsp == dsp && b.path == 0 && b.position == from as i64 && b.key.starts_with("block"));
+        if let Some(b) = block {
+            hlx::move_to(json, &b, 0, to as i64);
+        }
+    }
+    if let Some((sp, jp)) = split {
+        let moved = |m: i64| room.marker(m.max(0) as usize) as i64;
+        // The one in front of the move goes first, so the split never passes the merge.
+        let later = room.moves.first().is_some_and(|(from, to)| to > from);
+        let order = if later { [(true, jp), (false, sp)] } else { [(false, sp), (true, jp)] };
+        for (merge, at) in order {
+            if moved(at) != at {
+                hlx::move_split_or_join(json, dsp, merge, moved(at), positions);
+            }
+        }
+    }
+    hlx::fit_lanes(json, dsp, positions);
+}
+
 /// Carries out what the paths asked for. Returns true when a block was removed.
 fn apply_actions(
     ui: &egui::Ui,
@@ -338,7 +366,7 @@ fn apply_actions(
 ) -> bool {
     let View { cat, unit, blocks, .. } = v;
     let cost_of = |i: usize| v.cost_of(i);
-    let Actions { toggle, menu_change, menu_remove, drop_to, extend_dsp, drop_extend, move_marker, gap_split } = a;
+    let Actions { toggle, menu_change, menu_remove, drop_to, extend_dsp, drop_extend, move_marker, gap_split, open_room } = a;
     if let Some(p) = picker.as_mut().filter(|p| p.hlx_dsp.is_some()) {
         p.fx_loops = Some(unit.fx_loops);
     }
@@ -365,6 +393,10 @@ fn apply_actions(
         let defaults = |m: &str| cat.and_then(|c| c.number_for_hlx(m, false).map(|n| c.default_values(n))).unwrap_or_default();
         hlx::add_split_at(json, &dsp, Some(at), &defaults);
         *selected = Some(40_000 + di);
+        *dirty = true;
+    }
+    if let Some((dsp, room)) = open_room {
+        make_room(json, &dsp, &room, unit.positions);
         *dirty = true;
     }
     if let Some((dsp, merge, pos)) = move_marker {
@@ -409,4 +441,19 @@ fn apply_actions(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+
+    #[test]
+    fn making_room_between_two_effects_keeps_their_order() {
+        let block = |pos: i64| serde_json::json!({"@model": format!("M{pos}"), "@position": pos, "@path": 0});
+        let mut json = serde_json::json!({"data": {"tone": {"dsp0": {"block0": block(0), "block1": block(1), "block2": block(2)}}}});
+        let room = shared::room_at(8, 1, |c| c > 2).unwrap();
+        make_room(&mut json, "dsp0", &room, 8);
+        let at = |key: &str| json["data"]["tone"]["dsp0"][key]["@position"].as_i64().unwrap();
+        assert_eq!((at("block0"), at("block1"), at("block2")), (0, 2, 3), "column {} is free", room.col);
+    }
 }

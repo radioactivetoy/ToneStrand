@@ -109,3 +109,12 @@ Result notes:
 - [ ] With a file tab in front, switch presets on the unit itself: the file tab stays in front
 - [x] Send `May Special.hlx` to a slot again, load it and switch between its three snapshots: no error, and the amp's
       Drive and Ch Vol change with the snapshot
+
+## 10. Add an effect between two (after beta.25)
+
+2026-12-10, HX Stomp: inserting between two effects works. Footswitch and snapshot settings of the moved effects, and
+the split path, were not checked separately.
+
+- [ ] Live tab: click the line between two effects, "Add an effect here", pick one: it lands between them, the later
+      effects move one place along (on the unit too), and their footswitches and snapshot settings go with them
+- [ ] The same on a split path, on a line inside the parallel part: the split and merge stay around the same effects

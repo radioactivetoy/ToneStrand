@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-beta.26 - 2026-12-10
+
+### Fixed
+
+- **"Add an effect here" adds it there.** With an effect on both sides of the line, the new one used to go to the nearest empty place, often at the end. Now the effects after the line move along to open a place (or the ones before move back, when there is none after), with the split and merge staying with them. Cancelling the effect list leaves the empty place where it was opened.
+
 ## 1.0.0-beta.25 - 2026-12-07
 
 ### Fixed

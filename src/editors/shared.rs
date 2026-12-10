@@ -98,28 +98,54 @@ pub(super) fn attach_for(main_positions: &[usize], col: usize, output: Option<us
 
 // ------------------------------------------------------------------- gaps ---
 
-/// The free column nearest the line that was clicked, for a block added from a gap menu: ties go to the later column. A
-/// return only goes at or after the clicked line (before it, it could land ahead of its own send).
-pub(super) fn nearest_free(cols: usize, clicked: usize, is_return: bool, is_free: impl Fn(usize) -> bool) -> Option<usize> {
-    (0..cols)
-        .filter(|c| is_free(*c) && (!is_return || *c >= clicked))
-        .min_by_key(|c| (*c as i64 - clicked as i64).abs() * 2 + if *c < clicked { 1 } else { 0 })
+/// A place opened on the main lane for a block added from a gap menu.
+#[derive(Debug)]
+pub(super) struct Room {
+    /// The column that is free once `moves` are done.
+    pub col: usize,
+    /// Blocks to move first, each `(from, to)` into a column that is free by then.
+    pub moves: Vec<(usize, usize)>,
 }
 
-/// The note for a gap that has no free place.
-pub(super) fn no_free_place_note(is_return: bool) -> &'static str {
-    if is_return {
-        "No free place for a return after this point: put it further right, or free a place."
-    } else {
-        "No free place on this path: remove or move an effect first."
+impl Room {
+    /// Where a split or merge that sat before column `m` belongs now, so the same blocks stay on each side of it.
+    pub(super) fn marker(&self, m: usize) -> usize {
+        match (self.moves.first(), self.moves.last()) {
+            // Blocks moved later: columns `col..end` are now `col + 1..=end`.
+            (Some(&(from, end)), _) if end > from => m + usize::from(m > self.col && m <= end),
+            // Blocks moved earlier: columns `start + 1..=col` are now `start..col`.
+            (Some(&(_, start)), _) => m - usize::from(m > start && m <= self.col),
+            _ => m,
+        }
     }
 }
 
-/// What a gap hit asks the picker for: whether it is a return, the category and the search text.
-pub(super) fn gap_request(hit: &chain::Hit) -> (bool, String, String) {
+/// A free column right at the line before column `gap`: the one beside it when there is one, otherwise the blocks after
+/// the line move along to the next free column (or, with none after it, the blocks before it move back). None when the
+/// lane is full.
+pub(super) fn room_at(cols: usize, gap: usize, is_free: impl Fn(usize) -> bool) -> Option<Room> {
+    let here = |col| Some(Room { col, moves: Vec::new() });
+    if gap < cols && is_free(gap) {
+        return here(gap);
+    }
+    if gap > 0 && is_free(gap - 1) {
+        return here(gap - 1);
+    }
+    if let Some(end) = (gap..cols).find(|c| is_free(*c)) {
+        return Some(Room { col: gap, moves: (gap..end).rev().map(|c| (c, c + 1)).collect() });
+    }
+    let start = (0..gap.min(cols)).rev().find(|c| is_free(*c))?;
+    Some(Room { col: gap - 1, moves: (start + 1..gap).map(|c| (c, c - 1)).collect() })
+}
+
+/// The note for a path with no free place.
+pub(super) const NO_FREE_PLACE: &str = "No free place on this path: remove or move an effect first.";
+
+/// What a gap hit asks the picker for: the category and the search text.
+pub(super) fn gap_request(hit: &chain::Hit) -> (String, String) {
     match hit {
-        chain::Hit::GapSendReturn(_, kind) => (*kind == 2, "Send/Return".to_owned(), super::loop_search(*kind)),
-        _ => (false, String::new(), String::new()),
+        chain::Hit::GapSendReturn(_, kind) => ("Send/Return".to_owned(), super::loop_search(*kind)),
+        _ => (String::new(), String::new()),
     }
 }
 
@@ -335,36 +361,51 @@ mod tests {
         assert_eq!(attach_for(&main, 3, None), 9);
     }
 
-    #[test]
-    fn the_nearest_free_place_prefers_the_right_on_a_tie() {
-        let free = |c: usize| [1, 3, 6].contains(&c);
-        // Clicked at 2: 1 and 3 are both one away; the later one wins.
-        assert_eq!(nearest_free(8, 2, false, free), Some(3));
-        assert_eq!(nearest_free(8, 3, false, free), Some(3));
-        assert_eq!(nearest_free(8, 0, false, free), Some(1));
-        assert_eq!(nearest_free(8, 7, false, free), Some(6));
+    /// Eight columns with effects in the ones listed.
+    fn taken(used: &[usize]) -> impl Fn(usize) -> bool + '_ {
+        move |c| !used.contains(&c)
     }
 
     #[test]
-    fn a_return_never_goes_before_the_clicked_line() {
-        let free = |c: usize| [1, 3, 6].contains(&c);
-        assert_eq!(nearest_free(8, 4, true, free), Some(6));
-        assert_eq!(nearest_free(8, 7, true, free), None);
-        assert_eq!(nearest_free(8, 4, false, free), Some(3));
-        assert_eq!(nearest_free(8, 2, false, |_| false), None);
+    fn a_free_place_beside_the_line_is_used_as_it_is() {
+        let room = room_at(8, 3, taken(&[0, 1, 2])).unwrap();
+        assert_eq!((room.col, room.moves), (3, vec![]));
+        let room = room_at(8, 2, taken(&[0, 2])).unwrap();
+        assert_eq!((room.col, room.moves), (1, vec![]));
     }
 
     #[test]
-    fn the_no_free_place_notes_differ_for_a_return() {
-        assert!(no_free_place_note(true).starts_with("No free place for a return"));
-        assert!(no_free_place_note(false).starts_with("No free place on this path"));
+    fn between_two_effects_the_later_ones_move_along_to_open_a_place() {
+        // The line between the first and second of three: not the free place at the end.
+        let room = room_at(8, 1, taken(&[0, 1, 2])).unwrap();
+        assert_eq!((room.col, room.moves), (1, vec![(2, 3), (1, 2)]));
+    }
+
+    #[test]
+    fn with_nothing_free_after_the_line_the_earlier_ones_move_back() {
+        let room = room_at(8, 3, taken(&[1, 2, 3, 4, 5, 6, 7])).unwrap();
+        assert_eq!((room.col, room.moves), (2, vec![(1, 0), (2, 1)]));
+        // At the very end of the path too.
+        let room = room_at(8, 8, taken(&[0, 1, 2, 3, 4, 5, 7])).unwrap();
+        assert_eq!((room.col, room.moves), (7, vec![(7, 6)]));
+        assert!(room_at(8, 4, taken(&[0, 1, 2, 3, 4, 5, 6, 7])).is_none());
+    }
+
+    #[test]
+    fn the_split_and_merge_stay_with_their_effects() {
+        // Columns 1 and 2 move right into column 3: a line after either moves with it.
+        let right = room_at(8, 1, taken(&[0, 1, 2])).unwrap();
+        assert_eq!([1, 2, 3, 4].map(|m| right.marker(m)), [1, 3, 4, 4]);
+        // Columns 1 and 2 move left into column 0.
+        let left = room_at(8, 3, taken(&[1, 2, 3, 4, 5, 6, 7])).unwrap();
+        assert_eq!([0, 1, 2, 3].map(|m| left.marker(m)), [0, 0, 1, 3]);
     }
 
     #[test]
     fn a_gap_hit_names_its_picker_search() {
-        assert_eq!(gap_request(&chain::Hit::GapAdd(2)), (false, String::new(), String::new()));
-        assert_eq!(gap_request(&chain::Hit::GapSendReturn(2, 1)), (false, "Send/Return".into(), "Send".into()));
-        assert_eq!(gap_request(&chain::Hit::GapSendReturn(2, 2)), (true, "Send/Return".into(), "Return".into()));
+        assert_eq!(gap_request(&chain::Hit::GapAdd(2)), (String::new(), String::new()));
+        assert_eq!(gap_request(&chain::Hit::GapSendReturn(2, 1)), ("Send/Return".into(), "Send".into()));
+        assert_eq!(gap_request(&chain::Hit::GapSendReturn(2, 2)), ("Send/Return".into(), "Return".into()));
     }
 
     #[test]
