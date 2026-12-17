@@ -20,7 +20,7 @@ const MIN_GAP: Duration = Duration::from_millis(700);
 /// The most a search page may hold (the API's cap).
 pub const SEARCH_PAGE_MAX: u32 = 25;
 /// Pages read for "most liked".
-const LIKED_PAGES: u32 = 4;
+const LIKED_PAGES: u32 = 12;
 
 /// A value the API may write as a number or as text: kept as text.
 fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -216,7 +216,7 @@ pub enum Sort {
     Newest,
     Oldest,
     MostDownloaded,
-    /// Not something the API sorts by: the most downloaded (or best matching) are fetched and ordered by likes here.
+    /// Not something the API sorts by: the most downloaded (or best matching, 300) are fetched and ordered by likes here.
     MostLiked,
 }
 
@@ -230,7 +230,7 @@ impl Sort {
             Sort::Newest => "Newest",
             Sort::Oldest => "Oldest",
             Sort::MostDownloaded => "Popular",
-            Sort::MostLiked => "Most liked (top 100)",
+            Sort::MostLiked => "Most liked (of top 300)",
         }
     }
 
@@ -404,8 +404,8 @@ impl<'h> Client<'h> {
         Ok(p)
     }
 
-    /// The most liked captures among the top 100 the API gives (the API has no sort by likes): pages of the most
-    /// downloaded (or of the best matches when there is a search) are read and ordered here. One page of up to 100.
+    /// The most liked captures among the top 300 the API gives (the API has no sort by likes): pages of the most
+    /// downloaded (or of the best matches when there is a search) are read and ordered here. One page of up to 300 (12 requests).
     pub fn search_liked(&mut self, s: &Search) -> Result<Page<Tone>, Error> {
         let mut all: Vec<Tone> = Vec::new();
         for page in 1..=LIKED_PAGES {
