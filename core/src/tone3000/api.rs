@@ -19,6 +19,8 @@ const MAX_JSON_BYTES: usize = 8 << 20;
 const MIN_GAP: Duration = Duration::from_millis(700);
 /// The most a search page may hold (the API's cap).
 pub const SEARCH_PAGE_MAX: u32 = 25;
+/// Pages read for "most liked".
+const LIKED_PAGES: u32 = 4;
 
 /// A value the API may write as a number or as text: kept as text.
 fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -48,6 +50,8 @@ pub struct Creator {
     pub url: String,
     #[serde(deserialize_with = "nn")]
     pub is_verified: bool,
+    #[serde(deserialize_with = "text")]
+    pub avatar_url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -90,6 +94,12 @@ pub struct Tone {
     /// Model sizes the tone has (`standard`, `lite`, `feather`, `nano`, `custom`).
     #[serde(deserialize_with = "nn")]
     pub sizes: Vec<String>,
+    /// Links the creator added (a video, a shop).
+    #[serde(deserialize_with = "nn")]
+    pub links: Vec<String>,
+    /// When it went public (an ISO date and time).
+    #[serde(deserialize_with = "text")]
+    pub published_at: String,
 }
 
 /// A make or a tag.
@@ -140,6 +150,32 @@ pub struct Page<T> {
     pub total_pages: u32,
 }
 
+/// How long ago, in the short form the TONE3000 site uses: `now`, `5m`, `3h`, `1d`, `2w`, `3mo`, `2y`. An empty text
+/// when the date can't be read (`iso` starts with `YYYY-MM-DDTHH:MM:SS`, taken as UTC).
+pub fn age_label(iso: &str, now: u64) -> String {
+    let n = |a: usize, b: usize| iso.get(a..b).and_then(|t| t.parse::<i64>().ok());
+    let (Some(y), Some(mo), Some(d)) = (n(0, 4), n(5, 7), n(8, 10)) else { return String::new() };
+    let (h, mi, sec) = (n(11, 13).unwrap_or(0), n(14, 16).unwrap_or(0), n(17, 19).unwrap_or(0));
+    // Days since 1970-01-01 (Howard Hinnant's civil-date algorithm).
+    let yy = if mo <= 2 { y - 1 } else { y };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let then = days * 86400 + h * 3600 + mi * 60 + sec;
+    let ago = (now as i64 - then).max(0);
+    match ago {
+        0..=59 => "now".into(),
+        60..=3599 => format!("{}m", ago / 60),
+        3600..=86399 => format!("{}h", ago / 3600),
+        86400..=604799 => format!("{}d", ago / 86400),
+        604800..=2591999 => format!("{}w", ago / 604800),
+        2592000..=31535999 => format!("{}mo", ago / 2592000),
+        _ => format!("{}y", ago / 31536000),
+    }
+}
+
 impl Creator {
     /// The name to show: the display name, else the user name.
     pub fn shown(&self) -> &str {
@@ -179,10 +215,12 @@ pub enum Sort {
     Trending,
     Newest,
     MostDownloaded,
+    /// Not something the API sorts by: the most downloaded (or best matching) are fetched and ordered by likes here.
+    MostLiked,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::Auto, Sort::Trending, Sort::Newest, Sort::MostDownloaded];
+    pub const ALL: [Sort; 5] = [Sort::Auto, Sort::Trending, Sort::Newest, Sort::MostDownloaded, Sort::MostLiked];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -190,12 +228,13 @@ impl Sort {
             Sort::Trending => "Trending",
             Sort::Newest => "Newest",
             Sort::MostDownloaded => "Most downloaded",
+            Sort::MostLiked => "Most liked (top 100)",
         }
     }
 
     fn api(self) -> Option<&'static str> {
         match self {
-            Sort::Auto => None,
+            Sort::Auto | Sort::MostLiked => None,
             Sort::Trending => Some("trending"),
             Sort::Newest => Some("newest"),
             Sort::MostDownloaded => Some("downloads-all-time"),
@@ -204,8 +243,15 @@ impl Sort {
 }
 
 /// The gear types a capture can be (the API's `gears` values).
-pub const GEARS: [(&str, &str); 6] =
-    [("amp", "Amp"), ("amp-cab", "Amp + cab"), ("pedal", "Pedal"), ("outboard", "Outboard"), ("cab", "Cab"), ("space", "Space")];
+pub const GEARS: [(&str, &str); 7] = [
+    ("amp-cab", "Amp + cab"),
+    ("amp", "Amp head"),
+    ("cab", "Cabinet"),
+    ("pedal", "Pedal"),
+    ("outboard", "Outboard"),
+    ("space", "Spaces"),
+    ("experimental", "Experimental"),
+];
 
 /// What to look for. Only NAM is ever asked for.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -337,6 +383,28 @@ impl<'h> Client<'h> {
         let mut p: Page<Tone> = self.json(&format!("/tones/search?{}", s.query_string()))?;
         p.data.retain(Tone::is_nam);
         Ok(p)
+    }
+
+    /// The most liked captures among the top 100 the API gives (the API has no sort by likes): pages of the most
+    /// downloaded (or of the best matches when there is a search) are read and ordered here. One page of up to 100.
+    pub fn search_liked(&mut self, s: &Search) -> Result<Page<Tone>, Error> {
+        let mut all: Vec<Tone> = Vec::new();
+        for page in 1..=LIKED_PAGES {
+            let q = Search { page, sort: if s.query.trim().is_empty() { Sort::MostDownloaded } else { Sort::Auto }, ..s.clone() };
+            let p = self.search(&q)?;
+            let last = page >= p.total_pages;
+            for t in p.data {
+                if !all.iter().any(|x| x.id == t.id) {
+                    all.push(t);
+                }
+            }
+            if last {
+                break;
+            }
+        }
+        all.sort_by(|a, b| b.favorites_count.cmp(&a.favorites_count).then(b.downloads_count.cmp(&a.downloads_count)));
+        let n = all.len() as u32;
+        Ok(Page { data: all, page: 1, page_size: n, total: n, total_pages: 1 })
     }
 
     /// The tones this person has favourited (NAM only), newest first as the API gives them.
@@ -590,6 +658,34 @@ mod tests {
         assert!(
             matches!(c.download(&Model { model_url: "https://x/a".into(), ..Default::default() }), Err(Error::Bad(e)) if e.contains("redirects"))
         );
+    }
+
+    #[test]
+    fn ages_are_short() {
+        // 2026-12-17T12:00:00Z
+        let now = 1_797_508_800;
+        assert_eq!(super::age_label("2026-12-17T11:59:30+00:00", now), "now");
+        assert_eq!(super::age_label("2026-12-17T11:15:00.5+00:00", now), "45m");
+        assert_eq!(super::age_label("2026-12-17T07:00:00Z", now), "5h");
+        assert_eq!(super::age_label("2026-12-16T12:00:00Z", now), "1d");
+        assert_eq!(super::age_label("2026-12-03T12:00:00Z", now), "2w");
+        assert_eq!(super::age_label("2026-09-17T12:00:00Z", now), "3mo");
+        assert_eq!(super::age_label("2024-12-17T12:00:00Z", now), "2y");
+        assert_eq!(super::age_label("", now), "");
+        assert_eq!(super::age_label("2027-01-01T00:00:00Z", now), "now");
+    }
+
+    #[test]
+    fn most_liked_orders_the_top_pages_by_likes() {
+        let f = Fake::default();
+        f.push(200, r#"{"data":[{"id":1,"format":"nam","favorites_count":5},{"id":2,"format":"nam","favorites_count":50}],"page":1,"total_pages":2}"#);
+        f.push(200, r#"{"data":[{"id":2,"format":"nam","favorites_count":50},{"id":3,"format":"nam","favorites_count":9}],"page":2,"total_pages":2}"#);
+        let p = Client::for_test(&f, good()).search_liked(&Search { lite_only: true, ..Default::default() }).unwrap();
+        let ids: Vec<&str> = p.data.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["2", "3", "1"], "ordered by likes, a repeat dropped");
+        assert_eq!((p.total, p.total_pages, f.seen.borrow().len()), (3, 1, 2), "stops after the last page");
+        let seen = f.seen.borrow();
+        assert!(seen[0].url.contains("sort=downloads-all-time") && seen[0].url.contains("sizes=lite") && seen[1].url.contains("page=2"));
     }
 
     #[test]

@@ -86,6 +86,10 @@ pub(super) struct T3k {
     /// The last thing to tell the person (true: good news).
     message: Option<(bool, String)>,
     thumbs: Thumbs,
+    /// Which of the capture's pictures is shown big.
+    image_idx: usize,
+    /// The results as rows instead of cards.
+    list_view: bool,
 }
 
 enum Act {
@@ -97,6 +101,8 @@ enum Act {
     Pick(usize),
     Download(usize),
     Back(usize),
+    CloseDetail,
+    Gallery(usize),
     Favourite(bool),
     Find(Facet),
     AddFacet(Facet, String),
@@ -112,7 +118,7 @@ impl T3k {
     }
 
     /// Made-up results and a made-up sign-in, to draw the page for a picture (`TONESTRAND_T3K=demo`). Never saved.
-    pub(super) fn demo() -> T3k {
+    pub(super) fn demo(with_detail: bool) -> T3k {
         let tone = |id: &str, title: &str, who: &str, gear: &str, lic: &str, dl: u32| Tone {
             id: id.into(),
             title: title.into(),
@@ -125,6 +131,9 @@ impl T3k {
             a2_models_count: 2,
             sizes: vec!["lite".into(), "standard".into()],
             user: tone3000::api::Creator { display_name: who.into(), is_verified: true, ..Default::default() },
+            published_at: "2026-12-10T10:00:00+00:00".into(),
+            makes: vec![Named { name: "Soldano SLO-100".into(), ..Default::default() }],
+            tags: vec![Named { name: "clean".into(), ..Default::default() }, Named { name: "crunch".into(), ..Default::default() }],
             ..Default::default()
         };
         let data = vec![
@@ -132,6 +141,8 @@ impl T3k {
             tone("2", "Tube Screamer TS808", "Jo Pedals", "pedal", "cc-by", 4320),
             tone("3", "Marshall Silver Jubilee - Drive", "AmalgamAudio", "amp-cab", "cc-by-nc", 987),
             tone("4", "Fender Deluxe Reverb", "Studio Seven", "amp", "cco", 312),
+            tone("5", "EVH 5150iii Ivory FULL Pack", "AmpsPedalsPickups", "amp", "t3k", 100_400),
+            tone("6", "Friedman JOSE 20 Head", "ralfstoney", "amp", "cc-by", 1007),
         ];
         let models = vec![
             Model { id: "m1".into(), name: "Clean".into(), size: "lite".into(), ..Default::default() },
@@ -141,8 +152,8 @@ impl T3k {
             page_open: true,
             loaded: true,
             tokens: Some(Tokens { access_token: "demo".into(), refresh_token: "demo".into(), expires_at: u64::MAX / 2 }),
-            results: Some(Page { total: 4, total_pages: 1, page: 1, page_size: 25, data }),
-            selected: Some(0),
+            results: Some(Page { total: 6, total_pages: 1, page: 1, page_size: 25, data }),
+            selected: with_detail.then_some(0),
             models: Some(("1".into(), models)),
             tags: vec!["clean".into()],
             tag_input: "cle".into(),
@@ -474,7 +485,7 @@ impl App {
                         }
                         self.t3k.message = Some((
                             true,
-                            if on { "Added to your favourites on TONE3000.".into() } else { "Removed from your favourites.".into() },
+                            if on { "Liked on TONE3000 (it is in your favourites there).".into() } else { "Like removed.".into() },
                         ));
                     }
                     Err(e) => self.t3k.message = Some((false, e)),
@@ -612,11 +623,12 @@ impl App {
         let mut act: Option<Act> = None;
         let mut sort_changed = false;
         let n_sources = self.tones.entries.iter().filter(|e| e.source.is_some()).count();
+        let now = tone3000::now_secs();
         let t = &mut self.t3k;
-        // Left of the detail: the search and the list.
-        if t.signed_in() {
+        // The details of the picked capture, beside the grid.
+        if t.signed_in() && t.selected.is_some() {
             egui::SidePanel::right("t3k_detail")
-                .exact_width(360.0)
+                .exact_width(420.0)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 6, right: 18, top: 18, bottom: 12 }))
                 .show(ctx, |ui| detail(ui, t, &have_models, &mut act));
@@ -627,7 +639,7 @@ impl App {
                     act = Some(Act::Back(i));
                 }
                 ui.add_space(8.0);
-                ui.label(RichText::new("TONE3000").size(24.0).strong());
+                ui.label(RichText::new("NAM captures").size(26.0).strong());
                 theme::help(
                     ui,
                     "Find NAM captures on tone3000.com and save them into your IR and NAM library. They are kept on this computer, so they work without \
@@ -652,32 +664,50 @@ impl App {
                 return;
             }
             ui.horizontal_wrapped(|ui| {
-                if let Some(i) = theme::segmented(ui, &["All captures", "My favourites"], usize::from(t.favourites_only)) {
+                if let Some(i) = theme::segmented(ui, &["All captures", "My likes"], usize::from(t.favourites_only)) {
                     act = Some(Act::FavouritesOnly(i == 1));
                 }
-                let check = ui.add_enabled(n_sources > 0 && !t.checking, egui::Button::new(format!("Check my downloads for updates ({n_sources})")));
-                if check.on_hover_text("Asks TONE3000 whether the captures you downloaded were changed or removed. Nothing is replaced.").clicked() {
-                    act = Some(Act::CheckUpdates);
-                }
-                if t.checking {
-                    ui.label(RichText::new("Checking...").small().color(accent()));
-                }
-            });
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                let r = theme::search_box(ui, &mut t.query, "Search captures: an amp, a pedal, a name", 300.0);
+                let r = theme::search_box(ui, &mut t.query, "Search captures: an amp, a pedal, a name", 360.0);
                 let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (theme::primary_button(ui, "Search").clicked() || go) && !t.searching {
                     act = Some(Act::Search(1));
                 }
                 if !t.favourites_only {
-                    egui::ComboBox::from_id_salt("t3k_sort").selected_text(t.sort.label()).width(140.0).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt("t3k_sort").selected_text(t.sort.label()).width(170.0).show_ui(ui, |ui| {
                         for s in Sort::ALL {
                             if ui.selectable_value(&mut t.sort, s, s.label()).changed() {
                                 sort_changed = true;
                             }
                         }
                     });
+                }
+                if let Some(i) = theme::segmented(ui, &["Grid", "List"], usize::from(t.list_view)) {
+                    t.list_view = i == 1;
+                }
+                if t.searching {
+                    ui.label(RichText::new("Searching...").small().color(accent()));
+                }
+            });
+            ui.add_space(6.0);
+            if !t.favourites_only {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if chip(ui, "All", t.gears.is_empty()) && !t.gears.is_empty() {
+                        t.gears.clear();
+                        sort_changed = true;
+                    }
+                    for (key, name) in GEARS {
+                        let on = t.gears.iter().any(|g| g == key);
+                        if chip(ui, name, on) {
+                            if on {
+                                t.gears.retain(|g| g != key);
+                            } else {
+                                t.gears.push(key.to_owned());
+                            }
+                            sort_changed = true;
+                        }
+                    }
+                    ui.add_space(8.0);
                     if ui
                         .checkbox(&mut t.all_sizes, "Include captures the pedal can't run")
                         .on_hover_text("The pedal runs Lite captures only. Other sizes can still be downloaded and kept.")
@@ -685,37 +715,29 @@ impl App {
                     {
                         sort_changed = true;
                     }
+                });
+                ui.add_space(2.0);
+                egui::CollapsingHeader::new(RichText::new("More filters: make, model, tag").small().color(muted()))
+                    .id_salt("t3k_more")
+                    .default_open(!t.makes.is_empty() || !t.tags.is_empty())
+                    .show(ui, |ui| {
+                        facet_row(ui, "Make or model", Facet::Make, &mut t.make_input, &t.makes, &t.suggest, &mut act);
+                        facet_row(ui, "Tag", Facet::Tag, &mut t.tag_input, &t.tags, &t.suggest, &mut act);
+                    });
+            }
+            ui.horizontal_wrapped(|ui| {
+                let check = ui.add_enabled(n_sources > 0 && !t.checking, egui::Button::new(format!("Check my downloads for updates ({n_sources})")));
+                if check.on_hover_text("Asks TONE3000 whether the captures you downloaded were changed or removed. Nothing is replaced.").clicked() {
+                    act = Some(Act::CheckUpdates);
                 }
-                if t.searching {
-                    ui.label(RichText::new("Searching...").small().color(accent()));
+                if t.checking {
+                    ui.label(RichText::new("Checking...").small().color(accent()));
+                }
+                let total = t.results.as_ref().map(|r| r.total).unwrap_or(0);
+                if t.results.is_some() {
+                    ui.label(RichText::new(format!("{} capture{}", thousands(total), if total == 1 { "" } else { "s" })).small().color(muted()));
                 }
             });
-            ui.add_space(4.0);
-            if !t.favourites_only {
-              ui.vertical(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Gear").small().color(muted()));
-                let all = t.gears.is_empty();
-                if ui.selectable_label(all, "All").clicked() && !all {
-                    t.gears.clear();
-                    sort_changed = true;
-                }
-                for (key, name) in GEARS {
-                    let on = t.gears.iter().any(|g| g == key);
-                    if ui.selectable_label(on, name).clicked() {
-                        if on {
-                            t.gears.retain(|g| g != key);
-                        } else {
-                            t.gears.push(key.to_owned());
-                        }
-                        sort_changed = true;
-                    }
-                }
-                });
-                facet_row(ui, "Make or model", Facet::Make, &mut t.make_input, &t.makes, &t.suggest, &mut act);
-                facet_row(ui, "Tag", Facet::Tag, &mut t.tag_input, &t.tags, &t.suggest, &mut act);
-              });
-            }
             if let Some(list) = t.updates.as_ref().filter(|l| !l.is_empty()) {
                 ui.add_space(4.0);
                 theme::card(ui, |ui| {
@@ -737,58 +759,70 @@ impl App {
                     }
                 });
             }
-            ui.add_space(6.0);
-            let (page, pages, total) = t.results.as_ref().map(|r| (r.page.max(1), r.total_pages, r.total)).unwrap_or((1, 0, 0));
-            if t.results.is_some() {
-                ui.label(RichText::new(format!("{} capture{}", thousands(total), if total == 1 { "" } else { "s" })).small().color(muted()));
-            }
-            let room = (ui.available_height() - 34.0).max(120.0);
+            ui.add_space(8.0);
+            let (page, pages) = t.results.as_ref().map(|r| (r.page.max(1), r.total_pages)).unwrap_or((1, 0));
+            let room = (ui.available_height() - if pages > 1 { 34.0 } else { 0.0 }).max(160.0);
+            let width = ui.available_width();
             egui::ScrollArea::vertical().id_salt("t3k_results").max_height(room).auto_shrink([false, false]).show(ui, |ui| {
                 let Some(res) = t.results.as_ref() else { return };
                 if res.data.is_empty() && !t.searching {
                     ui.add_space(12.0);
                     ui.label(RichText::new("Nothing found. Try another word, or turn a filter off.").color(muted()));
                 }
-                for (i, tone) in res.data.iter().enumerate() {
-                    let on = t.selected == Some(i);
-                    let r = egui::Frame::new()
-                        .fill(if on { accent().linear_multiply(0.18) } else { card_bg() })
-                        .corner_radius(egui::CornerRadius::same(6))
-                        .inner_margin(egui::Margin::symmetric(8, 6))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                picture(ui, &mut t.thumbs, tone.images.first().map(String::as_str).unwrap_or(""), 64.0);
-                                ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(if tone.title.is_empty() { "(no title)" } else { &tone.title }).strong());
-                                        if have_tones.contains(&tone.id) {
-                                            theme::pill(ui, "in your library", good());
-                                        }
+                if t.list_view {
+                    for (i, tone) in res.data.iter().enumerate() {
+                        let on = t.selected == Some(i);
+                        let r = egui::Frame::new()
+                            .fill(if on { accent().linear_multiply(0.18) } else { card_bg() })
+                            .corner_radius(egui::CornerRadius::same(6))
+                            .inner_margin(egui::Margin::symmetric(8, 6))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    cover(ui, &mut t.thumbs, tone.images.first().map(String::as_str).unwrap_or(""), Vec2::splat(72.0));
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(if tone.title.is_empty() { "(no title)" } else { &tone.title }).strong().size(15.0));
+                                            if have_tones.contains(&tone.id) {
+                                                theme::pill(ui, "in your library", good());
+                                            }
+                                        });
+                                        creator_line(ui, &mut t.thumbs, tone, now);
+                                        ui.horizontal_wrapped(|ui| {
+                                            theme::pill(ui, gear_name(&tone.gear), blue());
+                                            if tone.sizes.iter().any(|s| s == "lite") {
+                                                theme::pill(ui, "Lite", good());
+                                            }
+                                            theme::pill(ui, &tone.license, muted());
+                                        });
+                                        stats_line(ui, tone);
                                     });
-                                    ui.horizontal_wrapped(|ui| {
-                                        let who = tone.user.shown();
-                                        ui.label(RichText::new(if tone.user.is_verified { format!("{who} (verified)") } else { who.to_owned() }).small().color(muted()));
-                                        theme::pill(ui, gear_name(&tone.gear), blue());
-                                        if tone.sizes.iter().any(|s| s == "lite") {
-                                            theme::pill(ui, "Lite", good());
-                                        }
-                                        theme::pill(ui, &tone.license, muted());
-                                    });
-                                    ui.label(
-                                        RichText::new(format!("{} downloads · {} favourites", thousands(tone.downloads_count), thousands(tone.favorites_count)))
-                                            .small()
-                                            .color(muted()),
-                                    );
                                 });
-                            });
-                        })
-                        .response
-                        .interact(egui::Sense::click());
-                    if r.clicked() {
-                        act = Some(Act::Pick(i));
+                            })
+                            .response
+                            .interact(egui::Sense::click());
+                        if r.clicked() {
+                            act = Some(Act::Pick(i));
+                        }
+                        ui.add_space(3.0);
                     }
-                    ui.add_space(3.0);
+                } else {
+                    // A grid of cards, as many across as fit.
+                    let gap = 12.0;
+                    let cols = (((width - 14.0) + gap) / (270.0 + gap)).floor().max(1.0);
+                    let card_w = (((width - 14.0) - gap * (cols - 1.0)) / cols).clamp(220.0, 380.0);
+                    ui.spacing_mut().item_spacing = Vec2::splat(gap);
+                    for (row, tones) in res.data.chunks(cols as usize).enumerate() {
+                        ui.horizontal_top(|ui| {
+                            for (k, tone) in tones.iter().enumerate() {
+                                let i = row * cols as usize + k;
+                                let r = tone_card(ui, &mut t.thumbs, tone, card_w, t.selected == Some(i), have_tones.contains(&tone.id), now);
+                                if r.clicked() {
+                                    act = Some(Act::Pick(i));
+                                }
+                            }
+                        });
+                    }
                 }
             });
             if pages > 1 {
@@ -812,7 +846,15 @@ impl App {
             Some(Act::Cancel) => self.t3k_cancel(),
             Some(Act::SignOut) => self.t3k_sign_out(),
             Some(Act::Search(p)) => self.t3k_search(ctx, p),
-            Some(Act::Pick(i)) => self.t3k_pick(ctx, i),
+            Some(Act::Pick(i)) => {
+                self.t3k.image_idx = 0;
+                self.t3k_pick(ctx, i)
+            }
+            Some(Act::CloseDetail) => {
+                self.t3k.selected = None;
+                self.t3k.models = None;
+            }
+            Some(Act::Gallery(i)) => self.t3k.image_idx = i,
             Some(Act::Download(i)) => self.t3k_download(ctx, i),
             Some(Act::Favourite(on)) => self.t3k_favourite(ctx, on),
             Some(Act::Find(f)) => self.t3k_find(ctx, f),
@@ -856,6 +898,126 @@ impl App {
     }
 }
 
+/// A rounded filter button.
+fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
+    let label = RichText::new(text).size(14.0).color(if on { on_accent() } else { ink() });
+    let mut b = egui::Button::new(label).min_size(Vec2::new(0.0, 30.0)).corner_radius(egui::CornerRadius::same(15));
+    b = if on { b.fill(accent_fill()) } else { b.fill(egui::Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, line())) };
+    ui.add(b).clicked()
+}
+
+/// Big numbers short: 1,313 and 100K and 1.2M.
+fn compact(n: u32) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", f64::from(n) / 1_000_000.0)
+    } else if n >= 100_000 {
+        format!("{}K", n / 1000)
+    } else {
+        thousands(n)
+    }
+}
+
+/// Text on at most two lines (the rest is cut with "...").
+fn two_lines(ui: &mut egui::Ui, text: &str, size: f32, width: f32) {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat { font_id: egui::FontId::proportional(size), color: ink(), ..Default::default() },
+    );
+    job.wrap = egui::text::TextWrapping { max_width: width, max_rows: 2, break_anywhere: false, overflow_character: Some('\u{2026}') };
+    ui.add(egui::Label::new(job).selectable(false));
+}
+
+/// A picture filling a box (cropped to fit), a grey box while it comes or when there is none.
+fn cover(ui: &mut egui::Ui, thumbs: &mut Thumbs, url: &str, size: Vec2) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    ui.painter().rect_filled(rect, egui::CornerRadius::same(6), wash(30));
+    if let Some(tex) = thumbs.get(ui.ctx(), url) {
+        let ts = tex.size_vec2();
+        let (ta, ra) = (ts.x / ts.y.max(1.0), size.x / size.y.max(1.0));
+        let uv = if ta > ra {
+            let f = ra / ta;
+            egui::Rect::from_min_max(egui::pos2((1.0 - f) / 2.0, 0.0), egui::pos2((1.0 + f) / 2.0, 1.0))
+        } else {
+            let f = ta / ra;
+            egui::Rect::from_min_max(egui::pos2(0.0, (1.0 - f) / 2.0), egui::pos2(1.0, (1.0 + f) / 2.0))
+        };
+        egui::Image::new(tex).uv(uv).corner_radius(egui::CornerRadius::same(6)).paint_at(ui, rect);
+    }
+    resp
+}
+
+/// The creator: a round picture, the name, a tick when verified and how long ago the capture came.
+fn creator_line(ui: &mut egui::Ui, thumbs: &mut Thumbs, tone: &Tone, now: u64) {
+    ui.horizontal(|ui| {
+        let side = 22.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::hover());
+        ui.painter().circle_filled(rect.center(), side / 2.0, wash(40));
+        if let Some(tex) = thumbs.get(ui.ctx(), &tone.user.avatar_url) {
+            egui::Image::new(tex).corner_radius(egui::CornerRadius::same(11)).paint_at(ui, rect);
+        }
+        ui.add(egui::Label::new(RichText::new(tone.user.shown()).small().color(muted())).truncate());
+        if tone.user.is_verified {
+            ui.label(RichText::new("✔").small().color(accent()));
+        }
+        let age = tone3000::api::age_label(&tone.published_at, now);
+        if !age.is_empty() {
+            ui.label(RichText::new(age).small().color(muted()));
+        }
+    });
+}
+
+fn stats_line(ui: &mut egui::Ui, tone: &Tone) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let stat = |ui: &mut egui::Ui, n: u32, what: &str| {
+            ui.label(RichText::new(compact(n)).small().strong());
+            ui.label(RichText::new(what).small().color(muted()));
+        };
+        stat(ui, tone.downloads_count, "downloads");
+        stat(ui, tone.favorites_count, "likes");
+        stat(ui, tone.a2_models_count, if tone.a2_models_count == 1 { "model" } else { "models" });
+    });
+}
+
+/// One capture as a card: a big picture, then what it is, who made it and how much it is used.
+fn tone_card(ui: &mut egui::Ui, thumbs: &mut Thumbs, tone: &Tone, width: f32, selected: bool, have: bool, now: u64) -> egui::Response {
+    let inner = width - 16.0;
+    egui::Frame::new()
+        .fill(if selected { accent().linear_multiply(0.18) } else { card_bg() })
+        .stroke(Stroke::new(1.0_f32, if selected { accent() } else { line() }))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
+            ui.set_width(inner);
+            ui.set_height(inner * 0.78 + 118.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                cover(ui, thumbs, tone.images.first().map(String::as_str).unwrap_or(""), Vec2::new(inner, inner * 0.78));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(gear_name(&tone.gear)).small().color(muted()));
+                    theme::pill(ui, "NAM", muted());
+                    if tone.sizes.iter().any(|s| s == "lite") {
+                        theme::pill(ui, "Lite", good());
+                    }
+                    if have {
+                        theme::pill(ui, "in library", accent());
+                    }
+                });
+                let title = if tone.title.is_empty() { "(no title)" } else { tone.title.as_str() };
+                let before = ui.cursor().min.y;
+                two_lines(ui, title, 16.0, inner);
+                let used = ui.cursor().min.y - before;
+                if used < 38.0 {
+                    ui.add_space(38.0 - used);
+                }
+                creator_line(ui, thumbs, tone, now);
+                stats_line(ui, tone);
+            });
+        })
+        .response
+        .interact(egui::Sense::click())
+}
+
 /// One narrowing by name: a box to look names up, the names chosen (click one to drop it) and the names found.
 fn facet_row(
     ui: &mut egui::Ui,
@@ -894,61 +1056,96 @@ fn facet_row(
     }
 }
 
-/// A picture in a square of this size (a grey square while it comes, or when there is none).
-fn picture(ui: &mut egui::Ui, thumbs: &mut Thumbs, url: &str, side: f32) {
-    let size = Vec2::splat(side);
-    match thumbs.get(ui.ctx(), url) {
-        Some(tex) => {
-            ui.add(egui::Image::new(tex).fit_to_exact_size(size).corner_radius(egui::CornerRadius::same(6)));
-        }
-        None => {
-            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            ui.painter().rect_filled(rect, egui::CornerRadius::same(6), wash(30));
-        }
-    }
-}
-
-/// The right-hand side: the picked capture, its details and its models.
+/// The right-hand side: the picked capture, its pictures, details and models.
 fn detail(ui: &mut egui::Ui, t: &mut T3k, have_models: &HashSet<String>, act: &mut Option<Act>) {
-    let Some(tone) = t.selected.and_then(|i| t.results.as_ref()?.data.get(i)).cloned() else {
-        ui.add_space(40.0);
-        ui.label(RichText::new("Pick a capture to see its details.").color(muted()));
-        return;
-    };
+    let Some(tone) = t.selected.and_then(|i| t.results.as_ref()?.data.get(i)).cloned() else { return };
+    let now = tone3000::now_secs();
     egui::ScrollArea::vertical().id_salt("t3k_detail_scroll").auto_shrink([false, false]).show(ui, |ui| {
-        let url = tone.images.first().map(String::as_str).unwrap_or("");
-        if !url.is_empty() {
-            picture(ui, &mut t.thumbs, url, ui.available_width().min(330.0));
-            ui.add_space(6.0);
-        }
-        ui.label(RichText::new(&tone.title).strong().size(18.0));
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("by").color(muted()));
-            if tone.user.url.is_empty() {
-                ui.label(tone.user.shown());
-            } else {
-                ui.hyperlink_to(tone.user.shown(), &tone.user.url);
-            }
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    *act = Some(Act::CloseDetail);
+                }
+            });
         });
+        let idx = t.image_idx.min(tone.images.len().saturating_sub(1));
+        let url = tone.images.get(idx).map(String::as_str).unwrap_or("");
+        let w = ui.available_width().min(390.0);
+        cover(ui, &mut t.thumbs, url, Vec2::new(w, w * 0.7));
+        if tone.images.len() > 1 {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for (i, u) in tone.images.iter().enumerate().take(8) {
+                    let r = cover(ui, &mut t.thumbs, u, Vec2::new(64.0, 46.0));
+                    if i == idx {
+                        ui.painter().rect_stroke(
+                            r.rect,
+                            egui::CornerRadius::same(6),
+                            Stroke::new(2.0_f32, accent()),
+                            egui::StrokeKind::Outside,
+                        );
+                    }
+                    if r.clicked() {
+                        *act = Some(Act::Gallery(i));
+                    }
+                }
+            });
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new(&tone.title).strong().size(20.0));
+        creator_line(ui, &mut t.thumbs, &tone, now);
         ui.horizontal_wrapped(|ui| {
             theme::pill(ui, gear_name(&tone.gear), blue());
+            theme::pill(ui, "NAM", muted());
             theme::pill(ui, &tone.license, muted());
         });
         ui.label(RichText::new(license_name(&tone.license)).small().color(muted()));
-        if ui.button(if tone.is_favorite { "Remove from favourites" } else { "Add to favourites" }).clicked() {
-            *act = Some(Act::Favourite(!tone.is_favorite));
+        ui.add_space(2.0);
+        stats_line(ui, &tone);
+        let when: String = tone.published_at.chars().take(10).collect();
+        if !when.is_empty() {
+            ui.label(RichText::new(format!("Published {when}")).small().color(muted()));
         }
-        ui.label(
-            RichText::new(format!("{} downloads · {} favourites", thousands(tone.downloads_count), thousands(tone.favorites_count)))
-                .small()
-                .color(muted()),
-        );
-        if !tone.url.is_empty() {
-            ui.hyperlink_to("Open on tone3000.com", &tone.url);
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(if tone.is_favorite { "Unlike" } else { "Like" }).on_hover_text("Adds it to your favourites on TONE3000").clicked()
+            {
+                *act = Some(Act::Favourite(!tone.is_favorite));
+            }
+            if !tone.url.is_empty() {
+                ui.hyperlink_to("Open on tone3000.com", &tone.url);
+            }
+            if !tone.user.url.is_empty() {
+                ui.hyperlink_to("Creator's page", &tone.user.url);
+            }
+        });
+        if !tone.makes.is_empty() {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Gear").small().color(muted()));
+                for m in tone.makes.iter().take(6) {
+                    if ui.small_button(&m.name).on_hover_text("Only captures of this make or model").clicked() {
+                        *act = Some(Act::AddFacet(Facet::Make, m.name.clone()));
+                    }
+                }
+            });
+        }
+        if !tone.tags.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Tags").small().color(muted()));
+                for tg in tone.tags.iter().take(12) {
+                    if ui.small_button(&tg.name).on_hover_text("Only captures with this tag").clicked() {
+                        *act = Some(Act::AddFacet(Facet::Tag, tg.name.clone()));
+                    }
+                }
+            });
         }
         if !tone.description.is_empty() {
             ui.add_space(4.0);
-            ui.label(RichText::new(tone.description.chars().take(700).collect::<String>()).small());
+            ui.label(RichText::new(tone.description.chars().take(900).collect::<String>()).small());
+        }
+        for l in tone.links.iter().take(4) {
+            ui.hyperlink(l);
         }
         ui.add_space(8.0);
         theme::section(ui, "Models");
