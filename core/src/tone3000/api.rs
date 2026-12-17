@@ -30,6 +30,11 @@ fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     })
 }
 
+/// A value the API may send as `null`: the same as missing (the default).
+fn nn<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[serde(default)]
 pub struct Creator {
@@ -61,12 +66,17 @@ pub struct Tone {
     /// The tone's page on tone3000.com.
     #[serde(deserialize_with = "text")]
     pub url: String,
+    #[serde(deserialize_with = "nn")]
     pub user: Creator,
+    #[serde(deserialize_with = "nn")]
     pub makes: Vec<Named>,
+    #[serde(deserialize_with = "nn")]
     pub tags: Vec<Named>,
     /// Picture addresses.
+    #[serde(deserialize_with = "nn")]
     pub images: Vec<String>,
     /// How many A2 models the tone has (the ones ToneStrand can use).
+    #[serde(deserialize_with = "nn")]
     pub a2_models_count: u32,
 }
 
@@ -100,12 +110,17 @@ pub struct Model {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, bound(deserialize = "T: Deserialize<'de> + Default"))]
 pub struct Page<T> {
+    #[serde(deserialize_with = "nn")]
     pub data: Vec<T>,
+    #[serde(deserialize_with = "nn")]
     pub page: u32,
+    #[serde(deserialize_with = "nn")]
     pub page_size: u32,
+    #[serde(deserialize_with = "nn")]
     pub total: u32,
+    #[serde(deserialize_with = "nn")]
     pub total_pages: u32,
 }
 
@@ -340,6 +355,25 @@ mod tests {
         assert_eq!((t.makes[0].name.as_str(), t.tags[0].name.as_str()), ("Marshall", "nam"));
         assert_eq!(t.user.shown(), "AmalgamAudio");
         assert_eq!(t.user.url, "https://www.tone3000.com/amalgamaudio");
+    }
+
+    /// Real search answers carry `null` for lists and numbers (Nestor's "soldano" search failed on one).
+    #[test]
+    fn null_means_empty() {
+        let f = Fake::default();
+        f.push(
+            200,
+            r#"{"data":[{"id":1,"title":"A","format":"nam","images":null,"makes":null,"tags":null,"user":null,"a2_models_count":null,
+                          "description":null,"license":null,"gear":null,"url":null}],
+                 "page":null,"page_size":25,"total":null,"total_pages":null}"#,
+        );
+        let p = Client::for_test(&f, good()).search(&Search::default()).unwrap();
+        assert_eq!(p.data.len(), 1);
+        assert!(p.data[0].images.is_empty() && p.data[0].makes.is_empty() && p.data[0].tags.is_empty());
+        assert_eq!(p.data[0].user.shown(), "");
+        let f = Fake::default();
+        f.push(200, r#"{"data":null}"#);
+        assert!(Client::for_test(&f, good()).search(&Search::default()).unwrap().data.is_empty());
     }
 
     #[test]
