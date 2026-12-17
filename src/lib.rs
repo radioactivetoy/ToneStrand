@@ -8,7 +8,7 @@ pub mod icons;
 pub mod library;
 pub mod modelinfo;
 pub mod platform;
-pub mod sha256;
+pub use tonestrand_core::sha256;
 pub mod theme;
 pub mod tonelib;
 pub mod touch_text;
@@ -17,5 +17,5 @@ pub mod window;
 
 pub use tonestrand_core::{
     backup, boxes, catalog, cmdslots, cmdtool, compare, device, devpreset, files, hlx, hxtra, irs, msgpack, nam, proto, realnames, routes,
-    selftest, session, snapshots, support, units, wire,
+    selftest, session, snapshots, support, tone3000, units, wire,
 };

@@ -46,6 +46,8 @@ mod settings;
 mod shortcuts;
 mod state;
 mod storage;
+mod t3k;
+mod t3k_images;
 mod tests_page;
 mod update;
 
@@ -53,6 +55,7 @@ use doc::*;
 use helpers::*;
 pub use state::App;
 use state::*;
+pub(crate) use t3k::OPEN_REQUEST as T3K_OPEN_REQUEST;
 
 /// How long a refusal from the pedal stays over the block panel.
 const REFUSAL_SHOWN: Duration = Duration::from_secs(8);
@@ -102,6 +105,7 @@ impl eframe::App for App {
         self.poll_picks();
         self.poll_updates(ctx);
         self.update_notes_window(ctx);
+        self.poll_t3k(ctx);
         if std::mem::take(&mut self.close_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

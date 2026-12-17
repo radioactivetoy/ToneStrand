@@ -2,7 +2,7 @@
 //! only to compare a downloaded installer with the checksum published beside it.
 
 // Plain 64-byte slices read clearer here than array chunks.
-#![allow(clippy::chunks_exact_to_as_chunks)]
+#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
 use std::io::Read;
 

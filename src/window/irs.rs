@@ -193,6 +193,9 @@ impl App {
 
     pub(super) fn irs_page(&mut self, ctx: &egui::Context) {
         if self.irs_local {
+            if self.t3k.page_open {
+                return self.t3k_page(ctx);
+            }
             return self.tones_page(ctx);
         }
         let connected = self.connected.is_some() && self.link.is_some();
@@ -200,8 +203,10 @@ impl App {
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if theme::segmented(ui, &["On the pedal", "On this computer"], 0) == Some(1) {
+                    let pick = theme::segmented(ui, &["On the pedal", "On this computer", "TONE3000"], 0);
+                    if pick.is_some_and(|i| i >= 1) {
                         self.irs_local = true;
+                        self.t3k.page_open = pick == Some(2);
                         self.scan_tones();
                         // Sending from the library needs the pedal's IR list (to find free slots).
                         if connected && self.irs.is_none() {
@@ -262,7 +267,7 @@ impl App {
                             self.confirm = Some((format!("Remove {} IR{} from the pedal? ({})\nPresets that use them will have an empty IR.", picked.len(), if picked.len() == 1 { "" } else { "s" }, names.join(", ")), Cmd::DeleteIrs { slots: picked.iter().map(|p| p.0).collect(), backup: self.backup_dir() }));
                         }
                     });
-                    if !sel.is_empty() && ui.small_button("Clear selection").clicked() {
+                    if !sel.is_empty() && ui.button("Clear selection").clicked() {
                         self.ir_sel.clear();
                     }
                 });
@@ -451,12 +456,15 @@ impl App {
         let can_send = connected && self.irs.is_some() && self.busy.is_none();
         let opts = self.nam_opts();
         let mut back = false;
+        let mut get_captures = false;
         let actions = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if theme::segmented(ui, &["On the pedal", "On this computer"], 1) == Some(0) {
-                        back = true;
+                    match theme::segmented(ui, &["On the pedal", "On this computer", "TONE3000"], 1) {
+                        Some(0) => back = true,
+                        Some(2) => get_captures = true,
+                        _ => {}
                     }
                     ui.add_space(8.0);
                     ui.label(RichText::new("IR and NAM library").size(24.0).strong());
@@ -489,6 +497,9 @@ impl App {
                 }
                 crate::tonelib::Action::Note(ok, text) => self.note(if ok { LogLevel::Good } else { LogLevel::Bad }, text),
             }
+        }
+        if get_captures {
+            self.open_t3k_page();
         }
         if back {
             self.irs_local = false;
