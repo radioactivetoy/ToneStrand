@@ -732,7 +732,7 @@ impl App {
                     }
                     if ui
                         .checkbox(&mut t.lite_only, "Only captures with a Lite model")
-                        .on_hover_text("The pedal runs Lite captures only. Leave this off to see everything: each capture is marked Lite, Not Lite, or size not listed.")
+                        .on_hover_text("By TONE3000's own size label. A2 files often hold a Lite model whatever the label says, so leave this off to see everything; the download check is what counts.")
                         .changed()
                     {
                         sort_changed = true;
@@ -1051,10 +1051,9 @@ fn tone_card(ui: &mut egui::Ui, thumbs: &mut Thumbs, tone: &Tone, width: f32, se
 fn size_pill(ui: &mut egui::Ui, tone: &Tone) {
     if tone.sizes.iter().any(|s| s.eq_ignore_ascii_case("lite")) {
         theme::pill(ui, "Lite", good());
-    } else if tone.sizes.is_empty() {
-        theme::pill(ui, "Size not listed", muted());
     } else {
-        theme::pill(ui, "Not Lite", orange());
+        // A2 files usually hold several sizes inside, whatever TONE3000 lists, so only the file can say.
+        theme::pill(ui, "Checked on download", muted());
     }
 }
 
@@ -1209,15 +1208,13 @@ fn detail(ui: &mut egui::Ui, t: &mut T3k, have_models: &HashSet<String>, act: &m
                             theme::pill(ui, &m.size, orange());
                         }
                     });
-                    if m.size.is_empty() {
-                        // TONE3000 left the size out, so say nothing wrong: the check on the downloaded file decides.
+                    if !m.is_lite() {
+                        // An A2 .nam usually holds several sizes (Lite among them) whatever TONE3000 lists for it.
                         ui.label(
-                            RichText::new("TONE3000 doesn't say the size. Download it and ToneStrand checks whether the pedal can run it.")
+                            RichText::new("TONE3000 doesn't list this as Lite, but A2 files often hold a Lite model inside. Download it and ToneStrand checks.")
                                 .small()
                                 .color(muted()),
                         );
-                    } else if !m.is_lite() {
-                        ui.label(RichText::new("The pedal runs Lite captures only. You can still keep this one.").small().color(muted()));
                     }
                     ui.horizontal(|ui| {
                         let have = have_models.contains(&m.id) && !m.id.is_empty();
