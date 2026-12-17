@@ -267,7 +267,7 @@ impl App {
                             self.confirm = Some((format!("Remove {} IR{} from the pedal? ({})\nPresets that use them will have an empty IR.", picked.len(), if picked.len() == 1 { "" } else { "s" }, names.join(", ")), Cmd::DeleteIrs { slots: picked.iter().map(|p| p.0).collect(), backup: self.backup_dir() }));
                         }
                     });
-                    if !sel.is_empty() && ui.small_button("Clear selection").clicked() {
+                    if !sel.is_empty() && ui.button("Clear selection").clicked() {
                         self.ir_sel.clear();
                     }
                 });

@@ -380,7 +380,7 @@ impl ToneLib {
                         files.extend(picked.iter().filter(|&&i| self.entries[i].source.is_some()).map(|&i| crate::tone3000::save::sidecar_path(&self.entries[i].path)));
                         self.confirm_delete = Some(files);
                     }
-                    if !picked.is_empty() && ui.small_button("Clear selection").clicked() {
+                    if !picked.is_empty() && ui.button("Clear selection").clicked() {
                         self.selected.clear();
                     }
                 });

@@ -321,6 +321,8 @@ impl App {
         };
         if self.t3k.favourites_only {
             self.t3k_call(ctx, move |c| c.favorited(&s), Msg::Results);
+        } else if s.sort == Sort::MostLiked {
+            self.t3k_call(ctx, move |c| c.search_liked(&s), Msg::Results);
         } else {
             self.t3k_call(ctx, move |c| c.search(&s), Msg::Results);
         }
