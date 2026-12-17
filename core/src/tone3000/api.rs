@@ -35,8 +35,10 @@ fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 pub struct Creator {
     #[serde(deserialize_with = "text")]
     pub id: String,
-    #[serde(alias = "name", alias = "display_name", deserialize_with = "text")]
+    #[serde(alias = "name", deserialize_with = "text")]
     pub username: String,
+    #[serde(deserialize_with = "text")]
+    pub display_name: String,
     #[serde(deserialize_with = "text")]
     pub url: String,
 }
@@ -60,11 +62,22 @@ pub struct Tone {
     #[serde(deserialize_with = "text")]
     pub url: String,
     pub user: Creator,
-    pub makes: Vec<serde_json::Value>,
-    pub tags: Vec<serde_json::Value>,
-    /// Picture address, when the API gives one under a name we know.
-    #[serde(alias = "image", alias = "image_url", alias = "thumbnail", deserialize_with = "text")]
-    pub images: String,
+    pub makes: Vec<Named>,
+    pub tags: Vec<Named>,
+    /// Picture addresses.
+    pub images: Vec<String>,
+    /// How many A2 models the tone has (the ones ToneStrand can use).
+    pub a2_models_count: u32,
+}
+
+/// A make or a tag.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Named {
+    #[serde(deserialize_with = "text")]
+    pub id: String,
+    #[serde(deserialize_with = "text")]
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -94,6 +107,17 @@ pub struct Page<T> {
     pub page_size: u32,
     pub total: u32,
     pub total_pages: u32,
+}
+
+impl Creator {
+    /// The name to show: the display name, else the user name.
+    pub fn shown(&self) -> &str {
+        if self.display_name.is_empty() {
+            &self.username
+        } else {
+            &self.display_name
+        }
+    }
 }
 
 impl Tone {
@@ -298,6 +322,24 @@ mod tests {
         let seen = f.seen.borrow();
         assert_eq!(seen[0].bearer.as_deref(), Some("A"));
         assert!(seen[0].url.starts_with("https://x/api/v1/tones/search?format=nam"));
+    }
+
+    /// One tone as `GET /tones/trending` really answered on 2026-12-17 (description and tags cut down).
+    #[test]
+    fn parses_a_real_tone() {
+        let j = r#"{"id":121614,"user_id":"c5b7","title":"Marshall Silver Jubilee 2555 1987 - Drive","description":"d",
+          "images":["https://assets.tone3000.com/a.jpg"],"is_public":true,"links":["https://x"],"license":"t3k",
+          "models_count":1,"sizes":null,"a1_models_count":0,"a2_models_count":1,"custom_models_count":0,"irs_count":0,
+          "makes":[{"id":119647,"name":"Marshall"}],"tags":[{"id":103,"name":"nam"}],
+          "user":{"id":"c5b7","username":"amalgamaudio","avatar_url":"https://a","display_name":"AmalgamAudio","is_verified":true,"url":"https://www.tone3000.com/amalgamaudio"},
+          "is_favorite":false,"url":"https://www.tone3000.com/tones/marshall-121614","format":"nam","gear":"amp-cab"}"#;
+        let t: Tone = serde_json::from_str(j).unwrap();
+        assert_eq!((t.id.as_str(), t.gear.as_str(), t.license.as_str(), t.a2_models_count), ("121614", "amp-cab", "t3k", 1));
+        assert!(t.is_nam());
+        assert_eq!(t.images, ["https://assets.tone3000.com/a.jpg"]);
+        assert_eq!((t.makes[0].name.as_str(), t.tags[0].name.as_str()), ("Marshall", "nam"));
+        assert_eq!(t.user.shown(), "AmalgamAudio");
+        assert_eq!(t.user.url, "https://www.tone3000.com/amalgamaudio");
     }
 
     #[test]
