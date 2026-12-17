@@ -1,11 +1,13 @@
-//! TONE3000: signing in, and the window for finding NAM captures and saving them into the IR and NAM library.
+//! TONE3000: signing in, and the page for finding NAM captures and saving them into the IR and NAM library.
 //! The network work is in `core/src/tone3000`; here is only what runs it in the background and what is drawn.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
+use super::t3k_images::Thumbs;
 use super::*;
-use crate::tone3000::api::{Client, Model, Page, Search, Tone};
+use crate::tone3000::api::{Client, Model, Page, Search, Sort, Tone, GEARS};
 use crate::tone3000::auth::DeviceCode;
 use crate::tone3000::http::UreqHttp;
 use crate::tone3000::{self, Error, Tokens};
@@ -22,7 +24,8 @@ enum Msg {
     SignedOut,
     Results(Result<Page<Tone>, String>),
     Models(Result<Vec<Model>, String>),
-    Saved(Result<PathBuf, String>),
+    /// The saved file, and why the pedal could not use it (None: it can).
+    Saved(Result<(PathBuf, Option<String>), String>),
 }
 
 /// A sign-in in progress.
@@ -33,12 +36,17 @@ struct Signing {
 
 #[derive(Default)]
 pub(super) struct T3k {
-    pub(super) open: bool,
+    /// The TONE3000 page is the one shown in the IRs area.
+    pub(super) page_open: bool,
     loaded: bool,
     tokens: Option<Tokens>,
     chan: Option<(Sender<Msg>, Receiver<Msg>)>,
     signing: Option<Signing>,
     query: String,
+    sort: Sort,
+    gears: Vec<String>,
+    /// Also show captures that have no Lite model (the pedal only runs Lite).
+    all_sizes: bool,
     results: Option<Page<Tone>>,
     searching: bool,
     selected: Option<usize>,
@@ -47,6 +55,7 @@ pub(super) struct T3k {
     saving: bool,
     /// The last thing to tell the person (true: good news).
     message: Option<(bool, String)>,
+    thumbs: Thumbs,
 }
 
 enum Act {
@@ -57,12 +66,73 @@ enum Act {
     Search(u32),
     Pick(usize),
     Download(usize),
+    Back(usize),
 }
 
 impl T3k {
     pub(super) fn signed_in(&self) -> bool {
         self.tokens.is_some()
     }
+
+    /// Made-up results and a made-up sign-in, to draw the page for a picture (`TONESTRAND_T3K=demo`). Never saved.
+    pub(super) fn demo() -> T3k {
+        let tone = |id: &str, title: &str, who: &str, gear: &str, lic: &str, dl: u32| Tone {
+            id: id.into(),
+            title: title.into(),
+            gear: gear.into(),
+            format: "nam".into(),
+            license: lic.into(),
+            description: "A capture of a real amp, with the gain low and the tone controls at noon. Close-miked.".into(),
+            downloads_count: dl,
+            favorites_count: dl / 40,
+            a2_models_count: 2,
+            sizes: vec!["lite".into(), "standard".into()],
+            user: tone3000::api::Creator { display_name: who.into(), is_verified: true, ..Default::default() },
+            ..Default::default()
+        };
+        let data = vec![
+            tone("1", "Soldano SLO-100 Clean", "Splawn Sound", "amp-cab", "t3k", 20815),
+            tone("2", "Tube Screamer TS808", "Jo Pedals", "pedal", "cc-by", 4320),
+            tone("3", "Marshall Silver Jubilee - Drive", "AmalgamAudio", "amp-cab", "cc-by-nc", 987),
+            tone("4", "Fender Deluxe Reverb", "Studio Seven", "amp", "cco", 312),
+        ];
+        let models = vec![
+            Model { id: "m1".into(), name: "Clean".into(), size: "lite".into(), ..Default::default() },
+            Model { id: "m2".into(), name: "Clean (full size)".into(), size: "standard".into(), ..Default::default() },
+        ];
+        T3k {
+            page_open: true,
+            loaded: true,
+            tokens: Some(Tokens { access_token: "demo".into(), refresh_token: "demo".into(), expires_at: u64::MAX / 2 }),
+            results: Some(Page { total: 4, total_pages: 1, page: 1, page_size: 25, data }),
+            selected: Some(0),
+            models: Some(("1".into(), models)),
+            ..Default::default()
+        }
+    }
+}
+
+fn thousands(n: u32) -> String {
+    let digits: Vec<char> = n.to_string().chars().collect();
+    digits.rchunks(3).rev().map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(",")
+}
+
+fn license_name(l: &str) -> &'static str {
+    match l {
+        "t3k" => "TONE3000 license: the creator's terms on tone3000.com apply",
+        "cc-by" => "Creative Commons: give credit",
+        "cc-by-sa" => "Creative Commons: give credit, share alike",
+        "cc-by-nc" => "Creative Commons: give credit, no commercial use",
+        "cc-by-nc-sa" => "Creative Commons: give credit, no commercial use, share alike",
+        "cc-by-nd" => "Creative Commons: give credit, no changes",
+        "cc-by-nc-nd" => "Creative Commons: give credit, no commercial use, no changes",
+        "cco" => "Public domain (CC0)",
+        _ => "See the capture's page on tone3000.com",
+    }
+}
+
+fn gear_name(g: &str) -> &str {
+    GEARS.iter().find(|(k, _)| *k == g).map(|(_, n)| *n).unwrap_or(g)
 }
 
 impl App {
@@ -168,7 +238,13 @@ impl App {
     fn t3k_search(&mut self, ctx: &egui::Context, page: u32) {
         self.t3k.searching = true;
         self.t3k.message = None;
-        let s = Search { query: self.t3k.query.clone(), gears: Vec::new(), page };
+        let s = Search {
+            query: self.t3k.query.clone(),
+            gears: self.t3k.gears.clone(),
+            sort: self.t3k.sort,
+            lite_only: !self.t3k.all_sizes,
+            page,
+        };
         self.t3k_call(ctx, move |c| c.search(&s), Msg::Results);
     }
 
@@ -188,13 +264,15 @@ impl App {
         let Some(m) = models.get(model).cloned() else { return };
         let several = models.len() > 1;
         let dir = self.tones.folder();
+        let opts = self.nam_opts();
         self.t3k.saving = true;
         self.t3k.message = None;
         self.t3k_call(
             ctx,
             move |c| {
                 let bytes = c.download(&m)?;
-                tone3000::save::save_model(&dir, &tone, &m, several, &bytes).map_err(Error::Local)
+                let path = tone3000::save::save_model(&dir, &tone, &m, several, &bytes).map_err(Error::Local)?;
+                Ok((path, tone3000::save::pedal_check(&bytes, opts).err()))
             },
             Msg::Saved,
         );
@@ -202,6 +280,7 @@ impl App {
 
     /// Once per frame: take the answers of the background work.
     pub(super) fn poll_t3k(&mut self, ctx: &egui::Context) {
+        self.t3k.thumbs.poll(ctx);
         let mut msgs = Vec::new();
         if let Some((_, rx)) = &self.t3k.chan {
             while let Ok(m) = rx.try_recv() {
@@ -269,9 +348,12 @@ impl App {
                 Msg::Saved(r) => {
                     self.t3k.saving = false;
                     match r {
-                        Ok(p) => {
+                        Ok((p, problem)) => {
                             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                            self.t3k.message = Some((true, format!("Saved \"{name}\" in the IR and NAM library.")));
+                            self.t3k.message = Some(match problem {
+                                None => (true, format!("Saved \"{name}\" in the library. The pedal can use it.")),
+                                Some(why) => (false, format!("Saved \"{name}\" in the library, but the pedal can't use it: {why}")),
+                            });
                             self.note(LogLevel::Good, format!("Downloaded {} from TONE3000.", p.display()));
                             let opts = self.nam_opts();
                             self.start_tones_scan(opts);
@@ -325,7 +407,7 @@ impl App {
                 } else {
                     ui.label(RichText::new("Not signed in.").color(muted()));
                 }
-                if theme::primary_button(ui, "Get captures...").clicked() {
+                if theme::primary_button(ui, "Browse captures...").clicked() {
                     open = true;
                 }
             });
@@ -345,140 +427,185 @@ impl App {
             self.t3k_sign_out();
         }
         if open {
-            self.t3k.open = true;
+            self.open_t3k_page();
         }
     }
 
-    /// The window for finding and downloading captures.
-    pub(super) fn t3k_window(&mut self, ctx: &egui::Context) {
-        if !self.t3k.open {
-            return;
-        }
+    /// Show the TONE3000 page (in the IRs area).
+    pub(super) fn open_t3k_page(&mut self) {
+        self.view = View::Irs;
+        self.irs_local = true;
+        self.t3k.page_open = true;
+        self.scan_tones();
+    }
+
+    /// The page for finding and downloading captures.
+    pub(super) fn t3k_page(&mut self, ctx: &egui::Context) {
         self.t3k_load();
         if self.t3k.signed_in() && self.t3k.results.is_none() && !self.t3k.searching && self.t3k.message.is_none() {
             self.t3k_search(ctx, 1);
         }
-        let mut open = true;
+        // What is already in the library, from the notes beside the captures.
+        let mut have_models: HashSet<String> = HashSet::new();
+        let mut have_tones: HashSet<String> = HashSet::new();
+        for src in self.tones.entries.iter().filter_map(|e| e.source.as_ref()) {
+            have_models.insert(src.model_id.clone());
+            have_tones.insert(src.tone_id.clone());
+        }
         let mut act: Option<Act> = None;
+        let mut sort_changed = false;
         let t = &mut self.t3k;
-        egui::Window::new("Get captures from TONE3000")
-            .open(&mut open)
-            .collapsible(false)
-            .default_size([600.0, 560.0])
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+        // Left of the detail: the search and the list.
+        if t.signed_in() {
+            egui::SidePanel::right("t3k_detail")
+                .exact_width(360.0)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 6, right: 18, top: 18, bottom: 12 }))
+                .show(ctx, |ui| detail(ui, t, &have_models, &mut act));
+        }
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(i) = theme::segmented(ui, &["On the pedal", "On this computer", "TONE3000"], 2) {
+                    act = Some(Act::Back(i));
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new("TONE3000").size(24.0).strong());
+                theme::help(
+                    ui,
+                    "Find NAM captures on tone3000.com and save them into your IR and NAM library. They are kept on this computer, so they work without \
+                     internet. Only captures the NAM A2 Lite block can run are shown unless you turn that filter off.",
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if t.signed_in() && ui.small_button("Sign out").clicked() {
+                        act = Some(Act::SignOut);
+                    }
+                    ui.hyperlink_to(RichText::new("tone3000.com").small(), SITE);
                     ui.label(RichText::new("Powered by").small().color(muted()));
-                    ui.hyperlink_to(RichText::new("TONE3000").small().strong(), SITE);
-                    ui.hyperlink_to(RichText::new("Browse everything on tone3000.com").small(), format!("{SITE}/search"));
-                    if t.signed_in() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.small_button("Sign out").clicked() {
-                                act = Some(Act::SignOut);
-                            }
-                        });
-                    }
-                });
-                ui.add_space(6.0);
-                if let Some((good, text)) = &t.message {
-                    let colour = if *good { accent() } else { Color32::from_rgb(220, 90, 80) };
-                    ui.label(RichText::new(text).color(colour));
-                    ui.add_space(4.0);
-                }
-                if !t.signed_in() {
-                    sign_in_card(ui, t, &mut act);
-                    return;
-                }
-                ui.horizontal(|ui| {
-                    let r = theme::search_box(ui, &mut t.query, "Search captures (an amp, a pedal, a name)", 340.0);
-                    let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if (theme::primary_button(ui, "Search").clicked() || go) && !t.searching {
-                        act = Some(Act::Search(1));
-                    }
-                    if t.searching {
-                        ui.label(RichText::new("Searching...").small().color(accent()));
-                    }
-                });
-                ui.add_space(6.0);
-                let (page, total_pages) = t.results.as_ref().map(|r| (r.page.max(1), r.total_pages)).unwrap_or((1, 0));
-                egui::ScrollArea::vertical().id_salt("t3k_results").max_height(230.0).auto_shrink([false, true]).show(ui, |ui| {
-                    let Some(res) = &t.results else { return };
-                    if res.data.is_empty() && !t.searching {
-                        ui.label(RichText::new("Nothing found.").color(muted()));
-                    }
-                    for (i, tone) in res.data.iter().enumerate() {
-                        let title = if tone.title.is_empty() { "(no title)" } else { tone.title.as_str() };
-                        let sub = format!(
-                            "{} · {} · {} · {} model{}",
-                            tone.user.shown(),
-                            tone.gear,
-                            tone.license,
-                            tone.a2_models_count,
-                            if tone.a2_models_count == 1 { "" } else { "s" }
-                        );
-                        let r = ui.selectable_label(t.selected == Some(i), RichText::new(title).strong());
-                        ui.label(RichText::new(sub).small().color(muted()));
-                        if r.clicked() {
-                            act = Some(Act::Pick(i));
-                        }
-                        ui.add_space(2.0);
-                    }
-                });
-                if total_pages > 1 {
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(page > 1 && !t.searching, egui::Button::new("Previous")).clicked() {
-                            act = Some(Act::Search(page - 1));
-                        }
-                        ui.label(format!("Page {page} of {total_pages}"));
-                        if ui.add_enabled(page < total_pages && !t.searching, egui::Button::new("Next")).clicked() {
-                            act = Some(Act::Search(page + 1));
-                        }
-                    });
-                }
-                ui.add_space(6.0);
-                let Some(tone) = t.selected.and_then(|i| t.results.as_ref()?.data.get(i)) else { return };
-                theme::card(ui, |ui| {
-                    ui.label(RichText::new(&tone.title).strong().size(16.0));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new("by").color(muted()));
-                        if tone.user.url.is_empty() {
-                            ui.label(tone.user.shown());
-                        } else {
-                            ui.hyperlink_to(tone.user.shown(), &tone.user.url);
-                        }
-                        ui.label(RichText::new(format!("· licence {}", tone.license)).color(muted()));
-                        if !tone.url.is_empty() {
-                            ui.hyperlink_to("Open on TONE3000", &tone.url);
-                        }
-                    });
-                    if !tone.description.is_empty() {
-                        let d: String = tone.description.chars().take(300).collect();
-                        ui.label(RichText::new(d).small().color(muted()));
-                    }
-                    ui.add_space(4.0);
-                    if t.loading_models {
-                        ui.label(RichText::new("Loading...").small().color(accent()));
-                    }
-                    if let Some((_, models)) = &t.models {
-                        if models.is_empty() {
-                            ui.label(RichText::new("No A2 model here.").color(muted()));
-                        }
-                        for (i, m) in models.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                let name = if m.name.is_empty() { "Model" } else { m.name.as_str() };
-                                ui.label(name);
-                                if ui.add_enabled(!t.saving, egui::Button::new("Download")).clicked() {
-                                    act = Some(Act::Download(i));
-                                }
-                            });
-                        }
-                        if t.saving {
-                            ui.label(RichText::new("Saving...").small().color(accent()));
-                        }
-                    }
                 });
             });
-        self.t3k.open = open;
+            ui.add_space(6.0);
+            if let Some((good_news, text)) = &t.message {
+                let colour = if *good_news { accent() } else { bad() };
+                ui.label(RichText::new(text).color(colour));
+                ui.add_space(4.0);
+            }
+            if !t.signed_in() {
+                sign_in_card(ui, t, &mut act);
+                return;
+            }
+            ui.horizontal_wrapped(|ui| {
+                let r = theme::search_box(ui, &mut t.query, "Search captures: an amp, a pedal, a name", 300.0);
+                let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (theme::primary_button(ui, "Search").clicked() || go) && !t.searching {
+                    act = Some(Act::Search(1));
+                }
+                egui::ComboBox::from_id_salt("t3k_sort").selected_text(t.sort.label()).width(140.0).show_ui(ui, |ui| {
+                    for s in Sort::ALL {
+                        if ui.selectable_value(&mut t.sort, s, s.label()).changed() {
+                            sort_changed = true;
+                        }
+                    }
+                });
+                if ui
+                    .checkbox(&mut t.all_sizes, "Include captures the pedal can't run")
+                    .on_hover_text("The pedal runs Lite captures only. Other sizes can still be downloaded and kept.")
+                    .changed()
+                {
+                    sort_changed = true;
+                }
+                if t.searching {
+                    ui.label(RichText::new("Searching...").small().color(accent()));
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Gear").small().color(muted()));
+                let all = t.gears.is_empty();
+                if ui.selectable_label(all, "All").clicked() && !all {
+                    t.gears.clear();
+                    sort_changed = true;
+                }
+                for (key, name) in GEARS {
+                    let on = t.gears.iter().any(|g| g == key);
+                    if ui.selectable_label(on, name).clicked() {
+                        if on {
+                            t.gears.retain(|g| g != key);
+                        } else {
+                            t.gears.push(key.to_owned());
+                        }
+                        sort_changed = true;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            let (page, pages, total) = t.results.as_ref().map(|r| (r.page.max(1), r.total_pages, r.total)).unwrap_or((1, 0, 0));
+            if t.results.is_some() {
+                ui.label(RichText::new(format!("{} capture{}", thousands(total), if total == 1 { "" } else { "s" })).small().color(muted()));
+            }
+            let room = (ui.available_height() - 34.0).max(120.0);
+            egui::ScrollArea::vertical().id_salt("t3k_results").max_height(room).auto_shrink([false, false]).show(ui, |ui| {
+                let Some(res) = t.results.as_ref() else { return };
+                if res.data.is_empty() && !t.searching {
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Nothing found. Try another word, or turn a filter off.").color(muted()));
+                }
+                for (i, tone) in res.data.iter().enumerate() {
+                    let on = t.selected == Some(i);
+                    let r = egui::Frame::new()
+                        .fill(if on { accent().linear_multiply(0.18) } else { card_bg() })
+                        .corner_radius(egui::CornerRadius::same(6))
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                picture(ui, &mut t.thumbs, tone.images.first().map(String::as_str).unwrap_or(""), 64.0);
+                                ui.vertical(|ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(if tone.title.is_empty() { "(no title)" } else { &tone.title }).strong());
+                                        if have_tones.contains(&tone.id) {
+                                            theme::pill(ui, "in your library", good());
+                                        }
+                                    });
+                                    ui.horizontal_wrapped(|ui| {
+                                        let who = tone.user.shown();
+                                        ui.label(RichText::new(if tone.user.is_verified { format!("{who} (verified)") } else { who.to_owned() }).small().color(muted()));
+                                        theme::pill(ui, gear_name(&tone.gear), blue());
+                                        if tone.sizes.iter().any(|s| s == "lite") {
+                                            theme::pill(ui, "Lite", good());
+                                        }
+                                        theme::pill(ui, &tone.license, muted());
+                                    });
+                                    ui.label(
+                                        RichText::new(format!("{} downloads · {} favourites", thousands(tone.downloads_count), thousands(tone.favorites_count)))
+                                            .small()
+                                            .color(muted()),
+                                    );
+                                });
+                            });
+                        })
+                        .response
+                        .interact(egui::Sense::click());
+                    if r.clicked() {
+                        act = Some(Act::Pick(i));
+                    }
+                    ui.add_space(3.0);
+                }
+            });
+            if pages > 1 {
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(page > 1 && !t.searching, egui::Button::new("Previous")).clicked() {
+                        act = Some(Act::Search(page - 1));
+                    }
+                    ui.label(format!("Page {page} of {pages}"));
+                    if ui.add_enabled(page < pages && !t.searching, egui::Button::new("Next")).clicked() {
+                        act = Some(Act::Search(page + 1));
+                    }
+                });
+            }
+        });
+        if sort_changed {
+            act = Some(Act::Search(1));
+        }
         match act {
             Some(Act::SignBrowser) => self.t3k_sign_in(ctx, true),
             Some(Act::SignDevice) => self.t3k_sign_in(ctx, false),
@@ -487,9 +614,113 @@ impl App {
             Some(Act::Search(p)) => self.t3k_search(ctx, p),
             Some(Act::Pick(i)) => self.t3k_pick(ctx, i),
             Some(Act::Download(i)) => self.t3k_download(ctx, i),
+            Some(Act::Back(i)) => {
+                self.t3k.page_open = false;
+                self.irs_local = i == 1;
+                if i == 0 && self.irs.is_none() && self.connected.is_some() && self.link.is_some() {
+                    self.send(Cmd::ListIrs);
+                }
+            }
             None => {}
         }
     }
+}
+
+/// A picture in a square of this size (a grey square while it comes, or when there is none).
+fn picture(ui: &mut egui::Ui, thumbs: &mut Thumbs, url: &str, side: f32) {
+    let size = Vec2::splat(side);
+    match thumbs.get(ui.ctx(), url) {
+        Some(tex) => {
+            ui.add(egui::Image::new(tex).fit_to_exact_size(size).corner_radius(egui::CornerRadius::same(6)));
+        }
+        None => {
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            ui.painter().rect_filled(rect, egui::CornerRadius::same(6), wash(30));
+        }
+    }
+}
+
+/// The right-hand side: the picked capture, its details and its models.
+fn detail(ui: &mut egui::Ui, t: &mut T3k, have_models: &HashSet<String>, act: &mut Option<Act>) {
+    let Some(tone) = t.selected.and_then(|i| t.results.as_ref()?.data.get(i)).cloned() else {
+        ui.add_space(40.0);
+        ui.label(RichText::new("Pick a capture to see its details.").color(muted()));
+        return;
+    };
+    egui::ScrollArea::vertical().id_salt("t3k_detail_scroll").auto_shrink([false, false]).show(ui, |ui| {
+        let url = tone.images.first().map(String::as_str).unwrap_or("");
+        if !url.is_empty() {
+            picture(ui, &mut t.thumbs, url, ui.available_width().min(330.0));
+            ui.add_space(6.0);
+        }
+        ui.label(RichText::new(&tone.title).strong().size(18.0));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("by").color(muted()));
+            if tone.user.url.is_empty() {
+                ui.label(tone.user.shown());
+            } else {
+                ui.hyperlink_to(tone.user.shown(), &tone.user.url);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            theme::pill(ui, gear_name(&tone.gear), blue());
+            theme::pill(ui, &tone.license, muted());
+        });
+        ui.label(RichText::new(license_name(&tone.license)).small().color(muted()));
+        ui.label(
+            RichText::new(format!("{} downloads · {} favourites", thousands(tone.downloads_count), thousands(tone.favorites_count)))
+                .small()
+                .color(muted()),
+        );
+        if !tone.url.is_empty() {
+            ui.hyperlink_to("Open on tone3000.com", &tone.url);
+        }
+        if !tone.description.is_empty() {
+            ui.add_space(4.0);
+            ui.label(RichText::new(tone.description.chars().take(700).collect::<String>()).small());
+        }
+        ui.add_space(8.0);
+        theme::section(ui, "Models");
+        if t.loading_models {
+            ui.label(RichText::new("Loading...").small().color(accent()));
+        }
+        if let Some((id, models)) = &t.models {
+            if *id != tone.id {
+                return;
+            }
+            if models.is_empty() {
+                ui.label(RichText::new("No NAM A2 model here.").color(muted()));
+            }
+            for (i, m) in models.iter().enumerate() {
+                theme::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(if m.name.is_empty() { "Model" } else { &m.name }).strong());
+                        if m.is_lite() {
+                            theme::pill(ui, "Lite", good());
+                        } else if !m.size.is_empty() {
+                            theme::pill(ui, &m.size, orange());
+                        }
+                    });
+                    if !m.is_lite() {
+                        ui.label(RichText::new("The pedal runs Lite captures only. You can still keep this one.").small().color(muted()));
+                    }
+                    ui.horizontal(|ui| {
+                        let have = have_models.contains(&m.id) && !m.id.is_empty();
+                        if have {
+                            theme::pill(ui, "in your library", good());
+                        }
+                        let label = if have { "Download again" } else { "Download" };
+                        if ui.add_enabled(!t.saving, egui::Button::new(label)).clicked() {
+                            *act = Some(Act::Download(i));
+                        }
+                    });
+                });
+            }
+            if t.saving {
+                ui.label(RichText::new("Saving...").small().color(accent()));
+            }
+        }
+    });
 }
 
 fn sign_in_card(ui: &mut egui::Ui, t: &T3k, act: &mut Option<Act>) {
@@ -525,4 +756,14 @@ fn sign_in_card(ui: &mut egui::Ui, t: &T3k, act: &mut Option<Act>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thousands;
+
+    #[test]
+    fn thousands_get_commas() {
+        assert_eq!([0, 999, 1000, 20815, 1234567].map(thousands), ["0", "999", "1,000", "20,815", "1,234,567"]);
+    }
 }

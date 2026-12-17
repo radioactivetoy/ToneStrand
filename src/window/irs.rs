@@ -193,6 +193,9 @@ impl App {
 
     pub(super) fn irs_page(&mut self, ctx: &egui::Context) {
         if self.irs_local {
+            if self.t3k.page_open {
+                return self.t3k_page(ctx);
+            }
             return self.tones_page(ctx);
         }
         let connected = self.connected.is_some() && self.link.is_some();
@@ -200,8 +203,10 @@ impl App {
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if theme::segmented(ui, &["On the pedal", "On this computer"], 0) == Some(1) {
+                    let pick = theme::segmented(ui, &["On the pedal", "On this computer", "TONE3000"], 0);
+                    if pick.is_some_and(|i| i >= 1) {
                         self.irs_local = true;
+                        self.t3k.page_open = pick == Some(2);
                         self.scan_tones();
                         // Sending from the library needs the pedal's IR list (to find free slots).
                         if connected && self.irs.is_none() {
@@ -456,8 +461,10 @@ impl App {
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    if theme::segmented(ui, &["On the pedal", "On this computer"], 1) == Some(0) {
-                        back = true;
+                    match theme::segmented(ui, &["On the pedal", "On this computer", "TONE3000"], 1) {
+                        Some(0) => back = true,
+                        Some(2) => get_captures = true,
+                        _ => {}
                     }
                     ui.add_space(8.0);
                     ui.label(RichText::new("IR and NAM library").size(24.0).strong());
@@ -476,9 +483,6 @@ impl App {
                     if self.tones.scanning {
                         ui.label(RichText::new("Scanning...").small().color(accent()));
                     }
-                    if ui.button("Get captures from TONE3000").clicked() {
-                        get_captures = true;
-                    }
                 });
                 ui.add_space(8.0);
                 self.tones.ui(ui, can_send, opts)
@@ -495,7 +499,7 @@ impl App {
             }
         }
         if get_captures {
-            self.t3k.open = true;
+            self.open_t3k_page();
         }
         if back {
             self.irs_local = false;

@@ -12,6 +12,37 @@ pub fn sidecar_path(nam: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Where a saved capture came from (the sidecar's content).
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Source {
+    pub source: String,
+    pub tone_id: String,
+    pub tone_title: String,
+    pub tone_url: String,
+    pub creator: String,
+    pub creator_url: String,
+    pub license: String,
+    pub model_id: String,
+    pub model_name: String,
+    pub model_size: String,
+    pub content_hash: String,
+    pub downloaded_at: u64,
+}
+
+/// The source note beside a capture, when there is a readable one.
+pub fn read_source(nam: &Path) -> Option<Source> {
+    let text = std::fs::read_to_string(sidecar_path(nam)).ok()?;
+    let s: Source = serde_json::from_str(&text).ok()?;
+    (s.source == "TONE3000").then_some(s)
+}
+
+/// Whether a downloaded model can run on the pedal (an A2 Lite capture); the reason when it cannot.
+pub fn pedal_check(bytes: &[u8], opts: crate::nam::Options) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "it is not text".to_owned())?;
+    crate::nam::convert(text, opts).map(|_| ())
+}
+
 /// The file name for a model: the tone's title, and the model's name when the tone has several models.
 pub fn file_name(tone: &Tone, model: &Model, several: bool) -> String {
     let mut n = if tone.title.trim().is_empty() { format!("TONE3000 {}", tone.id) } else { tone.title.trim().to_owned() };
@@ -30,19 +61,20 @@ pub fn save_model(dir: &Path, tone: &Tone, model: &Model, several: bool, bytes: 
     std::fs::create_dir_all(dir).map_err(|e| format!("can't make {} ({e})", dir.display()))?;
     let path = crate::files::unique_path(dir, &file_name(tone, model, several));
     crate::files::write_atomic(&path, bytes).map_err(|e| format!("can't write {} ({e})", path.display()))?;
-    let record = serde_json::json!({
-        "source": "TONE3000",
-        "tone_id": tone.id,
-        "tone_title": tone.title,
-        "tone_url": tone.url,
-        "creator": tone.user.shown(),
-        "creator_url": tone.user.url,
-        "license": tone.license,
-        "model_id": model.id,
-        "model_name": model.name,
-        "content_hash": model.content_hash,
-        "downloaded_at": super::now_secs(),
-    });
+    let record = Source {
+        source: "TONE3000".into(),
+        tone_id: tone.id.clone(),
+        tone_title: tone.title.clone(),
+        tone_url: tone.url.clone(),
+        creator: tone.user.shown().to_owned(),
+        creator_url: tone.user.url.clone(),
+        license: tone.license.clone(),
+        model_id: model.id.clone(),
+        model_name: model.name.clone(),
+        model_size: model.size.clone(),
+        content_hash: model.content_hash.clone(),
+        downloaded_at: super::now_secs(),
+    };
     let side = sidecar_path(&path);
     // The capture is saved; a failed record is reported but does not undo it.
     if let Err(e) = crate::files::write_atomic(&side, serde_json::to_string_pretty(&record).unwrap_or_default().as_bytes()) {

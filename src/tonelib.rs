@@ -30,6 +30,8 @@ pub struct Entry {
     pub converted: Option<PathBuf>,
     /// For a capture: why it can't be converted (not an A2 Lite capture, another rate...).
     pub problem: Option<String>,
+    /// For a capture downloaded from TONE3000: where it came from (read from the note beside it).
+    pub source: Option<crate::tone3000::save::Source>,
 }
 
 pub enum Action {
@@ -118,7 +120,16 @@ fn read_library(root: &Path, opts: crate::nam::Options) -> (Vec<String>, Vec<Ent
                 "nam" => {
                     let c = converted_path(p);
                     let problem = nam_problem(p, opts);
-                    entries.push(Entry { kind: Kind::Nam, path: p.clone(), name, folder, converted: c.is_file().then_some(c), problem });
+                    let source = crate::tone3000::save::read_source(p);
+                    entries.push(Entry {
+                        kind: Kind::Nam,
+                        path: p.clone(),
+                        name,
+                        folder,
+                        converted: c.is_file().then_some(c),
+                        problem,
+                        source,
+                    });
                 }
                 "wav" if !paired.contains(p) => {
                     let nam_wav = std::fs::read(p)
@@ -132,6 +143,7 @@ fn read_library(root: &Path, opts: crate::nam::Options) -> (Vec<String>, Vec<Ent
                         folder,
                         converted: None,
                         problem: None,
+                        source: None,
                     });
                 }
                 _ => {}
@@ -175,7 +187,12 @@ fn nam_problem(p: &Path, opts: crate::nam::Options) -> Option<String> {
 /// has moved: if that fails, both stay where they were.
 fn move_dropped(f: &Path, dir: &Path) -> Result<(), String> {
     let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    folders::move_into(f, dir).map_err(|e| format!("Could not move \"{name}\": {e}"))?;
+    let to = folders::move_into(f, dir).map_err(|e| format!("Could not move \"{name}\": {e}"))?;
+    // The note of where a TONE3000 capture came from goes with it (a failure here loses only the note).
+    let side = crate::tone3000::save::sidecar_path(f);
+    if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("nam")) && side.is_file() {
+        let _ = std::fs::rename(&side, crate::tone3000::save::sidecar_path(&to));
+    }
     let conv = converted_path(f);
     if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("nam")) && conv.is_file() {
         folders::move_into(&conv, dir).map_err(|e| format!("Moved \"{name}\" but not its converted file: {e}"))?;
@@ -360,6 +377,7 @@ impl ToneLib {
                     if ui.add_enabled(!picked.is_empty(), egui::Button::new(RichText::new("Delete...").color(bad()))).clicked() {
                         let mut files: Vec<PathBuf> = picked.iter().map(|&i| self.entries[i].path.clone()).collect();
                         files.extend(picked.iter().filter_map(|&i| self.entries[i].converted.clone()));
+                        files.extend(picked.iter().filter(|&&i| self.entries[i].source.is_some()).map(|&i| crate::tone3000::save::sidecar_path(&self.entries[i].path)));
                         self.confirm_delete = Some(files);
                     }
                     if !picked.is_empty() && ui.small_button("Clear selection").clicked() {
@@ -402,6 +420,11 @@ impl ToneLib {
                                     if self.current.is_none() && !e.folder.is_empty() {
                                         ui.label(RichText::new(&e.folder).small().color(accent()));
                                     }
+                                    if let Some(src) = &e.source {
+                                        let who = if src.creator.is_empty() { "TONE3000".to_owned() } else { format!("TONE3000 · {}", src.creator) };
+                                        let text = if src.license.is_empty() { who } else { format!("{who} · {}", src.license) };
+                                        ui.label(RichText::new(text).small().color(muted()));
+                                    }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match (&e.kind, &e.converted, &e.problem) {
                                         (Kind::Nam, _, Some(p)) => {
                                             theme::help(ui, p);
@@ -439,6 +462,12 @@ impl ToneLib {
                             if !cfg!(target_os = "android") && ui.button("Show in Explorer").clicked() {
                                 folders::open_in_explorer(e.path.parent().unwrap_or(&self.root));
                                 ui.close_menu();
+                            }
+                            if let Some(src) = e.source.as_ref().filter(|s| !s.tone_url.is_empty()) {
+                                if ui.button("Open on TONE3000").clicked() {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(&src.tone_url));
+                                    ui.close_menu();
+                                }
                             }
                             if e.kind == Kind::Nam && e.problem.is_none() && ui.button(if e.converted.is_some() { "Convert again" } else { "Convert" }).clicked() {
                                 convert_this = true;
@@ -577,6 +606,22 @@ mod tests {
         move_dropped(&nam, &to).unwrap();
         assert!(to.join("Amp.nam").is_file() && to.join("Amp NAM.wav").is_file());
         assert!(!nam.exists() && !converted_path(&nam).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_tone3000_note_is_read_and_moves_with_its_capture() {
+        use crate::tone3000::save::{read_source, sidecar_path};
+        let d = scratch("note");
+        let (nam, to) = (d.join("Amp.nam"), d.join("Amps"));
+        std::fs::write(&nam, b"n").unwrap();
+        std::fs::write(sidecar_path(&nam), r#"{"source":"TONE3000","creator":"Jo","license":"cc-by","tone_url":"https://x/y"}"#).unwrap();
+        let mut lib = ToneLib::new(d.clone());
+        lib.scan(crate::nam::Options::default());
+        assert_eq!(lib.entries[0].source.as_ref().map(|s| s.creator.as_str()), Some("Jo"));
+        move_dropped(&nam, &to).unwrap();
+        assert!(!sidecar_path(&nam).exists());
+        assert_eq!(read_source(&to.join("Amp.nam")).map(|s| s.license), Some("cc-by".to_owned()));
         let _ = std::fs::remove_dir_all(&d);
     }
 

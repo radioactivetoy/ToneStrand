@@ -30,7 +30,10 @@ impl App {
         let mut app = App::bare(settings, cc.egui_ctx.clone(), tx_local.clone(), box_rx, library_dir);
         app.layout_override = layout_override;
         app.pin_override = std::env::var("TONESTRAND_PIN").is_ok_and(|v| v == "1");
-        app.t3k.open = std::env::var("TONESTRAND_T3K").is_ok_and(|v| v == "1");
+        if std::env::var("TONESTRAND_T3K").is_ok_and(|v| v == "demo") {
+            app.t3k = t3k::T3k::demo();
+            app.irs_local = true;
+        }
         app.settings_tab = std::env::var("TONESTRAND_SETTINGS").ok().and_then(|v| settings::SettingsTab::named(&v)).unwrap_or_default();
         app._mdns = mdns;
         app.screenshot = screenshot.map(|p| (p, 0, false));

@@ -23,6 +23,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 mdns-sd = "0.13"
 png = "0.17"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 dirs = "5"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]

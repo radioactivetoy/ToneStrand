@@ -46,6 +46,8 @@ pub struct Creator {
     pub display_name: String,
     #[serde(deserialize_with = "text")]
     pub url: String,
+    #[serde(deserialize_with = "nn")]
+    pub is_verified: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -78,6 +80,13 @@ pub struct Tone {
     /// How many A2 models the tone has (the ones ToneStrand can use).
     #[serde(deserialize_with = "nn")]
     pub a2_models_count: u32,
+    #[serde(deserialize_with = "nn")]
+    pub downloads_count: u32,
+    #[serde(deserialize_with = "nn")]
+    pub favorites_count: u32,
+    /// Model sizes the tone has (`standard`, `lite`, `feather`, `nano`, `custom`).
+    #[serde(deserialize_with = "nn")]
+    pub sizes: Vec<String>,
 }
 
 /// A make or a tag.
@@ -105,6 +114,7 @@ pub struct Model {
     pub architecture_version: String,
     #[serde(deserialize_with = "text")]
     pub content_hash: String,
+    /// `standard`, `lite`, `feather`, `nano` or `custom`.
     #[serde(deserialize_with = "text")]
     pub size: String,
 }
@@ -143,11 +153,53 @@ impl Tone {
 }
 
 impl Model {
+    /// The size the NAM A2 Lite block on the pedal runs.
+    pub fn is_lite(&self) -> bool {
+        self.size.eq_ignore_ascii_case("lite")
+    }
+
     /// A2 captures have architecture 2 (the API's default when the field is missing).
     pub fn is_a2(&self) -> bool {
         self.architecture_version.is_empty() || self.architecture_version == "2"
     }
 }
+
+/// How results are ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Sort {
+    /// The API's own choice: best match for a search, trending without one.
+    #[default]
+    Auto,
+    Trending,
+    Newest,
+    MostDownloaded,
+}
+
+impl Sort {
+    pub const ALL: [Sort; 4] = [Sort::Auto, Sort::Trending, Sort::Newest, Sort::MostDownloaded];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sort::Auto => "Best match",
+            Sort::Trending => "Trending",
+            Sort::Newest => "Newest",
+            Sort::MostDownloaded => "Most downloaded",
+        }
+    }
+
+    fn api(self) -> Option<&'static str> {
+        match self {
+            Sort::Auto => None,
+            Sort::Trending => Some("trending"),
+            Sort::Newest => Some("newest"),
+            Sort::MostDownloaded => Some("downloads-all-time"),
+        }
+    }
+}
+
+/// The gear types a capture can be (the API's `gears` values).
+pub const GEARS: [(&str, &str); 6] =
+    [("amp", "Amp"), ("amp-cab", "Amp + cab"), ("pedal", "Pedal"), ("outboard", "Outboard"), ("cab", "Cab"), ("space", "Space")];
 
 /// What to look for. Only NAM is ever asked for.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -155,6 +207,9 @@ pub struct Search {
     pub query: String,
     /// Gear types (`amp`, `pedal`, ...); empty for all.
     pub gears: Vec<String>,
+    pub sort: Sort,
+    /// Only captures that have a Lite model (the size the pedal runs).
+    pub lite_only: bool,
     /// From 1.
     pub page: u32,
 }
@@ -168,8 +223,28 @@ impl Search {
         if !self.gears.is_empty() {
             q.push_str(&format!("&gears={}", urlencode(&self.gears.join("_"))));
         }
+        if let Some(s) = self.sort.api() {
+            q.push_str(&format!("&sort={s}"));
+        }
+        if self.lite_only {
+            q.push_str("&sizes=lite");
+        }
         q
     }
+}
+
+/// A picture from TONE3000's own file host (no sign-in needed). Only https addresses of tone3000.com are read.
+pub fn fetch_picture(http: &dyn Http, url: &str, max: usize) -> Result<Vec<u8>, Error> {
+    let host = host_of(url);
+    let ok = url.starts_with("https://") && (host == "tone3000.com" || host.ends_with(".tone3000.com"));
+    if !ok {
+        return Err(Error::Bad("the picture is not on tone3000.com".into()));
+    }
+    let r = http.send(&Request { method: Method::Get, url: url.to_owned(), bearer: None }, max).map_err(Error::Offline)?;
+    if r.status >= 400 {
+        return Err(status_error(&r));
+    }
+    Ok(r.body)
 }
 
 /// A signed-in conversation with the API.
@@ -311,8 +386,11 @@ mod tests {
 
     #[test]
     fn search_query_is_nam_only_and_encoded() {
-        let q = Search { query: " tweed & co ".into(), gears: vec!["amp".into(), "pedal".into()], page: 0 }.query_string();
+        let q = Search { query: " tweed & co ".into(), gears: vec!["amp".into(), "pedal".into()], page: 0, ..Default::default() }
+            .query_string();
         assert_eq!(q, "format=nam&page_size=25&page=1&query=tweed%20%26%20co&gears=amp_pedal");
+        let q = Search { sort: Sort::MostDownloaded, lite_only: true, page: 2, ..Default::default() }.query_string();
+        assert_eq!(q, "format=nam&page_size=25&page=2&sort=downloads-all-time&sizes=lite");
     }
 
     #[test]
@@ -381,7 +459,7 @@ mod tests {
         let f = Fake::default();
         f.push(
             200,
-            r#"{"data":[{"id":1,"model_url":"https://x/m/1","architecture_version":2,"content_hash":"h"},
+            r#"{"data":[{"id":1,"model_url":"https://x/m/1","architecture_version":2,"content_hash":"h","size":"lite"},
                          {"id":2,"model_url":"https://x/m/2","architecture_version":"1"},
                          {"id":3,"model_url":"https://x/m/3"}]}"#,
         );
@@ -459,6 +537,18 @@ mod tests {
         assert!(
             matches!(c.download(&Model { model_url: "https://x/a".into(), ..Default::default() }), Err(Error::Bad(e)) if e.contains("redirects"))
         );
+    }
+
+    #[test]
+    fn pictures_only_from_tone3000() {
+        let f = Fake::default();
+        f.push(200, "IMG");
+        assert_eq!(fetch_picture(&f, "https://assets.tone3000.com/a.jpg", 100).unwrap(), b"IMG");
+        assert_eq!(f.seen.borrow()[0].bearer, None);
+        for bad in ["http://assets.tone3000.com/a.jpg", "https://evil.example/a.jpg", "https://tone3000.com.evil.example/a.jpg"] {
+            assert!(matches!(fetch_picture(&f, bad, 100), Err(Error::Bad(_))), "{bad}");
+        }
+        assert_eq!(f.seen.borrow().len(), 1);
     }
 
     #[test]
