@@ -322,6 +322,11 @@ fn capture_picker(ui: &mut egui::Ui, cur: i64, nam: bool) -> Option<i64> {
                 if ui.selectable_label(!(1..=128).contains(&cur), "<EMPTY>").clicked() {
                     picked = Some(0);
                 }
+                ui.separator();
+                if ui.button("Find more captures on TONE3000...").on_hover_text("Open the TONE3000 page in the IRs area").clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(crate::window::T3K_OPEN_REQUEST), true));
+                    ui.close_menu();
+                }
             } else {
                 section(ui, "IRS", &irs, ink());
                 section(ui, "NOT SORTED YET", &unknown, ink());

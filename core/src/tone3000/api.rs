@@ -84,6 +84,9 @@ pub struct Tone {
     pub downloads_count: u32,
     #[serde(deserialize_with = "nn")]
     pub favorites_count: u32,
+    /// This person has favourited it.
+    #[serde(deserialize_with = "nn")]
+    pub is_favorite: bool,
     /// Model sizes the tone has (`standard`, `lite`, `feather`, `nano`, `custom`).
     #[serde(deserialize_with = "nn")]
     pub sizes: Vec<String>,
@@ -97,6 +100,9 @@ pub struct Named {
     pub id: String,
     #[serde(deserialize_with = "text")]
     pub name: String,
+    /// How many tones have it (in the `/makes` and `/tags` lists).
+    #[serde(deserialize_with = "nn")]
+    pub tones_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -208,6 +214,10 @@ pub struct Search {
     /// Gear types (`amp`, `pedal`, ...); empty for all.
     pub gears: Vec<String>,
     pub sort: Sort,
+    /// Make or model names (matched exactly, any of them); empty for all.
+    pub makes: Vec<String>,
+    /// Tag names (matched exactly, any of them); empty for all.
+    pub tags: Vec<String>,
     /// Only captures that have a Lite model (the size the pedal runs).
     pub lite_only: bool,
     /// From 1.
@@ -222,6 +232,12 @@ impl Search {
         }
         if !self.gears.is_empty() {
             q.push_str(&format!("&gears={}", urlencode(&self.gears.join("_"))));
+        }
+        if !self.makes.is_empty() {
+            q.push_str(&format!("&makes={}", urlencode(&self.makes.join("_"))));
+        }
+        if !self.tags.is_empty() {
+            q.push_str(&format!("&tags={}", urlencode(&self.tags.join("_"))));
         }
         if let Some(s) = self.sort.api() {
             q.push_str(&format!("&sort={s}"));
@@ -283,8 +299,13 @@ impl<'h> Client<'h> {
         Ok(())
     }
 
-    /// One authorised call. Renews an old token first; on a 401 renews once and tries again.
+    /// One authorised GET (see `call_with`).
     fn call(&mut self, url: &str, max: usize) -> Result<Response, Error> {
+        self.call_with(Method::Get, url, max)
+    }
+
+    /// One authorised call. Renews an old token first; on a 401 renews once and tries again.
+    fn call_with(&mut self, method: Method, url: &str, max: usize) -> Result<Response, Error> {
         if auth::needs_renewal(&self.tokens) {
             self.renew()?;
         }
@@ -292,7 +313,7 @@ impl<'h> Client<'h> {
             self.pace();
             let r = self
                 .http
-                .send(&Request { method: Method::Get, url: url.to_owned(), bearer: Some(self.tokens.access_token.clone()) }, max)
+                .send(&Request { method: method.clone(), url: url.to_owned(), bearer: Some(self.tokens.access_token.clone()) }, max)
                 .map_err(Error::Offline)?;
             if r.status == 401 && attempt == 0 {
                 self.renew()?;
@@ -316,6 +337,38 @@ impl<'h> Client<'h> {
         let mut p: Page<Tone> = self.json(&format!("/tones/search?{}", s.query_string()))?;
         p.data.retain(Tone::is_nam);
         Ok(p)
+    }
+
+    /// The tones this person has favourited (NAM only), newest first as the API gives them.
+    pub fn favorited(&mut self, s: &Search) -> Result<Page<Tone>, Error> {
+        let mut q = format!("page_size={SEARCH_PAGE_MAX}&page={}", s.page.max(1));
+        if !s.query.trim().is_empty() {
+            q.push_str(&format!("&query={}", urlencode(s.query.trim())));
+        }
+        let mut p: Page<Tone> = self.json(&format!("/tones/favorited?{q}"))?;
+        p.data.retain(Tone::is_nam);
+        for t in &mut p.data {
+            t.is_favorite = true;
+        }
+        Ok(p)
+    }
+
+    /// Favourite or unfavourite a tone (both are safe to repeat).
+    pub fn set_favorite(&mut self, tone_id: &str, on: bool) -> Result<(), Error> {
+        let url = format!("{}/tones/{}/favorite", self.base, urlencode(tone_id));
+        self.call_with(if on { Method::Put } else { Method::Delete }, &url, MAX_JSON_BYTES).map(|_| ())
+    }
+
+    /// Makes (and models) whose name contains `query`, the most used first.
+    pub fn makes(&mut self, query: &str) -> Result<Vec<Named>, Error> {
+        let p: Page<Named> = self.json(&format!("/makes?query={}&sort=tones&page_size={SEARCH_PAGE_MAX}", urlencode(query.trim())))?;
+        Ok(p.data)
+    }
+
+    /// Tags whose name contains `query`, the most used first.
+    pub fn tags(&mut self, query: &str) -> Result<Vec<Named>, Error> {
+        let p: Page<Named> = self.json(&format!("/tags?query={}&sort=tones&page_size={SEARCH_PAGE_MAX}", urlencode(query.trim())))?;
+        Ok(p.data)
     }
 
     /// The models of one tone (A2 only).
@@ -537,6 +590,33 @@ mod tests {
         assert!(
             matches!(c.download(&Model { model_url: "https://x/a".into(), ..Default::default() }), Err(Error::Bad(e)) if e.contains("redirects"))
         );
+    }
+
+    #[test]
+    fn filters_and_favourites() {
+        let q = Search { makes: vec!["Fender Twin Reverb".into(), "Vox AC30".into()], tags: vec!["clean".into()], ..Default::default() }
+            .query_string();
+        assert!(q.ends_with("&makes=Fender%20Twin%20Reverb_Vox%20AC30&tags=clean"), "{q}");
+        let f = Fake::default();
+        f.push(200, r#"{"data":[{"id":1,"format":"nam","is_favorite":null},{"id":2,"format":"ir"}],"page":1,"total_pages":1}"#);
+        f.push(200, "{}");
+        f.push_resp(Response { status: 204, ..Default::default() });
+        f.push(200, r#"{"data":[{"id":5,"name":"Fender Twin Reverb","tones_count":12,"url":"u"}]}"#);
+        f.push(200, r#"{"data":[{"id":6,"name":"clean","tones_count":null}]}"#);
+        let mut c = Client::for_test(&f, good());
+        let p = c.favorited(&Search { query: "tw".into(), page: 2, ..Default::default() }).unwrap();
+        assert_eq!(p.data.len(), 1);
+        assert!(p.data[0].is_favorite, "everything in the favourites list is one");
+        c.set_favorite("7", true).unwrap();
+        c.set_favorite("7", false).unwrap();
+        assert_eq!(c.makes("twin").unwrap()[0].tones_count, 12);
+        assert_eq!(c.tags("cle").unwrap()[0].name, "clean");
+        let seen = f.seen.borrow();
+        assert!(seen[0].url.ends_with("/tones/favorited?page_size=25&page=2&query=tw"));
+        assert_eq!((seen[1].method.clone(), seen[1].url.as_str()), (Method::Put, "https://x/api/v1/tones/7/favorite"));
+        assert_eq!(seen[2].method, Method::Delete);
+        assert!(seen[3].url.ends_with("/makes?query=twin&sort=tones&page_size=25"));
+        assert!(seen[4].url.ends_with("/tags?query=cle&sort=tones&page_size=25"));
     }
 
     #[test]

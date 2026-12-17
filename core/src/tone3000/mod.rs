@@ -16,6 +16,7 @@ pub mod loopback;
 pub mod pkce;
 pub mod save;
 pub mod store;
+pub mod updates;
 
 /// The publishable client ID the app ships with (safe to publish: it names the app, it is not a secret). A person can
 /// put their own in Settings.

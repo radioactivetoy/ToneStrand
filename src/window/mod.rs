@@ -55,6 +55,7 @@ use doc::*;
 use helpers::*;
 pub use state::App;
 use state::*;
+pub(crate) use t3k::OPEN_REQUEST as T3K_OPEN_REQUEST;
 
 /// How long a refusal from the pedal stays over the block panel.
 const REFUSAL_SHOWN: Duration = Duration::from_secs(8);

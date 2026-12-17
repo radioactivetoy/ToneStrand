@@ -7,11 +7,15 @@ use std::sync::mpsc::Sender;
 
 use super::t3k_images::Thumbs;
 use super::*;
-use crate::tone3000::api::{Client, Model, Page, Search, Sort, Tone, GEARS};
+use crate::tone3000::api::{Client, Model, Named, Page, Search, Sort, Tone, GEARS};
 use crate::tone3000::auth::DeviceCode;
 use crate::tone3000::http::UreqHttp;
+use crate::tone3000::save::Source;
+use crate::tone3000::updates::{self, Checked, Status};
 use crate::tone3000::{self, Error, Tokens};
 
+/// Set in egui's memory by the editor's NAM capture list to open the TONE3000 page (see `poll_t3k`).
+pub(crate) const OPEN_REQUEST: &str = "t3k_open_request";
 const SITE: &str = "https://www.tone3000.com";
 
 enum Msg {
@@ -26,6 +30,18 @@ enum Msg {
     Models(Result<Vec<Model>, String>),
     /// The saved file, and why the pedal could not use it (None: it can).
     Saved(Result<(PathBuf, Option<String>), String>),
+    /// A tone was favourited (true) or not any more (false).
+    Fav(Result<(String, bool), String>),
+    /// Make or tag names that match what was typed.
+    Facet(Facet, Result<Vec<Named>, String>),
+    Updates(Result<Vec<Checked>, String>),
+}
+
+/// A kind of name the search can be narrowed by.
+#[derive(Clone, Copy, PartialEq)]
+enum Facet {
+    Make,
+    Tag,
 }
 
 /// A sign-in in progress.
@@ -47,6 +63,20 @@ pub(super) struct T3k {
     gears: Vec<String>,
     /// Also show captures that have no Lite model (the pedal only runs Lite).
     all_sizes: bool,
+    /// Chosen make/model and tag names.
+    makes: Vec<String>,
+    tags: Vec<String>,
+    make_input: String,
+    tag_input: String,
+    /// Names found for the last make or tag typed.
+    suggest: Option<(Facet, Vec<Named>)>,
+    /// Show the person's favourites instead of the search.
+    favourites_only: bool,
+    /// What the last check of the downloaded captures found.
+    updates: Option<Vec<Checked>>,
+    checking: bool,
+    /// The model being downloaded as an update (so it can be taken off the list).
+    updating: Option<String>,
     results: Option<Page<Tone>>,
     searching: bool,
     selected: Option<usize>,
@@ -67,6 +97,13 @@ enum Act {
     Pick(usize),
     Download(usize),
     Back(usize),
+    Favourite(bool),
+    Find(Facet),
+    AddFacet(Facet, String),
+    RemoveFacet(Facet, String),
+    FavouritesOnly(bool),
+    CheckUpdates,
+    DownloadUpdate(usize),
 }
 
 impl T3k {
@@ -107,6 +144,24 @@ impl T3k {
             results: Some(Page { total: 4, total_pages: 1, page: 1, page_size: 25, data }),
             selected: Some(0),
             models: Some(("1".into(), models)),
+            tags: vec!["clean".into()],
+            tag_input: "cle".into(),
+            suggest: Some((
+                Facet::Tag,
+                ["clean", "clean-boost", "cleans"]
+                    .iter()
+                    .map(|n| Named { name: (*n).into(), tones_count: 120, ..Default::default() })
+                    .collect(),
+            )),
+            updates: Some(vec![Checked {
+                source: Source {
+                    tone_title: "Fender Deluxe Reverb".into(),
+                    model_name: "Lite".into(),
+                    model_id: "x".into(),
+                    ..Default::default()
+                },
+                status: Status::Newer(Model::default()),
+            }]),
             ..Default::default()
         }
     }
@@ -241,11 +296,17 @@ impl App {
         let s = Search {
             query: self.t3k.query.clone(),
             gears: self.t3k.gears.clone(),
+            makes: self.t3k.makes.clone(),
+            tags: self.t3k.tags.clone(),
             sort: self.t3k.sort,
             lite_only: !self.t3k.all_sizes,
             page,
         };
-        self.t3k_call(ctx, move |c| c.search(&s), Msg::Results);
+        if self.t3k.favourites_only {
+            self.t3k_call(ctx, move |c| c.favorited(&s), Msg::Results);
+        } else {
+            self.t3k_call(ctx, move |c| c.search(&s), Msg::Results);
+        }
     }
 
     fn t3k_pick(&mut self, ctx: &egui::Context, i: usize) {
@@ -278,9 +339,70 @@ impl App {
         );
     }
 
+    fn t3k_favourite(&mut self, ctx: &egui::Context, on: bool) {
+        let Some(id) = self.t3k.selected.and_then(|i| self.t3k.results.as_ref()?.data.get(i)).map(|t| t.id.clone()) else { return };
+        self.t3k.message = None;
+        self.t3k_call(ctx, move |c| c.set_favorite(&id, on).map(|_| (id.clone(), on)), Msg::Fav);
+    }
+
+    fn t3k_find(&mut self, ctx: &egui::Context, facet: Facet) {
+        if facet == Facet::Make {
+            let q = self.t3k.make_input.clone();
+            self.t3k_call(ctx, move |c| c.makes(&q), |r| Msg::Facet(Facet::Make, r));
+        } else {
+            let q = self.t3k.tag_input.clone();
+            self.t3k_call(ctx, move |c| c.tags(&q), |r| Msg::Facet(Facet::Tag, r));
+        }
+    }
+
+    /// The notes of the captures in the library that came from TONE3000.
+    fn t3k_sources(&self) -> Vec<Source> {
+        self.tones.entries.iter().filter_map(|e| e.source.clone()).collect()
+    }
+
+    fn t3k_check_updates(&mut self, ctx: &egui::Context) {
+        let sources = self.t3k_sources();
+        self.t3k.checking = true;
+        self.t3k.message = None;
+        self.t3k_call(ctx, move |c| updates::check(c, &sources), Msg::Updates);
+    }
+
+    /// Download the newer version of a capture as a new file (the old one stays).
+    fn t3k_download_update(&mut self, ctx: &egui::Context, i: usize) {
+        let Some(item) = self.t3k.updates.as_ref().and_then(|u| u.get(i)).cloned() else { return };
+        let Status::Newer(model) = item.status else { return };
+        let s = item.source;
+        let tone = Tone {
+            id: s.tone_id.clone(),
+            title: s.tone_title.clone(),
+            url: s.tone_url.clone(),
+            license: s.license.clone(),
+            user: tone3000::api::Creator { display_name: s.creator.clone(), url: s.creator_url.clone(), ..Default::default() },
+            ..Default::default()
+        };
+        let dir = self.tones.folder();
+        let opts = self.nam_opts();
+        self.t3k.saving = true;
+        self.t3k.updating = Some(s.model_id.clone());
+        self.t3k.message = None;
+        self.t3k_call(
+            ctx,
+            move |c| {
+                let bytes = c.download(&model)?;
+                let path = tone3000::save::save_model(&dir, &tone, &model, false, &bytes).map_err(Error::Local)?;
+                Ok((path, tone3000::save::pedal_check(&bytes, opts).err()))
+            },
+            Msg::Saved,
+        );
+    }
+
     /// Once per frame: take the answers of the background work.
     pub(super) fn poll_t3k(&mut self, ctx: &egui::Context) {
         self.t3k.thumbs.poll(ctx);
+        // The editor's NAM capture list can ask for this page.
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(OPEN_REQUEST))).unwrap_or(false) {
+            self.open_t3k_page();
+        }
         let mut msgs = Vec::new();
         if let Some((_, rx)) = &self.t3k.chan {
             while let Ok(m) = rx.try_recv() {
@@ -345,10 +467,45 @@ impl App {
                         Err(e) => self.t3k.message = Some((false, e)),
                     }
                 }
+                Msg::Fav(r) => match r {
+                    Ok((id, on)) => {
+                        if let Some(t) = self.t3k.results.as_mut().and_then(|r| r.data.iter_mut().find(|t| t.id == id)) {
+                            t.is_favorite = on;
+                        }
+                        self.t3k.message = Some((
+                            true,
+                            if on { "Added to your favourites on TONE3000.".into() } else { "Removed from your favourites.".into() },
+                        ));
+                    }
+                    Err(e) => self.t3k.message = Some((false, e)),
+                },
+                Msg::Facet(f, r) => match r {
+                    Ok(items) => self.t3k.suggest = Some((f, items)),
+                    Err(e) => self.t3k.message = Some((false, e)),
+                },
+                Msg::Updates(r) => {
+                    self.t3k.checking = false;
+                    match r {
+                        Ok(list) => {
+                            let newer = list.iter().filter(|c| matches!(c.status, Status::Newer(_))).count();
+                            let gone = list.iter().filter(|c| c.status == Status::Gone).count();
+                            self.t3k.message = Some((
+                                true,
+                                format!("Checked {} captures: {newer} with a newer version, {gone} no longer on TONE3000.", list.len()),
+                            ));
+                            self.t3k.updates = Some(list.into_iter().filter(|c| c.status != Status::Same).collect());
+                        }
+                        Err(e) => self.t3k.message = Some((false, e)),
+                    }
+                }
                 Msg::Saved(r) => {
                     self.t3k.saving = false;
+                    let updated = self.t3k.updating.take();
                     match r {
                         Ok((p, problem)) => {
+                            if let (Some(id), Some(list)) = (updated, self.t3k.updates.as_mut()) {
+                                list.retain(|c| c.source.model_id != id);
+                            }
                             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             self.t3k.message = Some(match problem {
                                 None => (true, format!("Saved \"{name}\" in the library. The pedal can use it.")),
@@ -454,6 +611,7 @@ impl App {
         }
         let mut act: Option<Act> = None;
         let mut sort_changed = false;
+        let n_sources = self.tones.entries.iter().filter(|e| e.source.is_some()).count();
         let t = &mut self.t3k;
         // Left of the detail: the search and the list.
         if t.signed_in() {
@@ -494,31 +652,48 @@ impl App {
                 return;
             }
             ui.horizontal_wrapped(|ui| {
+                if let Some(i) = theme::segmented(ui, &["All captures", "My favourites"], usize::from(t.favourites_only)) {
+                    act = Some(Act::FavouritesOnly(i == 1));
+                }
+                let check = ui.add_enabled(n_sources > 0 && !t.checking, egui::Button::new(format!("Check my downloads for updates ({n_sources})")));
+                if check.on_hover_text("Asks TONE3000 whether the captures you downloaded were changed or removed. Nothing is replaced.").clicked() {
+                    act = Some(Act::CheckUpdates);
+                }
+                if t.checking {
+                    ui.label(RichText::new("Checking...").small().color(accent()));
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
                 let r = theme::search_box(ui, &mut t.query, "Search captures: an amp, a pedal, a name", 300.0);
                 let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (theme::primary_button(ui, "Search").clicked() || go) && !t.searching {
                     act = Some(Act::Search(1));
                 }
-                egui::ComboBox::from_id_salt("t3k_sort").selected_text(t.sort.label()).width(140.0).show_ui(ui, |ui| {
-                    for s in Sort::ALL {
-                        if ui.selectable_value(&mut t.sort, s, s.label()).changed() {
-                            sort_changed = true;
+                if !t.favourites_only {
+                    egui::ComboBox::from_id_salt("t3k_sort").selected_text(t.sort.label()).width(140.0).show_ui(ui, |ui| {
+                        for s in Sort::ALL {
+                            if ui.selectable_value(&mut t.sort, s, s.label()).changed() {
+                                sort_changed = true;
+                            }
                         }
+                    });
+                    if ui
+                        .checkbox(&mut t.all_sizes, "Include captures the pedal can't run")
+                        .on_hover_text("The pedal runs Lite captures only. Other sizes can still be downloaded and kept.")
+                        .changed()
+                    {
+                        sort_changed = true;
                     }
-                });
-                if ui
-                    .checkbox(&mut t.all_sizes, "Include captures the pedal can't run")
-                    .on_hover_text("The pedal runs Lite captures only. Other sizes can still be downloaded and kept.")
-                    .changed()
-                {
-                    sort_changed = true;
                 }
                 if t.searching {
                     ui.label(RichText::new("Searching...").small().color(accent()));
                 }
             });
             ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
+            if !t.favourites_only {
+              ui.vertical(|ui| {
+                ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Gear").small().color(muted()));
                 let all = t.gears.is_empty();
                 if ui.selectable_label(all, "All").clicked() && !all {
@@ -536,7 +711,32 @@ impl App {
                         sort_changed = true;
                     }
                 }
-            });
+                });
+                facet_row(ui, "Make or model", Facet::Make, &mut t.make_input, &t.makes, &t.suggest, &mut act);
+                facet_row(ui, "Tag", Facet::Tag, &mut t.tag_input, &t.tags, &t.suggest, &mut act);
+              });
+            }
+            if let Some(list) = t.updates.as_ref().filter(|l| !l.is_empty()) {
+                ui.add_space(4.0);
+                theme::card(ui, |ui| {
+                    theme::section(ui, "Changes to captures you downloaded");
+                    for (i, c) in list.iter().enumerate() {
+                        ui.horizontal_wrapped(|ui| {
+                            let name = if c.source.model_name.is_empty() { c.source.tone_title.clone() } else { format!("{} - {}", c.source.tone_title, c.source.model_name) };
+                            ui.label(RichText::new(name).strong());
+                            match &c.status {
+                                Status::Newer(_) => {
+                                    theme::pill(ui, "newer version", orange());
+                                    if ui.add_enabled(!t.saving, egui::Button::new("Download it as a new file")).clicked() {
+                                        act = Some(Act::DownloadUpdate(i));
+                                    }
+                                }
+                                _ => theme::pill(ui, "no longer on TONE3000", muted()),
+                            }
+                        });
+                    }
+                });
+            }
             ui.add_space(6.0);
             let (page, pages, total) = t.results.as_ref().map(|r| (r.page.max(1), r.total_pages, r.total)).unwrap_or((1, 0, 0));
             if t.results.is_some() {
@@ -614,6 +814,36 @@ impl App {
             Some(Act::Search(p)) => self.t3k_search(ctx, p),
             Some(Act::Pick(i)) => self.t3k_pick(ctx, i),
             Some(Act::Download(i)) => self.t3k_download(ctx, i),
+            Some(Act::Favourite(on)) => self.t3k_favourite(ctx, on),
+            Some(Act::Find(f)) => self.t3k_find(ctx, f),
+            Some(Act::AddFacet(f, name)) => {
+                let list = if f == Facet::Make { &mut self.t3k.makes } else { &mut self.t3k.tags };
+                if !list.contains(&name) {
+                    list.push(name);
+                }
+                self.t3k.suggest = None;
+                if f == Facet::Make {
+                    self.t3k.make_input.clear();
+                } else {
+                    self.t3k.tag_input.clear();
+                }
+                self.t3k_search(ctx, 1);
+            }
+            Some(Act::RemoveFacet(f, name)) => {
+                let list = if f == Facet::Make { &mut self.t3k.makes } else { &mut self.t3k.tags };
+                list.retain(|n| *n != name);
+                self.t3k_search(ctx, 1);
+            }
+            Some(Act::FavouritesOnly(on)) => {
+                if self.t3k.favourites_only != on {
+                    self.t3k.favourites_only = on;
+                    self.t3k.selected = None;
+                    self.t3k.models = None;
+                    self.t3k_search(ctx, 1);
+                }
+            }
+            Some(Act::CheckUpdates) => self.t3k_check_updates(ctx),
+            Some(Act::DownloadUpdate(i)) => self.t3k_download_update(ctx, i),
             Some(Act::Back(i)) => {
                 self.t3k.page_open = false;
                 self.irs_local = i == 1;
@@ -623,6 +853,44 @@ impl App {
             }
             None => {}
         }
+    }
+}
+
+/// One narrowing by name: a box to look names up, the names chosen (click one to drop it) and the names found.
+fn facet_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    facet: Facet,
+    input: &mut String,
+    chosen: &[String],
+    suggest: &Option<(Facet, Vec<Named>)>,
+    act: &mut Option<Act>,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(label).small().color(muted()));
+        let r = theme::search_box(ui, input, "Type part of a name", 190.0);
+        let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if (ui.button("Find").clicked() || go) && !input.trim().is_empty() {
+            *act = Some(Act::Find(facet));
+        }
+        for name in chosen {
+            if ui.small_button(format!("{name}  (remove)")).clicked() {
+                *act = Some(Act::RemoveFacet(facet, name.clone()));
+            }
+        }
+    });
+    if let Some((f, items)) = suggest.as_ref().filter(|(f, _)| *f == facet) {
+        let _ = f;
+        ui.horizontal_wrapped(|ui| {
+            if items.is_empty() {
+                ui.label(RichText::new("No match.").small().color(muted()));
+            }
+            for n in items.iter().take(12) {
+                if ui.small_button(format!("{} ({})", n.name, n.tones_count)).clicked() {
+                    *act = Some(Act::AddFacet(facet, n.name.clone()));
+                }
+            }
+        });
     }
 }
 
@@ -667,6 +935,9 @@ fn detail(ui: &mut egui::Ui, t: &mut T3k, have_models: &HashSet<String>, act: &m
             theme::pill(ui, &tone.license, muted());
         });
         ui.label(RichText::new(license_name(&tone.license)).small().color(muted()));
+        if ui.button(if tone.is_favorite { "Remove from favourites" } else { "Add to favourites" }).clicked() {
+            *act = Some(Act::Favourite(!tone.is_favorite));
+        }
         ui.label(
             RichText::new(format!("{} downloads · {} favourites", thousands(tone.downloads_count), thousands(tone.favorites_count)))
                 .small()
