@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0-beta.27 - 2026-12-17
+
+### Added
+
+- **A TONE3000 capture browser** (IRs > TONE3000). Sign in with your TONE3000 account (in the browser, or with a code), search NAM captures as cards with pictures or as a list, and download one to your library when you ask. Sort by trending, popular, newest, oldest or most liked (the most liked of the 300 most downloaded: TONE3000 cannot sort by likes), narrow by gear, make or model, tag, creator (click a creator's name), verified creators and calibrated, like captures, and see each capture's pictures, tags, links and models.
+- **What a download keeps.** The `.nam` goes to your library with a small note beside it (creator, license, TONE3000 page, model and hash); library rows show the creator and license, and "Open on TONE3000" is in the row's menu. ToneStrand tells you whether the pedal can run the capture (the same check as the converter). "Check my downloads for updates" asks TONE3000 whether a capture changed or was removed; a newer version is saved as a new file and nothing is replaced.
+- **Find more captures from the editor.** The NAM capture list has "Find more captures on TONE3000...".
+- Settings, Libraries, TONE3000: your own client ID (the app only ever uses the publishable one), sign out.
+
+### Changed
+
+- "Clear selection" in the library and IR views is the same size as the other buttons.
+
 ## 1.0.0-beta.26 - 2026-12-10
 
 ### Fixed

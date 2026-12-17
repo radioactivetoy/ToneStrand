@@ -96,6 +96,11 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   remove; IRs and NAM captures are told apart.
 - **NAM A2 Lite** (optional community firmware for HX Stomp / XL / HX Effects): the block's
   knobs and capture picker, and a converter from `.nam` captures to the `.wav` the block loads.
+- **TONE3000 captures** (IRs > TONE3000; sign in with your TONE3000 account): search NAM captures as big picture cards or a list,
+  sort by trending, popular, newest, oldest or most liked, filter by gear, make, tag, creator, verified creators and calibrated, see
+  pictures and details, like captures, and download one to your library on request. Each download keeps its creator, license and
+  TONE3000 page beside it, is checked for the A2 Lite block, and can be checked later for a newer version. Powered by TONE3000
+  ([docs/TONE3000.md](docs/TONE3000.md)).
 - **HXtra** (optional community firmware for HX Stomp): its snapshots 4-6 shown read only ([docs/HXTRA.md](docs/HXTRA.md)).
 - Effect photos and descriptions, real-gear names (optional), effect-type icons, DSP estimate
   per path, a dark or light look (or follow the computer), and a choice of accent colour in Settings.
@@ -181,6 +186,7 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 | [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md) | Preset documents, `.hlx`, `.hxb`/`.hls`, IR `.wav`, NAM conversion |
 | [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
 | [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
+| [docs/TONE3000.md](docs/TONE3000.md) | The TONE3000 capture browser: sign-in, search, download, what the API gives and what was checked live |
 | [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
 | [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
 | [docs/ANDROID.md](docs/ANDROID.md) | The Android app: building, what has been tried, releasing |
