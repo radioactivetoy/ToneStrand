@@ -62,7 +62,7 @@ pub(super) struct T3k {
     sort: Sort,
     gears: Vec<String>,
     /// Also show captures that have no Lite model (the pedal only runs Lite).
-    all_sizes: bool,
+    lite_only: bool,
     /// Chosen make/model and tag names.
     makes: Vec<String>,
     tags: Vec<String>,
@@ -313,7 +313,7 @@ impl App {
             makes: self.t3k.makes.clone(),
             tags: self.t3k.tags.clone(),
             sort: self.t3k.sort,
-            lite_only: !self.t3k.all_sizes,
+            lite_only: self.t3k.lite_only,
             creators: self.t3k.creators_input.split(',').map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect(),
             calibrated: self.t3k.calibrated,
             verified: self.t3k.verified,
@@ -731,8 +731,8 @@ impl App {
                         sort_changed = true;
                     }
                     if ui
-                        .checkbox(&mut t.all_sizes, "Include captures the pedal can't run")
-                        .on_hover_text("The pedal runs Lite captures only. Other sizes can still be downloaded and kept.")
+                        .checkbox(&mut t.lite_only, "Only captures with a Lite model")
+                        .on_hover_text("The pedal runs Lite captures only. Leave this off to see everything: each capture is marked Lite, Not Lite, or size not listed.")
                         .changed()
                     {
                         sort_changed = true;
@@ -823,9 +823,7 @@ impl App {
                                         creator_line(ui, &mut t.thumbs, tone, now);
                                         ui.horizontal_wrapped(|ui| {
                                             theme::pill(ui, gear_name(&tone.gear), blue());
-                                            if tone.sizes.iter().any(|s| s == "lite") {
-                                                theme::pill(ui, "Lite", good());
-                                            }
+                                            size_pill(ui, tone);
                                             theme::pill(ui, &tone.license, muted());
                                         });
                                         stats_line(ui, tone);
@@ -1029,9 +1027,7 @@ fn tone_card(ui: &mut egui::Ui, thumbs: &mut Thumbs, tone: &Tone, width: f32, se
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(gear_name(&tone.gear)).small().color(muted()));
                     theme::pill(ui, "NAM", muted());
-                    if tone.sizes.iter().any(|s| s == "lite") {
-                        theme::pill(ui, "Lite", good());
-                    }
+                    size_pill(ui, tone);
                     if have {
                         theme::pill(ui, "in library", accent());
                     }
@@ -1049,6 +1045,17 @@ fn tone_card(ui: &mut egui::Ui, thumbs: &mut Thumbs, tone: &Tone, width: f32, se
         })
         .response
         .interact(egui::Sense::click())
+}
+
+/// Whether the pedal can run a capture, as far as TONE3000 says: a Lite model, none, or no size listed.
+fn size_pill(ui: &mut egui::Ui, tone: &Tone) {
+    if tone.sizes.iter().any(|s| s.eq_ignore_ascii_case("lite")) {
+        theme::pill(ui, "Lite", good());
+    } else if tone.sizes.is_empty() {
+        theme::pill(ui, "Size not listed", muted());
+    } else {
+        theme::pill(ui, "Not Lite", orange());
+    }
 }
 
 /// One narrowing by name: a box to look names up, the names chosen (click one to drop it) and the names found.
