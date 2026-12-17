@@ -267,8 +267,6 @@ pub struct Search {
     pub makes: Vec<String>,
     /// Tag names (matched exactly, any of them); empty for all.
     pub tags: Vec<String>,
-    /// Only captures that have a Lite model (the size the pedal runs).
-    pub lite_only: bool,
     /// Creator user names (matched exactly, any of them); empty for all.
     pub creators: Vec<String>,
     /// Only captures with at least one calibrated model.
@@ -398,10 +396,6 @@ impl<'h> Client<'h> {
     pub fn search(&mut self, s: &Search) -> Result<Page<Tone>, Error> {
         let mut p: Page<Tone> = self.json(&format!("/tones/search?{}", s.query_string()))?;
         p.data.retain(Tone::is_nam);
-        if s.lite_only {
-            // Not the API's `sizes=lite`: that drops captures whose sizes TONE3000 doesn't list, and many of those run fine.
-            p.data.retain(|t| t.sizes.is_empty() || t.sizes.iter().any(|x| x.eq_ignore_ascii_case("lite")));
-        }
         Ok(p)
     }
 
@@ -530,7 +524,7 @@ mod tests {
         let q = Search { query: " tweed & co ".into(), gears: vec!["amp".into(), "pedal".into()], page: 0, ..Default::default() }
             .query_string();
         assert_eq!(q, "format=nam&page_size=25&page=1&query=tweed%20%26%20co&gears=amp_pedal");
-        let q = Search { sort: Sort::MostDownloaded, lite_only: true, page: 2, ..Default::default() }.query_string();
+        let q = Search { sort: Sort::MostDownloaded, page: 2, ..Default::default() }.query_string();
         assert_eq!(q, "format=nam&page_size=25&page=2&sort=downloads-all-time");
     }
 
@@ -700,25 +694,12 @@ mod tests {
         let f = Fake::default();
         f.push(200, r#"{"data":[{"id":1,"format":"nam","favorites_count":5},{"id":2,"format":"nam","favorites_count":50}],"page":1,"total_pages":2}"#);
         f.push(200, r#"{"data":[{"id":2,"format":"nam","favorites_count":50},{"id":3,"format":"nam","favorites_count":9}],"page":2,"total_pages":2}"#);
-        let p = Client::for_test(&f, good()).search_liked(&Search { lite_only: true, ..Default::default() }).unwrap();
+        let p = Client::for_test(&f, good()).search_liked(&Search::default()).unwrap();
         let ids: Vec<&str> = p.data.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["2", "3", "1"], "ordered by likes, a repeat dropped");
         assert_eq!((p.total, p.total_pages, f.seen.borrow().len()), (3, 1, 2), "stops after the last page");
         let seen = f.seen.borrow();
         assert!(seen[0].url.contains("sort=downloads-all-time") && seen[1].url.contains("page=2"));
-    }
-
-    #[test]
-    fn lite_only_keeps_unlisted_sizes_and_drops_other_sizes() {
-        let f = Fake::default();
-        f.push(
-            200,
-            r#"{"data":[{"id":1,"format":"nam","sizes":["lite","standard"]},{"id":2,"format":"nam","sizes":null},{"id":3,"format":"nam","sizes":["standard"]}],"page":1,"total_pages":1}"#,
-        );
-        let p = Client::for_test(&f, good()).search(&Search { lite_only: true, ..Default::default() }).unwrap();
-        let ids: Vec<&str> = p.data.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["1", "2"]);
-        assert!(!f.seen.borrow()[0].url.contains("sizes="), "the filter is applied here, not by the API");
     }
 
     #[test]

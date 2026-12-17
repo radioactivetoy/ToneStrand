@@ -62,7 +62,6 @@ pub(super) struct T3k {
     sort: Sort,
     gears: Vec<String>,
     /// Also show captures that have no Lite model (the pedal only runs Lite).
-    lite_only: bool,
     /// Chosen make/model and tag names.
     makes: Vec<String>,
     tags: Vec<String>,
@@ -313,7 +312,6 @@ impl App {
             makes: self.t3k.makes.clone(),
             tags: self.t3k.tags.clone(),
             sort: self.t3k.sort,
-            lite_only: self.t3k.lite_only,
             creators: self.t3k.creators_input.split(',').map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect(),
             calibrated: self.t3k.calibrated,
             verified: self.t3k.verified,
@@ -726,13 +724,6 @@ impl App {
                     if ui
                         .checkbox(&mut t.calibrated, "Calibrated")
                         .on_hover_text("Only captures with a calibrated model (a known input and output level).")
-                        .changed()
-                    {
-                        sort_changed = true;
-                    }
-                    if ui
-                        .checkbox(&mut t.lite_only, "Only captures with a Lite model")
-                        .on_hover_text("By TONE3000's own size label. A2 files often hold a Lite model whatever the label says, so leave this off to see everything; the download check is what counts.")
                         .changed()
                     {
                         sort_changed = true;
