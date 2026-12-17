@@ -1200,7 +1200,14 @@ fn detail(ui: &mut egui::Ui, t: &mut T3k, have_models: &HashSet<String>, act: &m
                             theme::pill(ui, &m.size, orange());
                         }
                     });
-                    if !m.is_lite() {
+                    if m.size.is_empty() {
+                        // TONE3000 left the size out, so say nothing wrong: the check on the downloaded file decides.
+                        ui.label(
+                            RichText::new("TONE3000 doesn't say the size. Download it and ToneStrand checks whether the pedal can run it.")
+                                .small()
+                                .color(muted()),
+                        );
+                    } else if !m.is_lite() {
                         ui.label(RichText::new("The pedal runs Lite captures only. You can still keep this one.").small().color(muted()));
                     }
                     ui.horizontal(|ui| {
