@@ -10,10 +10,16 @@
 
 pub mod api;
 pub mod auth;
+pub mod flow;
 pub mod http;
 pub mod loopback;
 pub mod pkce;
+pub mod save;
+pub mod store;
 
+/// The publishable client ID the app ships with (safe to publish: it names the app, it is not a secret). A person can
+/// put their own in Settings.
+pub const DEFAULT_CLIENT_ID: &str = "t3k_pub_-LTlPeOd9a3axvTCj8VIMzaaHaLaLorp";
 /// The API's address.
 pub const API_BASE: &str = "https://www.tone3000.com/api/v1";
 /// Where a person approves a device code.
@@ -35,6 +41,8 @@ pub enum Error {
     Server(u16),
     /// An answer that could not be used.
     Bad(String),
+    /// Something on this computer failed (already worded for the person).
+    Local(String),
 }
 
 impl std::fmt::Display for Error {
@@ -48,6 +56,7 @@ impl std::fmt::Display for Error {
             Error::RateLimited(None) => write!(f, "TONE3000 asks to wait a little."),
             Error::Server(c) => write!(f, "TONE3000 had a problem (error {c})."),
             Error::Bad(e) => write!(f, "TONE3000 sent something unexpected: {e}"),
+            Error::Local(e) => write!(f, "{e}"),
         }
     }
 }

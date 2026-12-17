@@ -304,6 +304,8 @@ impl App {
             self.scan_tones();
             self.scan_library();
         }
+        ui.add_space(10.0);
+        self.t3k_settings_card(ui);
     }
 
     fn pedal_settings(&mut self, ui: &mut egui::Ui) {

@@ -451,6 +451,7 @@ impl App {
         let can_send = connected && self.irs.is_some() && self.busy.is_none();
         let opts = self.nam_opts();
         let mut back = false;
+        let mut get_captures = false;
         let actions = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
@@ -475,6 +476,9 @@ impl App {
                     if self.tones.scanning {
                         ui.label(RichText::new("Scanning...").small().color(accent()));
                     }
+                    if ui.button("Get captures from TONE3000").clicked() {
+                        get_captures = true;
+                    }
                 });
                 ui.add_space(8.0);
                 self.tones.ui(ui, can_send, opts)
@@ -489,6 +493,9 @@ impl App {
                 }
                 crate::tonelib::Action::Note(ok, text) => self.note(if ok { LogLevel::Good } else { LogLevel::Bad }, text),
             }
+        }
+        if get_captures {
+            self.t3k.open = true;
         }
         if back {
             self.irs_local = false;

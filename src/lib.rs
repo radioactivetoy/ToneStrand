@@ -17,5 +17,5 @@ pub mod window;
 
 pub use tonestrand_core::{
     backup, boxes, catalog, cmdslots, cmdtool, compare, device, devpreset, files, hlx, hxtra, irs, msgpack, nam, proto, realnames, routes,
-    selftest, session, snapshots, support, units, wire,
+    selftest, session, snapshots, support, tone3000, units, wire,
 };

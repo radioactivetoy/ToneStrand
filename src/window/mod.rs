@@ -46,6 +46,7 @@ mod settings;
 mod shortcuts;
 mod state;
 mod storage;
+mod t3k;
 mod tests_page;
 mod update;
 
@@ -102,6 +103,8 @@ impl eframe::App for App {
         self.poll_picks();
         self.poll_updates(ctx);
         self.update_notes_window(ctx);
+        self.poll_t3k(ctx);
+        self.t3k_window(ctx);
         if std::mem::take(&mut self.close_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }

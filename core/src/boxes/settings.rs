@@ -85,6 +85,8 @@ pub struct Settings {
     /// Addresses the person agreed a paired box may move to, per box id. A paired box seen at any other
     /// address is not followed (and sent nothing) until they agree.
     pub trusted_hosts: BTreeMap<String, Vec<String>>,
+    /// The publishable TONE3000 client ID to use instead of the one ToneStrand ships with (empty: the shipped one).
+    pub tone3000_client_id: String,
 }
 
 impl Default for Settings {
@@ -130,6 +132,7 @@ impl Default for Settings {
             record_pedal_messages: false,
             editor_layout: 0,
             trusted_hosts: BTreeMap::new(),
+            tone3000_client_id: String::new(),
         }
     }
 }
