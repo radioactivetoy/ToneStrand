@@ -67,6 +67,9 @@ pub(super) struct T3k {
     makes: Vec<String>,
     tags: Vec<String>,
     make_input: String,
+    creators_input: String,
+    calibrated: bool,
+    verified: bool,
     tag_input: String,
     /// Names found for the last make or tag typed.
     suggest: Option<(Facet, Vec<Named>)>,
@@ -311,6 +314,9 @@ impl App {
             tags: self.t3k.tags.clone(),
             sort: self.t3k.sort,
             lite_only: !self.t3k.all_sizes,
+            creators: self.t3k.creators_input.split(',').map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect(),
+            calibrated: self.t3k.calibrated,
+            verified: self.t3k.verified,
             page,
         };
         if self.t3k.favourites_only {
@@ -709,6 +715,20 @@ impl App {
                     }
                     ui.add_space(8.0);
                     if ui
+                        .checkbox(&mut t.verified, "Verified creators")
+                        .on_hover_text("Only captures by creators TONE3000 has verified.")
+                        .changed()
+                    {
+                        sort_changed = true;
+                    }
+                    if ui
+                        .checkbox(&mut t.calibrated, "Calibrated")
+                        .on_hover_text("Only captures with a calibrated model (a known input and output level).")
+                        .changed()
+                    {
+                        sort_changed = true;
+                    }
+                    if ui
                         .checkbox(&mut t.all_sizes, "Include captures the pedal can't run")
                         .on_hover_text("The pedal runs Lite captures only. Other sizes can still be downloaded and kept.")
                         .changed()
@@ -717,12 +737,23 @@ impl App {
                     }
                 });
                 ui.add_space(2.0);
-                egui::CollapsingHeader::new(RichText::new("More filters: make, model, tag").small().color(muted()))
+                egui::CollapsingHeader::new(RichText::new("More filters: make, model, tag, creator").small().color(muted()))
                     .id_salt("t3k_more")
-                    .default_open(!t.makes.is_empty() || !t.tags.is_empty())
+                    .default_open(!t.makes.is_empty() || !t.tags.is_empty() || !t.creators_input.is_empty())
                     .show(ui, |ui| {
                         facet_row(ui, "Make or model", Facet::Make, &mut t.make_input, &t.makes, &t.suggest, &mut act);
                         facet_row(ui, "Tag", Facet::Tag, &mut t.tag_input, &t.tags, &t.suggest, &mut act);
+                        ui.horizontal(|ui| {
+                            ui.label("Creator");
+                            let e = ui.add(
+                                egui::TextEdit::singleline(&mut t.creators_input)
+                                    .hint_text("user names, comma-separated")
+                                    .desired_width(240.0),
+                            );
+                            if e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                sort_changed = true;
+                            }
+                        });
                     });
             }
             ui.horizontal_wrapped(|ui| {

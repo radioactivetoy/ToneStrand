@@ -214,20 +214,22 @@ pub enum Sort {
     Auto,
     Trending,
     Newest,
+    Oldest,
     MostDownloaded,
     /// Not something the API sorts by: the most downloaded (or best matching) are fetched and ordered by likes here.
     MostLiked,
 }
 
 impl Sort {
-    pub const ALL: [Sort; 5] = [Sort::Auto, Sort::Trending, Sort::Newest, Sort::MostDownloaded, Sort::MostLiked];
+    pub const ALL: [Sort; 6] = [Sort::Auto, Sort::Trending, Sort::MostDownloaded, Sort::Newest, Sort::Oldest, Sort::MostLiked];
 
     pub fn label(self) -> &'static str {
         match self {
             Sort::Auto => "Best match",
             Sort::Trending => "Trending",
             Sort::Newest => "Newest",
-            Sort::MostDownloaded => "Most downloaded",
+            Sort::Oldest => "Oldest",
+            Sort::MostDownloaded => "Popular",
             Sort::MostLiked => "Most liked (top 100)",
         }
     }
@@ -237,6 +239,7 @@ impl Sort {
             Sort::Auto | Sort::MostLiked => None,
             Sort::Trending => Some("trending"),
             Sort::Newest => Some("newest"),
+            Sort::Oldest => Some("oldest"),
             Sort::MostDownloaded => Some("downloads-all-time"),
         }
     }
@@ -266,6 +269,12 @@ pub struct Search {
     pub tags: Vec<String>,
     /// Only captures that have a Lite model (the size the pedal runs).
     pub lite_only: bool,
+    /// Creator user names (matched exactly, any of them); empty for all.
+    pub creators: Vec<String>,
+    /// Only captures with at least one calibrated model.
+    pub calibrated: bool,
+    /// Only captures by verified creators.
+    pub verified: bool,
     /// From 1.
     pub page: u32,
 }
@@ -284,6 +293,16 @@ impl Search {
         }
         if !self.tags.is_empty() {
             q.push_str(&format!("&tags={}", urlencode(&self.tags.join("_"))));
+        }
+        if !self.creators.is_empty() {
+            // Comma-separated (not underscores): user names can contain `_` and `-`.
+            q.push_str(&format!("&creators={}", urlencode(&self.creators.join(","))));
+        }
+        if self.calibrated {
+            q.push_str("&calibrated=true");
+        }
+        if self.verified {
+            q.push_str("&verified=true");
         }
         if let Some(s) = self.sort.api() {
             q.push_str(&format!("&sort={s}"));
@@ -686,6 +705,16 @@ mod tests {
         assert_eq!((p.total, p.total_pages, f.seen.borrow().len()), (3, 1, 2), "stops after the last page");
         let seen = f.seen.borrow();
         assert!(seen[0].url.contains("sort=downloads-all-time") && seen[0].url.contains("sizes=lite") && seen[1].url.contains("page=2"));
+    }
+
+    #[test]
+    fn creator_calibrated_and_verified_filters() {
+        let q =
+            Search { creators: vec!["amalgam_audio".into(), "tone-3000".into()], calibrated: true, verified: true, ..Default::default() }
+                .query_string();
+        assert!(q.contains("&creators=amalgam_audio%2Ctone-3000") || q.contains("&creators=amalgam_audio,tone-3000"), "{q}");
+        assert!(q.contains("&calibrated=true") && q.contains("&verified=true"), "{q}");
+        assert!(!Search::default().query_string().contains("creators"), "off by default");
     }
 
     #[test]
