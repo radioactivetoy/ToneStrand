@@ -1,0 +1,394 @@
+//! The catalog calls: search, a tone's models, one model's file. Needs a sign-in.
+//!
+//! The field names come from the public docs and are unchecked against the live API; every field is optional and a
+//! few have aliases, so a different name gives an empty value instead of an error. Pin them in `docs/TONE3000.md`
+//! after trying the real service.
+
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Deserializer};
+
+use super::auth;
+use super::http::{Http, Method, Request, Response};
+use super::{status_error, urlencode, Error, Tokens, API_BASE};
+
+/// The largest model file read. A NAM capture is well under 1 MB.
+pub const MAX_MODEL_BYTES: usize = 32 << 20;
+const MAX_JSON_BYTES: usize = 8 << 20;
+/// The API allows 100 requests a minute; stay under it.
+const MIN_GAP: Duration = Duration::from_millis(700);
+/// The most a search page may hold (the API's cap).
+pub const SEARCH_PAGE_MAX: u32 = 25;
+
+/// A value the API may write as a number or as text: kept as text.
+fn text<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) => s,
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Creator {
+    #[serde(deserialize_with = "text")]
+    pub id: String,
+    #[serde(alias = "name", alias = "display_name", deserialize_with = "text")]
+    pub username: String,
+    #[serde(deserialize_with = "text")]
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Tone {
+    #[serde(deserialize_with = "text")]
+    pub id: String,
+    #[serde(alias = "name", deserialize_with = "text")]
+    pub title: String,
+    #[serde(deserialize_with = "text")]
+    pub description: String,
+    #[serde(deserialize_with = "text")]
+    pub gear: String,
+    #[serde(deserialize_with = "text")]
+    pub format: String,
+    #[serde(deserialize_with = "text")]
+    pub license: String,
+    /// The tone's page on tone3000.com.
+    #[serde(deserialize_with = "text")]
+    pub url: String,
+    pub user: Creator,
+    pub makes: Vec<serde_json::Value>,
+    pub tags: Vec<serde_json::Value>,
+    /// Picture address, when the API gives one under a name we know.
+    #[serde(alias = "image", alias = "image_url", alias = "thumbnail", deserialize_with = "text")]
+    pub images: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Model {
+    #[serde(deserialize_with = "text")]
+    pub id: String,
+    #[serde(deserialize_with = "text")]
+    pub name: String,
+    /// Where the file is (needs the sign-in token).
+    #[serde(deserialize_with = "text")]
+    pub model_url: String,
+    /// `1`, `2` or `custom`.
+    #[serde(deserialize_with = "text")]
+    pub architecture_version: String,
+    #[serde(deserialize_with = "text")]
+    pub content_hash: String,
+    #[serde(deserialize_with = "text")]
+    pub size: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Page<T> {
+    pub data: Vec<T>,
+    pub page: u32,
+    pub page_size: u32,
+    pub total: u32,
+    pub total_pages: u32,
+}
+
+impl Tone {
+    /// Whether this is a NAM capture (the only format ToneStrand shows).
+    pub fn is_nam(&self) -> bool {
+        self.format.eq_ignore_ascii_case("nam")
+    }
+}
+
+impl Model {
+    /// A2 captures have architecture 2 (the API's default when the field is missing).
+    pub fn is_a2(&self) -> bool {
+        self.architecture_version.is_empty() || self.architecture_version == "2"
+    }
+}
+
+/// What to look for. Only NAM is ever asked for.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Search {
+    pub query: String,
+    /// Gear types (`amp`, `pedal`, ...); empty for all.
+    pub gears: Vec<String>,
+    /// From 1.
+    pub page: u32,
+}
+
+impl Search {
+    pub fn query_string(&self) -> String {
+        let mut q = format!("format=nam&page_size={SEARCH_PAGE_MAX}&page={}", self.page.max(1));
+        if !self.query.trim().is_empty() {
+            q.push_str(&format!("&query={}", urlencode(self.query.trim())));
+        }
+        if !self.gears.is_empty() {
+            q.push_str(&format!("&gears={}", urlencode(&self.gears.join("_"))));
+        }
+        q
+    }
+}
+
+/// A signed-in conversation with the API.
+pub struct Client<'h> {
+    http: &'h dyn Http,
+    base: String,
+    pub client_id: String,
+    pub tokens: Tokens,
+    last: Option<Instant>,
+    min_gap: Duration,
+}
+
+impl<'h> Client<'h> {
+    pub fn new(http: &'h dyn Http, client_id: &str, tokens: Tokens) -> Client<'h> {
+        Client { http, base: API_BASE.to_owned(), client_id: client_id.to_owned(), tokens, last: None, min_gap: MIN_GAP }
+    }
+
+    #[cfg(test)]
+    fn for_test(http: &'h dyn Http, tokens: Tokens) -> Client<'h> {
+        Client { http, base: "https://x/api/v1".into(), client_id: "cid".into(), tokens, last: None, min_gap: Duration::ZERO }
+    }
+
+    fn pace(&mut self) {
+        if let Some(t) = self.last {
+            let wait = self.min_gap.saturating_sub(t.elapsed());
+            if !wait.is_zero() {
+                std::thread::sleep(wait);
+            }
+        }
+        self.last = Some(Instant::now());
+    }
+
+    fn renew(&mut self) -> Result<(), Error> {
+        self.pace();
+        self.tokens = auth::refresh(self.http, &self.base, &self.client_id, &self.tokens)?;
+        Ok(())
+    }
+
+    /// One authorised call. Renews an old token first; on a 401 renews once and tries again.
+    fn call(&mut self, url: &str, max: usize) -> Result<Response, Error> {
+        if auth::needs_renewal(&self.tokens) {
+            self.renew()?;
+        }
+        for attempt in 0..2 {
+            self.pace();
+            let r = self
+                .http
+                .send(&Request { method: Method::Get, url: url.to_owned(), bearer: Some(self.tokens.access_token.clone()) }, max)
+                .map_err(Error::Offline)?;
+            if r.status == 401 && attempt == 0 {
+                self.renew()?;
+                continue;
+            }
+            if r.status >= 400 {
+                return Err(status_error(&r));
+            }
+            return Ok(r);
+        }
+        Err(Error::SignedOut)
+    }
+
+    fn json<T: for<'de> Deserialize<'de>>(&mut self, path_and_query: &str) -> Result<T, Error> {
+        let r = self.call(&format!("{}{}", self.base, path_and_query), MAX_JSON_BYTES)?;
+        serde_json::from_slice(&r.body).map_err(|e| Error::Bad(e.to_string()))
+    }
+
+    /// Search NAM tones. Tones in another format are dropped even if one slips through.
+    pub fn search(&mut self, s: &Search) -> Result<Page<Tone>, Error> {
+        let mut p: Page<Tone> = self.json(&format!("/tones/search?{}", s.query_string()))?;
+        p.data.retain(Tone::is_nam);
+        Ok(p)
+    }
+
+    /// The models of one tone (A2 only).
+    pub fn models(&mut self, tone_id: &str) -> Result<Vec<Model>, Error> {
+        let p: Page<Model> = self.json(&format!("/models?tone_id={}&page_size=300", urlencode(tone_id)))?;
+        Ok(p.data.into_iter().filter(Model::is_a2).collect())
+    }
+
+    /// One model's file. Call this only when the person asked for the download. A redirect (to file storage) is
+    /// followed up to 3 times, and the token goes only to the API's own host.
+    pub fn download(&mut self, m: &Model) -> Result<Vec<u8>, Error> {
+        if m.model_url.is_empty() {
+            return Err(Error::Bad("the model has no address".into()));
+        }
+        if auth::needs_renewal(&self.tokens) {
+            self.renew()?;
+        }
+        let api_host = host_of(&self.base);
+        let mut url = m.model_url.clone();
+        let mut renewed = false;
+        for _ in 0..4 {
+            if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") {
+                return Err(Error::Bad("the file address is not https".into()));
+            }
+            self.pace();
+            let bearer = (host_of(&url) == api_host).then(|| self.tokens.access_token.clone());
+            let r = self.http.send(&Request { method: Method::Get, url: url.clone(), bearer }, MAX_MODEL_BYTES).map_err(Error::Offline)?;
+            match r.status {
+                301 | 302 | 303 | 307 | 308 => match r.location {
+                    Some(l) => url = resolve(&url, &l),
+                    None => return Err(Error::Bad("a redirect with no place to go".into())),
+                },
+                401 if !renewed => {
+                    renewed = true;
+                    self.renew()?;
+                }
+                s if s >= 400 => return Err(status_error(&r)),
+                _ => return Ok(r.body),
+            }
+        }
+        Err(Error::Bad("too many redirects".into()))
+    }
+}
+
+fn host_of(url: &str) -> String {
+    url.split("://").nth(1).unwrap_or("").split(['/', '?']).next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// A redirect target that may be relative.
+fn resolve(from: &str, loc: &str) -> String {
+    if loc.contains("://") {
+        loc.to_owned()
+    } else if loc.starts_with('/') {
+        format!("{}://{}{}", from.split("://").next().unwrap_or("https"), host_of(from), loc)
+    } else {
+        loc.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::http::fake::Fake;
+    use super::*;
+
+    fn good() -> Tokens {
+        Tokens { access_token: "A".into(), refresh_token: "R".into(), expires_at: super::super::now_secs() + 3600 }
+    }
+
+    #[test]
+    fn search_query_is_nam_only_and_encoded() {
+        let q = Search { query: " tweed & co ".into(), gears: vec!["amp".into(), "pedal".into()], page: 0 }.query_string();
+        assert_eq!(q, "format=nam&page_size=25&page=1&query=tweed%20%26%20co&gears=amp_pedal");
+    }
+
+    #[test]
+    fn search_parses_loosely_and_drops_other_formats() {
+        let f = Fake::default();
+        f.push(
+            200,
+            r#"{"data":[
+              {"id":12,"title":"Tweed","gear":"amp","format":"nam","license":"cc-by","url":"https://www.tone3000.com/tones/tweed-12",
+               "user":{"id":3,"username":"jo"},"unknown":[1]},
+              {"id":"13","name":"An IR","format":"ir"},
+              {"id":14,"format":"nam"}],
+             "page":1,"page_size":25,"total":3,"total_pages":1}"#,
+        );
+        let mut c = Client::for_test(&f, good());
+        let p = c.search(&Search { page: 1, ..Default::default() }).unwrap();
+        assert_eq!(p.data.len(), 2);
+        assert_eq!((p.data[0].id.as_str(), p.data[0].title.as_str(), p.data[0].user.username.as_str()), ("12", "Tweed", "jo"));
+        assert_eq!(p.data[0].license, "cc-by");
+        assert_eq!(p.data[1].title, "");
+        assert_eq!(p.total_pages, 1);
+        let seen = f.seen.borrow();
+        assert_eq!(seen[0].bearer.as_deref(), Some("A"));
+        assert!(seen[0].url.starts_with("https://x/api/v1/tones/search?format=nam"));
+    }
+
+    #[test]
+    fn models_keep_architecture_2_only() {
+        let f = Fake::default();
+        f.push(
+            200,
+            r#"{"data":[{"id":1,"model_url":"https://x/m/1","architecture_version":2,"content_hash":"h"},
+                         {"id":2,"model_url":"https://x/m/2","architecture_version":"1"},
+                         {"id":3,"model_url":"https://x/m/3"}]}"#,
+        );
+        let ids: Vec<String> = Client::for_test(&f, good()).models("t 1").unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["1", "3"]);
+        assert!(f.seen.borrow()[0].url.ends_with("/models?tone_id=t%201&page_size=300"));
+    }
+
+    #[test]
+    fn an_old_token_is_renewed_first_and_a_401_once() {
+        let f = Fake::default();
+        f.push(200, r#"{"access_token":"A2","expires_in":3600}"#); // renew before the call
+        f.push(401, "{}"); // the call is refused anyway
+        f.push(200, r#"{"access_token":"A3","expires_in":3600}"#); // renew again
+        f.push(200, r#"{"data":[]}"#);
+        let old = Tokens { access_token: "A".into(), refresh_token: "R".into(), expires_at: 5 };
+        let mut c = Client::for_test(&f, old);
+        assert!(c.search(&Search::default()).unwrap().data.is_empty());
+        assert_eq!(c.tokens.access_token, "A3");
+        let seen = f.seen.borrow();
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[3].bearer.as_deref(), Some("A3"));
+    }
+
+    #[test]
+    fn a_second_401_is_signed_out() {
+        let f = Fake::default();
+        f.push(401, "{}");
+        f.push(200, r#"{"access_token":"A2","expires_in":3600}"#);
+        f.push(401, "{}");
+        assert_eq!(Client::for_test(&f, good()).search(&Search::default()), Err(Error::SignedOut));
+    }
+
+    #[test]
+    fn errors_map_to_words() {
+        for (code, want) in [(403, Error::Forbidden), (404, Error::NotFound), (503, Error::Server(503))] {
+            let f = Fake::default();
+            f.push(code, "{}");
+            assert_eq!(Client::for_test(&f, good()).models("1").unwrap_err(), want);
+        }
+        let f = Fake::default();
+        f.push_resp(Response { status: 429, retry_after: Some(7), ..Default::default() });
+        assert_eq!(Client::for_test(&f, good()).models("1").unwrap_err(), Error::RateLimited(Some(7)));
+        let f = Fake::default();
+        f.push(200, "not json");
+        assert!(matches!(Client::for_test(&f, good()).models("1"), Err(Error::Bad(_))));
+        let f = Fake::default();
+        assert!(matches!(Client::for_test(&f, good()).models("1"), Err(Error::Offline(_))));
+    }
+
+    #[test]
+    fn download_sends_the_token_only_to_the_api_host() {
+        let f = Fake::default();
+        f.push_resp(Response { status: 302, location: Some("https://files.example/abc".into()), ..Default::default() });
+        f.push(200, "{\"version\":\"0.5\"}");
+        let m = Model { model_url: "https://x/api/v1/models/1/file".into(), ..Default::default() };
+        let body = Client::for_test(&f, good()).download(&m).unwrap();
+        assert_eq!(body, b"{\"version\":\"0.5\"}");
+        let seen = f.seen.borrow();
+        assert_eq!(seen[0].bearer.as_deref(), Some("A"));
+        assert_eq!(seen[1].url, "https://files.example/abc");
+        assert_eq!(seen[1].bearer, None);
+    }
+
+    #[test]
+    fn download_refuses_plain_http_empty_and_loops() {
+        let f = Fake::default();
+        let mut c = Client::for_test(&f, good());
+        assert!(matches!(c.download(&Model::default()), Err(Error::Bad(_))));
+        assert!(matches!(c.download(&Model { model_url: "http://evil.example/x".into(), ..Default::default() }), Err(Error::Bad(_))));
+        assert!(f.seen.borrow().is_empty());
+        for _ in 0..5 {
+            f.push_resp(Response { status: 302, location: Some("https://x/again".into()), ..Default::default() });
+        }
+        assert!(
+            matches!(c.download(&Model { model_url: "https://x/a".into(), ..Default::default() }), Err(Error::Bad(e)) if e.contains("redirects"))
+        );
+    }
+
+    #[test]
+    fn relative_redirects_resolve() {
+        assert_eq!(resolve("https://a.b/x/y", "/z"), "https://a.b/z");
+        assert_eq!(resolve("https://a.b/x", "https://c.d/e"), "https://c.d/e");
+        assert_eq!(host_of("https://A.b:8/x?q"), "a.b:8");
+    }
+}

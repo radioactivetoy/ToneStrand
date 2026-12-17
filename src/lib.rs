@@ -8,7 +8,7 @@ pub mod icons;
 pub mod library;
 pub mod modelinfo;
 pub mod platform;
-pub mod sha256;
+pub use tonestrand_core::sha256;
 pub mod theme;
 pub mod tonelib;
 pub mod touch_text;
