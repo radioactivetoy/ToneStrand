@@ -16,6 +16,8 @@ use crate::tone3000::{self, Error, Tokens};
 
 /// Set in egui's memory by the editor's NAM capture list to open the TONE3000 page (see `poll_t3k`).
 pub(crate) const OPEN_REQUEST: &str = "t3k_open_request";
+/// Set (to a user name) when a creator's name is clicked on a card or in the detail panel.
+const CREATOR_CLICK: &str = "t3k_creator_click";
 const SITE: &str = "https://www.tone3000.com";
 
 enum Msg {
@@ -110,6 +112,7 @@ enum Act {
     AddFacet(Facet, String),
     RemoveFacet(Facet, String),
     FavouritesOnly(bool),
+    Creator(String),
     CheckUpdates,
     DownloadUpdate(usize),
 }
@@ -758,6 +761,10 @@ impl App {
                     ui.label(RichText::new("Checking...").small().color(accent()));
                 }
                 let total = t.results.as_ref().map(|r| r.total).unwrap_or(0);
+                if !t.creators_input.trim().is_empty() && ui.button(format!("By {} (show all)", t.creators_input.trim())).clicked() {
+                    t.creators_input.clear();
+                    sort_changed = true;
+                }
                 if t.results.is_some() {
                     ui.label(RichText::new(format!("{} capture{}", thousands(total), if total == 1 { "" } else { "s" })).small().color(muted()));
                 }
@@ -862,6 +869,9 @@ impl App {
         if sort_changed {
             act = Some(Act::Search(1));
         }
+        if let Some(name) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new(CREATOR_CLICK))) {
+            act = Some(Act::Creator(name));
+        }
         match act {
             Some(Act::SignBrowser) => self.t3k_sign_in(ctx, true),
             Some(Act::SignDevice) => self.t3k_sign_in(ctx, false),
@@ -891,6 +901,13 @@ impl App {
                 } else {
                     self.t3k.tag_input.clear();
                 }
+                self.t3k_search(ctx, 1);
+            }
+            Some(Act::Creator(name)) => {
+                self.t3k.creators_input = name;
+                self.t3k.favourites_only = false;
+                self.t3k.selected = None;
+                self.t3k.models = None;
                 self.t3k_search(ctx, 1);
             }
             Some(Act::RemoveFacet(f, name)) => {
@@ -977,7 +994,15 @@ fn creator_line(ui: &mut egui::Ui, thumbs: &mut Thumbs, tone: &Tone, now: u64) {
         if let Some(tex) = thumbs.get(ui.ctx(), &tone.user.avatar_url) {
             egui::Image::new(tex).corner_radius(egui::CornerRadius::same(11)).paint_at(ui, rect);
         }
-        ui.add(egui::Label::new(RichText::new(tone.user.shown()).small().color(muted())).truncate());
+        let name = ui.add(egui::Label::new(RichText::new(tone.user.shown()).small().color(muted())).truncate());
+        if !tone.user.username.is_empty() {
+            let name = name.interact(egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let name = name.on_hover_text(format!("Show only captures by {}", tone.user.shown()));
+            if name.clicked() {
+                let user = tone.user.username.clone();
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(CREATOR_CLICK), user));
+            }
+        }
         if tone.user.is_verified {
             ui.label(RichText::new("✔").small().color(accent()));
         }
