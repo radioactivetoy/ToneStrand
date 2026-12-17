@@ -43,14 +43,18 @@ pub struct UreqHttp {
 
 impl Default for UreqHttp {
     fn default() -> Self {
-        UreqHttp {
-            agent: ureq::AgentBuilder::new()
-                .timeout_connect(Duration::from_secs(10))
-                .timeout(Duration::from_secs(60))
-                .redirects(0)
-                .user_agent(concat!("ToneStrand/", env!("CARGO_PKG_VERSION")))
-                .build(),
-        }
+        let b = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(10))
+            .timeout(Duration::from_secs(60))
+            .redirects(0)
+            .user_agent(concat!("ToneStrand/", env!("CARGO_PKG_VERSION")));
+        // Windows: its own TLS (Schannel), see core/Cargo.toml.
+        #[cfg(windows)]
+        let b = match native_tls::TlsConnector::new() {
+            Ok(c) => b.tls_connector(std::sync::Arc::new(c)),
+            Err(_) => b,
+        };
+        UreqHttp { agent: b.build() }
     }
 }
 

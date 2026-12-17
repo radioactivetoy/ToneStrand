@@ -12,10 +12,19 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 mdns-sd = "0.13"
 nusb = "0.1"
-ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+ureq = { version = "2", default-features = false, features = ["json"] }
 getrandom = "0.2"
 dirs = "5"
 flate2 = "1.1"
+
+# HTTPS for the TONE3000 client. Windows uses its own TLS (Schannel), so no C compiler is needed to build (rustls'
+# `ring` has C code, which the self-contained windows-gnu toolchain cannot compile). Everywhere else: rustls.
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "2", default-features = false, features = ["json", "native-tls"] }
+native-tls = "0.2"
+
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 
 [features]
 # Made-up fixtures (a mini HX Edit folder, a tiny preset) for tests in other crates.
