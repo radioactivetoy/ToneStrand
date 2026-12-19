@@ -9,7 +9,9 @@
     for linking (for example from MSYS2: `pacman -S mingw-w64-x86_64-gcc`).
   - `x86_64-pc-windows-msvc` needs the Visual Studio Build Tools ("Desktop development with C++").
 - macOS: Xcode command-line tools (`xcode-select --install`).
-- Linux: not tried yet. HX Edit is not needed to run ToneStrand: without it the effect list built into the program
+- Linux: builds and passes its tests (CI job "linux", Ubuntu 22.04); not yet tried with a pedal. A C linker (`build-essential`)
+  is all that is needed; the window libraries (X11, Wayland, OpenGL, xkbcommon) are loaded when the program runs, not linked.
+  To open the pedal over USB you need the udev rule in `packaging/linux/` (README, "Linux"). HX Edit is not needed to run ToneStrand: without it the effect list built into the program
   (`catalogs/`) is used. (The Windows and macOS builds need nothing more than the above.)
 
 No other system libraries: USB uses the pure-Rust `nusb` crate (no libusb), the WebSocket to
