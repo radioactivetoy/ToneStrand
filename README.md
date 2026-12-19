@@ -147,10 +147,37 @@ page. For Windows, in either form:
   Store: sideload it (allow installing unknown apps for your browser or file manager, then open the file). Google Play
   Protect may warn because the app comes from outside the Play Store. If you have a debug test build installed,
   uninstall it first.
+- **`ToneStrand-<version>-linux-x86_64.tar.gz`** and **`tonestrand_<version>_amd64.deb`**: Linux (64-bit, experimental).
+  See [Linux](#linux) below.
 
 HX Edit is not needed (see above). The program isn't
 code-signed, so Windows SmartScreen may warn the first time: choose **More info**, then
-**Run anyway**. Windows, and the Android app on one tablet, are what has been tried. On a Mac you can build from source (CI builds it; nobody has run it). Linux is not supported.
+**Run anyway**. Windows, and the Android app on one tablet, are what has been tried. On a Mac you can build from source (CI builds it; nobody has run it). The Linux build is new and has not yet been tried with a pedal.
+
+## Linux
+
+The Linux build is **experimental**: it builds and passes its tests on Linux, but it has not been tried with a pedal yet.
+Please report what happens. It is 64-bit (x86_64) and needs a desktop with X11 or Wayland and OpenGL, and glibc 2.35 or newer
+(Ubuntu 22.04, Debian 12, Fedora 36 or later). It has no other requirements.
+
+- **.deb (Debian, Ubuntu, Mint, Pop!_OS):** `sudo apt install ./tonestrand_<version>_amd64.deb`. This installs the program, a menu
+  entry and the udev rule below, so there is nothing more to do. Plug the pedal in (or unplug it and plug it in again) after installing.
+- **Tarball (any distribution):** unpack it, run `./tonestrand`, and install the udev rule once with `sudo ./install-udev.sh`
+  (`sudo ./install-udev.sh remove` takes it out again).
+
+**Why a udev rule?** Linux does not let an ordinary user open a USB device. Without the rule ToneStrand says it "could not open
+the pedal". The rule is one line, and it gives access to whoever is logged in at the computer, for Line 6 devices only
+(vendor id `0e41`):
+
+```
+SUBSYSTEM=="usb", ATTR{idVendor}=="0e41", TAG+="uaccess"
+```
+
+To add it by hand, save that line as `/etc/udev/rules.d/70-tonestrand.rules`, then run
+`sudo udevadm control --reload-rules && sudo udevadm trigger` and replug the pedal.
+
+The rule is **only for the USB cable**. A ToneStrand Box over Wi-Fi (a network connection) needs no rule and no special rights.
+"Update now" in the program works on Windows only; on Linux install the new .deb or tarball yourself.
 
 ## Quick start (build from source)
 

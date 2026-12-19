@@ -67,6 +67,14 @@ pub(super) fn block_panel(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &mut
                 footswitch_row(ui, ed, &s);
                 ui.add_space(4.0);
             }
+            if !focus_on {
+                super::mic_pad::mic_pad(
+                    ui,
+                    DeviceEdit { preset: &mut *ed.preset, live, cmds: &mut *ed.cmds, cat, dirty: &mut *ed.dirty, doc_id: ed.doc_id },
+                    &s,
+                    false,
+                );
+            }
             let focus_knobs = match (focus_on, sym.as_deref(), focus_model) {
                 (true, Some(sy), Some(model)) => {
                     Some(focus_pad::knobs_for(ui.ctx(), focus_pad::pad_id(ed.doc_id, &s, sy, ed.preset.current_snapshot()), model))
@@ -193,7 +201,7 @@ fn lane_b_controls(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView, merge: 
     let DeviceEdit { preset, live, dirty, .. } = lend(ed);
     if merge && !preset.lanes_merge(s.path) {
         if let Some(route) = preset.lane_b_output(s.path) {
-            let fam = snapshots::family_of_device(crate::nam::unit());
+            let fam = snapshots::family_of_device(preset.unit_for(crate::nam::unit(), live));
             let mut names: Vec<(i64, String)> =
                 crate::routes::route_names(fam, false, s.path > 0).into_iter().map(|(v, n)| (v, n.to_owned())).collect();
             if !names.iter().any(|(v, _)| *v == route) {
@@ -249,7 +257,7 @@ fn lane_b_controls(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView, merge: 
 /// Which footswitch turns this block on and off.
 fn footswitch_row(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView) {
     let DeviceEdit { preset, live, cmds, cat, dirty, .. } = lend(ed);
-    let fam = snapshots::family_of_device(crate::nam::unit());
+    let fam = snapshots::family_of_device(preset.unit_for(crate::nam::unit(), live));
     let wire = s.wire_block();
     let current = preset.block_footswitch(wire);
     ui.horizontal(|ui| {
@@ -305,6 +313,12 @@ fn cab_section(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView, sel: usize,
                 }
             }
             ui.add_space(4.0);
+            super::mic_pad::mic_pad(
+                ui,
+                DeviceEdit { preset: &mut *preset, live, cmds: &mut *cmds, cat, dirty: &mut *dirty, doc_id },
+                s,
+                true,
+            );
             knob_grid(ui, DeviceEdit { preset: &mut *preset, live, cmds: &mut *cmds, cat, dirty: &mut *dirty, doc_id }, s, sel, true, None);
         });
     }

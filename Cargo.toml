@@ -2,7 +2,7 @@
 name = "tonestrand"
 version = "1.0.0-beta.27"
 edition = "2021"
-description = "ToneStrand: preset editor for Helix-family pedals, over USB or through a Helrig Box"
+description = "ToneStrand: preset editor for Helix-family pedals, over USB or through a ToneStrand Box"
 license = "GPL-3.0-or-later"
 
 [lib]
@@ -28,6 +28,11 @@ dirs = "5"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = "0.15"
+
+# Linux and the BSDs: eframe (winit) needs a window system chosen at build time; both are loaded when the program runs,
+# so one binary works on X11 and on Wayland and needs no development packages to build.
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit", "x11", "wayland"] }
 
 # Puts the ToneStrand logo in the .exe (taskbar, pinned shortcut, Explorer).
 [target.'cfg(windows)'.build-dependencies]

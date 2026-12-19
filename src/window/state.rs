@@ -126,6 +126,10 @@ pub struct App {
     pub(super) ask_helix: bool,
     /// A preset dropped on another slot, waiting for "copy, swap or move" (from, to).
     pub(super) slot_drop: Option<(usize, usize)>,
+    /// The setlist just picked, until its presets arrive (`setlist` and `presets` are the one on show until then).
+    pub(super) setlist_asked: Option<i64>,
+    /// A backup or a whole-pedal restore has been sent and has not answered yet.
+    pub(super) long_op: bool,
     /// When a live change was last sent to the pedal (shows "sent" for a moment).
     pub(super) last_live_send: Option<Instant>,
     /// Knob values sent a moment ago: the pedal's repeats of them are skipped, its other knob messages are shown.
@@ -165,6 +169,8 @@ pub struct App {
     pub(super) restore: Option<backups::RestoreState>,
     pub(super) restore_all: Option<restore_all::RestoreAllState>,
     pub(super) compare: Option<compare_window::CompareState>,
+    /// The "IR slots in use" window, when it is open.
+    pub(super) ir_usage: Option<irusage_window::IrUsageState>,
     /// What the current (or last) link was made to: a USB pedal or a ToneStrand Box.
     pub(super) last_target: Option<Target>,
     /// A link that dropped and is being made again: tries so far and when the next one is due.
@@ -255,6 +261,19 @@ impl App {
     }
 
     pub(super) fn send(&mut self, cmd: Cmd) {
+        // A backup, a restore or the self-test is working through the pedal's slots: another write or a preset switch
+        // would only queue up behind it, to run later on a list that has changed under it.
+        if cmd.changes_slots() && (self.long_op || self.tests.running) {
+            self.note(LogLevel::Info, "The pedal is busy with a backup, a restore or a test; try again when it has finished.");
+            return;
+        }
+        if matches!(
+            cmd,
+            Cmd::Backup { .. } | Cmd::FullBackup { .. } | Cmd::RestoreAll { .. } | Cmd::RelinkIr { .. } | Cmd::ScanIrUsage { .. }
+        ) && self.link.is_some()
+        {
+            self.long_op = true;
+        }
         if let Some(l) = &self.link {
             if matches!(
                 cmd,

@@ -98,8 +98,9 @@ fn assign_menu(ui: &mut egui::Ui, json: &mut serde_json::Value, b: &hlx::HlxBloc
         if ui.selectable_label(current.is_none(), "Nothing").clicked() {
             choice = Some(None);
         }
-        let mut options = vec![snapshots::Source::Snapshots, snapshots::Source::Exp(1), snapshots::Source::Exp(2)];
-        for n in 1..=fam.fs_count.min(5) {
+        let mut options = vec![snapshots::Source::Snapshots];
+        options.extend((1..=fam.exp_count).map(snapshots::Source::Exp));
+        for n in 1..=fam.fs_count {
             options.push(snapshots::Source::Footswitch(n));
         }
         options.push(snapshots::Source::Midi);

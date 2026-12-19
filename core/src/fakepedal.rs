@@ -329,6 +329,21 @@ fn a_transfer_cut_half_way_stops_all_sending() {
 }
 
 #[test]
+fn a_broken_session_neither_idles_nor_acknowledges() {
+    let (mut s, shared) = open(friendly);
+    s.preset_info().unwrap();
+    shared.lock().unwrap().sends_left = Some(3 + 1);
+    assert!(s.write_slot(0, 1, "A", big_document()).is_err());
+    assert!(s.broken().is_some());
+    shared.lock().unwrap().sends_left = None;
+    let frames_before = shared.lock().unwrap().frames.len();
+    // A ping arrives while the pedal may be mid-transfer: it must not be answered, and the link is not "alive".
+    FakePedal::ping(&shared, ChannelId::EVENTS);
+    assert!(s.idle(Duration::from_millis(30)).is_err());
+    assert_eq!(shared.lock().unwrap().frames.len(), frames_before, "no acknowledgement after the break");
+}
+
+#[test]
 fn pings_get_acknowledged() {
     let (mut s, shared) = open(friendly);
     let n = shared.lock().unwrap().frames.len();
@@ -928,4 +943,28 @@ fn a_slot_outside_the_pedal_is_refused_before_anything_is_sent() {
     // The first and the last slot are fine.
     s.rename_slot(0, 0, "A").unwrap();
     s.rename_slot(0, 127, "A").unwrap();
+}
+
+#[test]
+fn relinking_an_ir_slot_backs_up_writes_and_leaves_other_presets_alone() {
+    use crate::devpreset::{block_slot, DevicePreset};
+    let (_, pack) = crate::catalog::builtin().expect("a built-in catalog");
+    let cat = Arc::new(crate::catalog::Catalog::from_pack(pack).unwrap());
+    let ir = cat.number_of_symbol("HD2_ImpulseResponse1024Mono").expect("an IR block");
+    let linked = DevicePreset::path_for_tests(vec![block_slot(&cat, ir, None, true, true)]).encode_checked().unwrap();
+    let other = tagged_document("B");
+    let (mut s, slots) = pedal_with(&[(1, "Linked", linked.clone()), (2, "Other", other.clone())], None);
+    let dir = scratch_dir("relink");
+    let events = run_one(
+        &mut s,
+        crate::device::Cmd::RelinkIr { setlist: 0, from: 1, to: 9, indices: vec![1, 2], cat: cat.clone(), backup: dir.clone() },
+    );
+    assert!(events.iter().any(|e| matches!(e, Event::Done(_))), "it finishes (events: {})", events.len());
+    let st = slots.lock().unwrap();
+    let after = DevicePreset::parse(&st[&1].1).unwrap();
+    assert_eq!(crate::irusage::refs(&after, &cat).iter().map(|r| r.slot).collect::<Vec<_>>(), vec![9]);
+    assert_eq!(st[&1].0, "Linked", "the name is kept");
+    assert_eq!(st[&2].1, other, "a preset with no such slot is not written");
+    assert_eq!(kept(&dir), vec![linked], "the preset is kept as it was before the write");
+    let _ = std::fs::remove_dir_all(&dir);
 }

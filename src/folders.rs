@@ -19,7 +19,10 @@ pub fn scan(root: &Path, skip: &[PathBuf], depth: usize) -> Vec<String> {
         for e in rd.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
-            if !p.is_dir() || name.starts_with('.') || skip.iter().any(|s| same(&p, s)) {
+            // A link to a folder (a symlink or a junction) is not a folder of the library: following it could walk out
+            // of it, or round in a circle.
+            let is_real_dir = e.file_type().is_ok_and(|ft| ft.is_dir() && !ft.is_symlink());
+            if !is_real_dir || name.starts_with('.') || skip.iter().any(|s| same(&p, s)) {
                 continue;
             }
             if let Ok(rel) = p.strip_prefix(root) {

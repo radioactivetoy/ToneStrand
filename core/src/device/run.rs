@@ -81,6 +81,10 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
                 send(Event::EditFailed);
             }
             send(Event::Error(e));
+            // A transfer that stopped half way leaves the pedal mid-transfer: send nothing more, drop what was queued.
+            if let Some(why) = s.broken() {
+                return send(Event::Disconnected(why.to_owned()));
+            }
             // Whatever failed, re-open the loaded preset so the next live edit has a fresh link.
             if let Ok(i) = read_followed(s, send) {
                 st.last = i;
@@ -132,6 +136,7 @@ fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) 
         | Cmd::AssignFootswitch { .. }
         | Cmd::UnassignFootswitch { .. }) => control_ops(s, send, c),
         c @ (Cmd::Backup { .. } | Cmd::FullBackup { .. } | Cmd::RestoreAll { .. }) => backup_ops(s, send, &mut st.last, c),
+        c @ (Cmd::ScanIrUsage { .. } | Cmd::RelinkIr { .. }) => irusage_ops(s, send, &mut st.last, c),
         c @ (Cmd::ListIrs
         | Cmd::ImportIrs { .. }
         | Cmd::ExportIrs { .. }

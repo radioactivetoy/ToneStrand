@@ -1,0 +1,4 @@
+# Lets the person who is logged in at the computer talk to a Line 6 Helix-family pedal over USB (ToneStrand).
+# Only the USB cable needs this. The ToneStrand Box over Wi-Fi does not.
+# "uaccess" gives access to whoever is at the keyboard, with no group to join. Line 6's USB vendor id is 0e41.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0e41", TAG+="uaccess"

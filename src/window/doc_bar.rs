@@ -208,22 +208,13 @@ impl App {
                 theme::pill(ui, "example", muted());
             }
         };
-        let save_buttons = |ui: &mut egui::Ui, studio: bool, save: &mut Option<bool>| {
-            if studio {
-                if ui.button("Save as...").clicked() {
-                    *save = Some(true);
-                }
-                let primary = egui::Button::new(RichText::new("Save").strong().color(on_accent())).fill(accent_fill());
-                if ui.add(primary).on_hover_text("Save this preset (Ctrl+S)").clicked() {
-                    *save = Some(false);
-                }
-            } else {
-                if ui.button("💾 Save").clicked() {
-                    *save = Some(false);
-                }
-                if ui.button("Save as...").clicked() {
-                    *save = Some(true);
-                }
+        let save_buttons = |ui: &mut egui::Ui, save: &mut Option<bool>| {
+            if ui.button("Save as...").clicked() {
+                *save = Some(true);
+            }
+            let primary = egui::Button::new(RichText::new("Save").strong().color(on_accent())).fill(accent_fill());
+            if ui.add(primary).on_hover_text("Save this preset (Ctrl+S)").clicked() {
+                *save = Some(false);
             }
         };
         // A pedal preset can become a .hlx (and from there be made for another unit).
@@ -251,10 +242,10 @@ impl App {
                 }
             });
         };
-        let undo_buttons = |ui: &mut egui::Ui, doc: &Doc, studio: bool, history: &mut Option<bool>| {
+        let undo_buttons = |ui: &mut egui::Ui, doc: &Doc, history: &mut Option<bool>| {
             let live_doc = doc.is_live();
             let undo_tip = if live_doc { "Not on the live preset: its changes are already on the pedal" } else { "Undo (Ctrl+Z)" };
-            let (u, r) = if studio { ("⟲", "⟳") } else { ("Undo", "Redo") };
+            let (u, r) = ("⟲", "⟳");
             if ui
                 .add_enabled(!live_doc && !doc.undo.is_empty(), egui::Button::new(u))
                 .on_hover_text(undo_tip)
@@ -391,7 +382,7 @@ impl App {
                     ui.label(RichText::new("sent").small().color(good()));
                     ui.ctx().request_repaint_after(Duration::from_millis(200));
                 }
-                undo_buttons(ui, doc, true, &mut history);
+                undo_buttons(ui, doc, &mut history);
                 convert_menu(ui, doc, &mut convert);
                 if live {
                     // The pedal is where a live preset is kept ("Save on pedal"); the file and
@@ -407,7 +398,7 @@ impl App {
                         }
                     });
                 } else {
-                    save_buttons(ui, true, &mut save);
+                    save_buttons(ui, &mut save);
                 }
             }
             _ => {

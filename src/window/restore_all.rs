@@ -20,10 +20,14 @@ pub(super) struct FullIr {
     pub name: String,
     pub path: PathBuf,
     pub take: bool,
+    /// A NAM A2 Lite capture: only the NAM firmware accepts it.
+    pub nam: bool,
 }
 
 pub(super) struct RestoreAllState {
     folder: PathBuf,
+    /// The person's word that the pedal has the NAM A2 Lite firmware (captures are left out without it).
+    firmware_ok: bool,
     presets: Vec<FullPreset>,
     irs: Vec<FullIr>,
     /// What in the folder could not be used, and why.
@@ -50,7 +54,8 @@ pub(super) fn scan_full_backup(folder: &Path, setlists: &[String]) -> (Vec<FullP
                 let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned();
                 match stem.split_once(' ').and_then(|(n, name)| n.parse::<i64>().ok().map(|n| (n, name))) {
                     Some((n, name)) if (1..=crate::session::IR_SLOTS).contains(&n) => {
-                        irs.push(FullIr { slot: n - 1, name: name.to_owned(), path: f, take: true });
+                        let nam = crate::irs::is_nam_wav_file(&f);
+                        irs.push(FullIr { slot: n - 1, name: name.to_owned(), path: f, take: true, nam });
                     }
                     _ => problems.push(format!("IRs/{stem}: the file name doesn't start with a slot number")),
                 }
@@ -82,6 +87,15 @@ pub(super) fn scan_full_backup(folder: &Path, setlists: &[String]) -> (Vec<FullP
         }
         first
     });
+    // The same for IRs: two files for one slot would be written one over the other.
+    let mut seen = std::collections::HashSet::new();
+    irs.retain(|i| {
+        let first = seen.insert(i.slot);
+        if !first {
+            problems.push(format!("{}: another file already fills IR slot {}; left out", i.path.display(), i.slot + 1));
+        }
+        first
+    });
     (presets, irs, problems)
 }
 
@@ -105,7 +119,7 @@ impl App {
             let why = problems.first().cloned().unwrap_or_else(|| "no presets or IRs in it".into());
             return self.note(LogLevel::Bad, format!("{} is not a whole-pedal backup: {why}", folder.display()));
         }
-        self.restore_all = Some(RestoreAllState { folder, presets, irs, problems });
+        self.restore_all = Some(RestoreAllState { folder, firmware_ok: false, presets, irs, problems });
     }
 
     /// Android: the list of backup folders to restore from.
@@ -148,20 +162,43 @@ impl App {
     fn ask_restore_all(&mut self, st: &RestoreAllState) {
         let mut presets = Vec::new();
         for p in st.presets.iter().filter(|p| p.take) {
-            let doc =
-                std::fs::read(&p.path).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)).and_then(|d| d.encode_checked());
+            let doc = crate::files::read_capped(&p.path, crate::files::MAX_PRESET_FILE)
+                .map_err(|e| e.to_string())
+                .and_then(|b| DevicePreset::parse(&b))
+                .and_then(|d| d.encode_checked());
             match doc {
                 Ok(d) => presets.push((p.setlist as i64, p.slot as i64, p.name.clone(), d)),
                 Err(e) => return self.note(LogLevel::Bad, format!("{} can't be restored ({e}); nothing was written", p.path.display())),
             }
         }
         let mut irs = Vec::new();
+        let mut skipped = 0;
         for i in st.irs.iter().filter(|i| i.take) {
-            let audio = std::fs::read(&i.path).map_err(|e| e.to_string()).and_then(|b| crate::irs::wav_to_audio(&b).map(|a| a.0));
+            if i.nam && !st.firmware_ok {
+                skipped += 1;
+                continue;
+            }
+            let audio = crate::files::read_capped(&i.path, crate::irs::MAX_WAV)
+                .map_err(|e| e.to_string())
+                .and_then(|b| crate::irs::wav_to_audio(&b).map(|a| a.0));
             match audio {
+                // Checked again on what is about to be sent, not only on the file name's scan.
+                Ok(a) if crate::irs::is_nam_capture(&a) && !st.firmware_ok => skipped += 1,
                 Ok(a) => irs.push((i.slot, i.name.clone(), a)),
                 Err(e) => return self.note(LogLevel::Bad, format!("{} can't be restored ({e}); nothing was written", i.path.display())),
             }
+        }
+        if presets.is_empty() && irs.is_empty() {
+            return self.note(LogLevel::Bad, "Nothing to write: the NAM captures are left out without the NAM A2 Lite firmware".to_owned());
+        }
+        if skipped > 0 {
+            self.note(
+                LogLevel::Info,
+                format!(
+                    "{skipped} NAM capture{} left out: the pedal isn't confirmed to have the NAM A2 Lite firmware",
+                    if skipped == 1 { "" } else { "s" }
+                ),
+            );
         }
         let text = format!(
             "Write {} preset{} and {} IR{} from\n{}\nback to the pedal?\n\nEvery slot this replaces is backed up first (in {}). This can take several minutes.",
@@ -226,7 +263,19 @@ impl App {
                             ui.checkbox(&mut i.take, "");
                             ui.label(RichText::new(format!("{:03}", i.slot + 1)).monospace().color(accent()));
                             ui.label(&i.name);
+                            if i.nam {
+                                ui.label(RichText::new("NAM capture").small().color(orange()));
+                            }
                         });
+                    }
+                    if st.irs.iter().any(|i| i.nam && i.take) {
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new("NAM captures only work with the NAM A2 Lite firmware on the pedal. Without it the pedal refuses them, and the transfer can hang and drop the connection.")
+                                .small()
+                                .color(orange()),
+                        );
+                        ui.checkbox(&mut st.firmware_ok, "My pedal has the NAM A2 Lite firmware");
                     }
                     if !st.problems.is_empty() {
                         ui.add_space(6.0);
@@ -273,6 +322,7 @@ mod tests {
             "PRESETS/42B Wish acoustic.hxpreset",
             "PRESETS/oops.hxpreset",
             "IRs/003 Room.wav",
+            "IRs/003 Other room.wav",
             "IRs/room.wav",
             "Other/01A X.hxpreset",
         ] {
@@ -282,9 +332,11 @@ mod tests {
         let slots: Vec<(usize, usize, &str)> = presets.iter().map(|p| (p.setlist, p.slot, p.name.as_str())).collect();
         assert_eq!(slots, vec![(0, 0, "Clean"), (0, 124, "Wish acoustic")]);
         assert_eq!(irs.len(), 1);
-        assert_eq!((irs[0].slot, irs[0].name.as_str()), (2, "Room"));
-        // The unnamed preset, the unnumbered IR and the unknown setlist folder are reported.
-        assert_eq!(problems.len(), 3, "{problems:?}");
+        // Files are read in name order: the first for a slot is kept.
+        assert_eq!((irs[0].slot, irs[0].name.as_str()), (2, "Other room"));
+        // The unnamed preset, the unnumbered IR, the second file for IR slot 3 and the unknown setlist folder are reported.
+        assert_eq!(problems.len(), 4, "{problems:?}");
+        assert!(irs.iter().all(|i| !i.nam));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

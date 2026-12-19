@@ -48,6 +48,14 @@ pub fn brief(v: &Value, depth: usize) -> String {
 /// at 64 MB too).
 const MAX_FRAME: usize = 64 * 1024 * 1024;
 
+/// The longest HTTP start (request or response head) believed.
+const MAX_HEAD: usize = 16 * 1024;
+/// How many pedal channels one connection may follow (the pedal has a handful).
+const MAX_CHANNELS: usize = 8;
+/// How many documents one run saves, and how many connections it carries at once.
+const MAX_SAVED: usize = 500;
+const MAX_CONNECTIONS: usize = 16;
+
 /// One direction of one connection: the HTTP start, then WebSocket frames, then pedal frames and messages.
 struct Tap {
     /// "computer -> box" or "box -> computer".
@@ -115,7 +123,14 @@ impl Tap {
             State::Plain => {}
             State::Http => {
                 self.buf.extend_from_slice(data);
-                let Some(end) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") else { return true };
+                let Some(end) = self.buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                    if self.buf.len() > MAX_HEAD {
+                        self.say("an HTTP head without an end, larger than any real one: closing this connection");
+                        self.buf.clear();
+                        return false;
+                    }
+                    return true;
+                };
                 let head = String::from_utf8_lossy(&self.buf[..end]).into_owned();
                 let rest = self.buf[end + 4..].to_vec();
                 self.buf.clear();
@@ -193,7 +208,14 @@ impl Tap {
                     self.frag = payload;
                     self.frag_text = opcode == 0x1;
                 }
-                0x0 => self.frag.extend_from_slice(&payload),
+                0x0 => {
+                    if self.frag.len().saturating_add(payload.len()) > MAX_FRAME {
+                        let n = (self.frag.len() + payload.len()) as u64;
+                        self.frag.clear();
+                        return self.too_large(n);
+                    }
+                    self.frag.extend_from_slice(&payload);
+                }
                 0x8 => {
                     self.say("close");
                     continue;
@@ -233,6 +255,9 @@ impl Tap {
                 continue;
             }
             let channel = if self.from_computer { f.dst } else { f.src };
+            if !self.readers.contains_key(&channel) && self.readers.len() >= MAX_CHANNELS {
+                continue; // not a pedal channel
+            }
             let reader = self.readers.entry(channel).or_default();
             reader.push(body);
             for msg in reader.take_messages() {
@@ -268,6 +293,9 @@ impl Tap {
         for b in blobs.into_iter().filter(|b| b.len() > 1000) {
             let Ok(mut o) = self.out.lock() else { return };
             let Some(dir) = o.docs.clone() else { continue };
+            if o.saved >= MAX_SAVED {
+                continue;
+            }
             o.saved += 1;
             let path = dir.join(format!("{:03} {what}.hxpreset", o.saved));
             match std::fs::write(&path, b) {
@@ -298,8 +326,28 @@ fn pump(mut from: TcpStream, mut to: TcpStream, mut tap: Tap) {
     let _ = to.shutdown(std::net::Shutdown::Both);
 }
 
+/// Counts a connection as closed when its thread ends, however it ends.
+struct Release(Arc<std::sync::atomic::AtomicUsize>);
+impl Drop for Release {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Whether a listen address is reachable from this computer only.
+fn is_loopback(listen: &str) -> bool {
+    let host = listen.rsplit_once(':').map_or(listen, |(h, _)| h).trim_matches(|c| c == '[' || c == ']');
+    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// Listen, and for each connection open one to the box and pass everything through, reading it.
 pub fn run(listen: &str, target: &str, docs: Option<PathBuf>, log: Option<PathBuf>) -> Result<(), String> {
+    if !is_loopback(listen) {
+        eprintln!(
+            "warning: {listen} is open to other computers on the network, and the proxy has no sign-in of its own: \
+             anyone who can reach it can reach the box (including pairing). Use 127.0.0.1:<port> unless the other editor runs elsewhere."
+        );
+    }
     let listener = TcpListener::bind(listen).map_err(|e| format!("can't listen on {listen}: {e}"))?;
     if let Some(d) = &docs {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -308,16 +356,29 @@ pub fn run(listen: &str, target: &str, docs: Option<PathBuf>, log: Option<PathBu
     let out = Arc::new(Mutex::new(Out { log, docs, saved: 0 }));
     println!("listening on {listen}, passing everything to {target}. Point the other editor at this address.");
     let started = Instant::now();
+    let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for incoming in listener.incoming() {
         let Ok(client) = incoming else { continue };
+        if open.load(std::sync::atomic::Ordering::Relaxed) >= MAX_CONNECTIONS {
+            eprintln!("too many connections at once; one was turned away");
+            continue;
+        }
+        // A silent peer must not hold a connection (and its threads) for ever.
+        let _ = client.set_read_timeout(Some(std::time::Duration::from_secs(300)));
+        let _ = client.set_write_timeout(Some(std::time::Duration::from_secs(30)));
+        open.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let open = open.clone();
         let target = target.to_owned();
         let out = out.clone();
         std::thread::spawn(move || {
+            let _guard = Release(open);
             let peer = client.peer_addr().map(|a| a.to_string()).unwrap_or_default();
             let Ok(upstream) = TcpStream::connect(&target) else {
                 eprintln!("connection from {peer}: the box at {target} did not answer");
                 return;
             };
+            let _ = upstream.set_read_timeout(Some(std::time::Duration::from_secs(300)));
+            let _ = upstream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
             let _ = client.set_nodelay(true);
             let _ = upstream.set_nodelay(true);
             if let Ok(mut o) = out.lock() {
@@ -338,6 +399,19 @@ pub fn run(listen: &str, target: &str, docs: Option<PathBuf>, log: Option<PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_head_that_never_ends_closes_the_connection() {
+        let (mut t, _) = tap(true);
+        assert!(t.feed(b"GET / HTTP/1.1\r\n"));
+        assert!(!t.feed(&vec![b'a'; MAX_HEAD + 1]));
+    }
+
+    #[test]
+    fn only_loopback_listen_addresses_are_quiet() {
+        assert!(is_loopback("127.0.0.1:8080") && is_loopback("localhost:80") && is_loopback("[::1]:80"));
+        assert!(!is_loopback("0.0.0.0:8080") && !is_loopback("192.168.1.4:8080"));
+    }
 
     fn tap(from_computer: bool) -> (Tap, Arc<Mutex<Out>>) {
         let out = Arc::new(Mutex::new(Out { log: None, docs: None, saved: 0 }));

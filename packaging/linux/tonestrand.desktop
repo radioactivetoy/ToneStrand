@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ToneStrand
+Comment=Preset editor for Helix-family pedals
+Exec=tonestrand
+Icon=tonestrand
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=Helix;HX Stomp;Line 6;preset;guitar;
+StartupWMClass=tonestrand

@@ -88,7 +88,9 @@ type Scanned = (Option<String>, Vec<(String, Color32)>, Vec<String>, bool);
 
 fn blocks_of(path: &Path, pedal_file: bool, cat: Option<&Catalog>) -> Scanned {
     if pedal_file {
-        let Ok(doc) = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)) else {
+        let Ok(doc) =
+            crate::files::read_capped(path, crate::files::MAX_PRESET_FILE).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b))
+        else {
             return (None, Vec::new(), Vec::new(), false);
         };
         let blocks = doc
@@ -103,7 +105,9 @@ fn blocks_of(path: &Path, pedal_file: bool, cat: Option<&Catalog>) -> Scanned {
             .collect();
         (None, blocks, doc.snapshot_names(), crate::hxtra::has_bank_b(&doc))
     } else {
-        let Some(json) = std::fs::read_to_string(path).ok().and_then(|t| crate::hlx::parse_text(&t).ok()) else {
+        let Some(json) =
+            crate::files::read_to_string_capped(path, crate::files::MAX_PRESET_FILE).ok().and_then(|t| crate::hlx::parse_text(&t).ok())
+        else {
             return (None, Vec::new(), Vec::new(), false);
         };
         let blocks = hlx::blocks(&json)

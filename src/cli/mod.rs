@@ -195,7 +195,7 @@ Lab tools (WRITE to the pedal; use a spare preset and keep a backup):
   --cc-reload <box address>         reload the loaded preset from flash, dropping edit-buffer changes
   --op-raw <box address> <op> <key=value>...  one raw request to the pedal, printing the reply (lab: to find out how the pedal wants something asked)
   --send-hlx <box address> <slot like 42B> <file.hlx> <backup folder>  a .hlx to a slot, after saving the slot's document
-  --put-slot <box address> <slot like 42B> <file.hxpreset> <name>  a saved pedal document to a slot (undo a test)
+  --put-slot <box address> <slot like 42B> <file.hxpreset> <name> [backup folder]  a saved pedal document to a slot (undo a test; the slot is backed up first)
 ";
 
 /// A tool: gets the arguments and the position of its flag.

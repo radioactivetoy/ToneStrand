@@ -9,7 +9,9 @@
     for linking (for example from MSYS2: `pacman -S mingw-w64-x86_64-gcc`).
   - `x86_64-pc-windows-msvc` needs the Visual Studio Build Tools ("Desktop development with C++").
 - macOS: Xcode command-line tools (`xcode-select --install`).
-- Linux: not tried yet. HX Edit is not needed to run ToneStrand: without it the effect list built into the program
+- Linux: builds and passes its tests (CI job "linux", Ubuntu 22.04); not yet tried with a pedal. A C linker (`build-essential`)
+  is all that is needed; the window libraries (X11, Wayland, OpenGL, xkbcommon) are loaded when the program runs, not linked.
+  To open the pedal over USB you need the udev rule in `packaging/linux/` (README, "Linux"). HX Edit is not needed to run ToneStrand: without it the effect list built into the program
   (`catalogs/`) is used. (The Windows and macOS builds need nothing more than the above.)
 
 No other system libraries: USB uses the pure-Rust `nusb` crate (no libusb), the WebSocket to
@@ -124,7 +126,7 @@ Handy when working on formats or the protocol; none of them writes to the pedal.
 | `--cc-raw <host> <slot 0-12> <id> [args]` | WRITES one Command Center slot of the loaded preset into the pedal's edit buffer (not saved), for trying argument layouts |
 | `--cc-reload <host>` | Reload the loaded preset from flash, dropping edit-buffer changes (wait a few seconds after another tool; the pedal needs a moment between sessions) |
 | `--dump-loaded <host> <file>` | Save the loaded preset's edit buffer (unsaved changes included) to a `.hxpreset` file; reads only |
-| `--put-slot <host> <slot> <file.hxpreset> <name>` | WRITES a saved pedal document back to a slot (undo a test) |
+| `--put-slot <host> <slot> <file.hxpreset> <name> [backup folder]` | WRITES a saved pedal document back to a slot (undo a test); the slot's old contents are backed up first and the document must fit the loaded preset |
 | `--cc-snap <host> <snapshot> <slot> [args]` | WRITES one command's values in one snapshot into the edit buffer (not saved) |
 | `--send-hlx <host> <slot> <file.hlx> <backup folder>` | WRITES a `.hlx` to a slot as the app does, after saving the slot's document to the folder; reports whether it reads back the same |
 | `--box-proxy <listen address:port> <box address[:port]> [folder]` | A logging pass-through: point another editor at this computer instead of the box, and see the pedal's requests and replies it makes (documents are saved to the folder) |

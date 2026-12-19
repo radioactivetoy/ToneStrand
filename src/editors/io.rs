@@ -59,7 +59,9 @@ fn io_tile(ui: &mut egui::Ui, input: bool, width: f32) {
             // An arrow into the jack (input) or out of it (output).
             let y = c.y;
             let (from, to) = if input { (c.x - 78.0, c.x - 38.0) } else { (c.x + 38.0, c.x + 78.0) };
-            let col = accent();
+            // This picture is dark in both palettes (like an effect's photo), so its colours are the dark palette's.
+            let rgb = accent_rgb();
+            let col = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
             p.line_segment([egui::pos2(from, y), egui::pos2(to, y)], Stroke::new(3.0_f32, col));
             let tip = to;
             p.add(egui::Shape::convex_polygon(
@@ -72,7 +74,7 @@ fn io_tile(ui: &mut egui::Ui, input: bool, width: f32) {
                 egui::Align2::CENTER_CENTER,
                 if input { "Input" } else { "Output" },
                 egui::FontId::proportional(11.0),
-                muted(),
+                Color32::from_rgb(0x9a, 0xa2, 0xb6),
             );
         });
 }
@@ -111,7 +113,7 @@ fn io_controls(ui: &mut egui::Ui, preset: &mut DevicePreset, s: &SlotView, live:
         ui.label(RichText::new(if input { "Source" } else { "Destination" }).color(muted()));
         if let Some(route) = preset.io_route(s.path, s.position) {
             // The jacks by name, numbered as in .hlx files (the same numbers the pedal keeps).
-            let fam = snapshots::family_of_device(crate::nam::unit());
+            let fam = snapshots::family_of_device(preset.unit_for(crate::nam::unit(), live));
             let mut names: Vec<(i64, String)> =
                 crate::routes::route_names(fam, input, s.path > 0).into_iter().map(|(v, n)| (v, n.to_owned())).collect();
             if !names.iter().any(|(v, _)| *v == route) {

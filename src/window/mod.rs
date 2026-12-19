@@ -35,6 +35,7 @@ mod echo;
 mod helpers;
 mod init;
 mod irs;
+mod irusage_window;
 mod library_page;
 mod picker_glue;
 mod picks;

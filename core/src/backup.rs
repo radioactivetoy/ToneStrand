@@ -13,7 +13,8 @@ use serde_json::Value;
 
 const CEILING: u64 = 64 * 1024 * 1024;
 /// All the entries of one backup together, unpacked.
-const TOTAL_CEILING: u64 = 256 * 1024 * 1024;
+/// The most a backup file (.hxb, .hls) may be on disk, and may unpack to.
+pub const TOTAL_CEILING: u64 = 256 * 1024 * 1024;
 
 /// One preset taken out: its slot in the setlist, name and .hlx document.
 pub struct Preset {
@@ -108,6 +109,9 @@ pub fn read_hxb(b: &[u8]) -> Result<Contents, String> {
     if b.len() < 48 {
         return Err("it's too short to be a Helix backup".into());
     }
+    if b.len() as u64 > TOTAL_CEILING {
+        return Err("it is far larger than a Helix backup".into());
+    }
     if &b[..4] != b"AF6L" {
         return Err("it isn't a Helix backup (no AF6L mark)".into());
     }
@@ -149,7 +153,7 @@ pub fn read_hxb(b: &[u8]) -> Result<Contents, String> {
         entries.push(Entry { tag, offset, stored, compressed, size });
     }
     // Entries may point at the same bytes: what they claim to unpack to, all together, has a limit too.
-    if entries.iter().map(|e| e.size).sum::<u64>() > TOTAL_CEILING {
+    if entries.iter().map(|e| e.size.max(e.stored as u64)).sum::<u64>() > TOTAL_CEILING {
         return Err("it claims far more data than a Helix backup holds".into());
     }
     let chunk = |e: &Entry| -> Result<Vec<u8>, String> {
@@ -220,6 +224,9 @@ fn base64(s: &str) -> Option<Vec<u8>> {
 
 /// Read a setlist export (.hls).
 pub fn read_hls(b: &[u8]) -> Result<Setlist, String> {
+    if b.len() as u64 > TOTAL_CEILING {
+        return Err("it is far larger than a Helix setlist".into());
+    }
     let v: Value = serde_json::from_slice(b).map_err(|e| format!("it isn't readable ({e})"))?;
     if v.get("encryption").is_some() {
         return Err("it's an encrypted (premium) Line 6 setlist; only HX Edit can open those".into());
@@ -326,6 +333,29 @@ mod tests {
 #[cfg(test)]
 mod robustness_tests {
     use super::*;
+
+    #[test]
+    fn entries_over_the_same_bytes_cannot_claim_less_than_they_copy() {
+        // Five uncompressed entries that each store the same 60 MB but say they hold nothing: copying them all
+        // would take 300 MB, so the file is refused before any is copied.
+        const BIG: usize = 60 * 1024 * 1024;
+        let mut b = vec![0u8; 48 + BIG];
+        b[..4].copy_from_slice(b"AF6L");
+        b[4..8].copy_from_slice(&1u32.to_le_bytes());
+        let index = b.len();
+        b[8..16].copy_from_slice(&(index as u64).to_le_bytes());
+        b[16..24].copy_from_slice(&6u64.to_le_bytes());
+        b.extend(vec![0u8; 36 * 6]);
+        b[index..index + 4].copy_from_slice(b"HXDI");
+        for i in 1..6 {
+            let o = index + 36 * i;
+            b[o..o + 4].copy_from_slice(b"nn01");
+            b[o + 4..o + 12].copy_from_slice(&48u64.to_le_bytes());
+            b[o + 12..o + 20].copy_from_slice(&(BIG as u64).to_le_bytes());
+        }
+        let e = read_hxb(&b).err().expect("refused");
+        assert!(e.contains("far more data"), "{e}");
+    }
 
     #[test]
     fn a_crafted_index_is_refused_not_a_crash() {

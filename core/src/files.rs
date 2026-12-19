@@ -40,6 +40,23 @@ pub fn name_sidecar_path(file: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// The most a preset document (.hxpreset, .hlx) on disk may hold: they are a few hundred KB at most.
+pub const MAX_PRESET_FILE: u64 = 16 * 1024 * 1024;
+
+/// Read a file only when it is no larger than `max` bytes: a scan of a folder must not load a huge file into memory
+/// just because it is there.
+pub fn read_capped(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    if std::fs::metadata(path)?.len() > max {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("it is larger than {} MB", max / (1024 * 1024))));
+    }
+    std::fs::read(path)
+}
+
+/// `read_capped`, as text.
+pub fn read_to_string_capped(path: &Path, max: u64) -> std::io::Result<String> {
+    String::from_utf8(read_capped(path, max)?).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
 /// Keep `name` next to `file` (UTF-8 text). Best effort: a name that cannot be kept only costs the exact
 /// spelling, so callers ignore the result. A stale sidecar is removed when the new one cannot be written.
 pub fn write_name_sidecar(file: &Path, name: &str) -> std::io::Result<()> {

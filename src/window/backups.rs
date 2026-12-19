@@ -14,6 +14,20 @@ pub(super) struct BackupFile {
     pub when: Option<u64>,
     /// Made by a write ("before overwrite") rather than by "Back up this setlist".
     pub before_write: bool,
+    /// The setlist (zero-based) its name says it came from (" sl2"), when it says; the first setlist is not named.
+    pub setlist: Option<i64>,
+}
+
+/// One IR kept in the backup folder's `IRs` folder: "003 Room.wav", or "003 Room - before overwrite <secs>.wav" when
+/// it was kept before a slot was replaced or removed.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct IrBackup {
+    pub path: PathBuf,
+    /// The User IR slot (zero-based) its name starts with.
+    pub slot: Option<i64>,
+    pub name: String,
+    pub when: Option<u64>,
+    pub before_write: bool,
 }
 
 /// The window's state: the files found and the slots picked for files whose own slot
@@ -21,6 +35,9 @@ pub(super) struct BackupFile {
 pub(super) struct RestoreState {
     files: Vec<BackupFile>,
     asked: std::collections::BTreeMap<PathBuf, usize>,
+    irs: Vec<IrBackup>,
+    /// 0: presets, 1: IRs.
+    tab: usize,
 }
 
 /// A slot label such as "01A" back to its zero-based index.
@@ -64,6 +81,58 @@ pub(super) fn parse_backup_name(file_name: &str) -> (Option<usize>, String, Opti
     (slot, rest.to_owned(), None, false)
 }
 
+/// The setlist a backup's file name says it came from: a write's backup ends " sl<n>" after the time (the first
+/// setlist is not named, so a name with none says nothing).
+pub(super) fn parse_backup_setlist(file_name: &str) -> Option<i64> {
+    let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
+    let (_, tail) = stem.rsplit_once(" - before overwrite ")?;
+    tail.split(' ').find_map(|w| w.strip_prefix("sl")?.parse::<i64>().ok())
+}
+
+/// Read an IR backup's file name: the slot number it starts with (1 to 128), its name, and the time when it says one.
+pub(super) fn parse_ir_backup_name(file_name: &str) -> (Option<i64>, String, Option<u64>, bool) {
+    let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
+    let (slot, rest) = match stem.split_once(' ') {
+        Some((n, rest)) if n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()) => {
+            (n.parse::<i64>().ok().filter(|n| (1..=crate::session::IR_SLOTS).contains(n)).map(|n| n - 1), rest)
+        }
+        _ => (None, stem),
+    };
+    if let Some((name, tail)) = rest.rsplit_once(" - before overwrite ") {
+        let secs = tail.split(' ').next().and_then(|s| s.parse::<u64>().ok());
+        return (slot, name.to_owned(), secs, true);
+    }
+    (slot, rest.to_owned(), None, false)
+}
+
+/// The IRs kept in the `IRs` folder of each backup folder, each file name once, newest first.
+pub(super) fn scan_ir_backups(dirs: &[PathBuf]) -> Vec<IrBackup> {
+    let mut out: Vec<IrBackup> = Vec::new();
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(d.join("IRs")) else { continue };
+        for e in rd.flatten() {
+            let path = e.path();
+            if !path.is_file() || !path.extension().is_some_and(|x| x.eq_ignore_ascii_case("wav")) {
+                continue;
+            }
+            if out.iter().any(|o| o.path.file_name() == path.file_name()) {
+                continue;
+            }
+            let file = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_owned();
+            let (slot, name, stamp, before_write) = parse_ir_backup_name(&file);
+            let modified = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+            out.push(IrBackup { path, slot, name, when: stamp.or(modified), before_write });
+        }
+    }
+    out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.path.cmp(&b.path)));
+    out
+}
+
 /// "16 Nov 2026 14:03 UTC" for Unix seconds.
 pub(super) fn when_text(secs: u64) -> String {
     let (year, month, day, hour, minute) = crate::files::civil(secs);
@@ -90,7 +159,8 @@ pub(super) fn scan_backups(dir: &Path) -> Vec<BackupFile> {
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
-        out.push(BackupFile { path, slot, name, when: stamp.or(modified), before_write });
+        let setlist = parse_backup_setlist(&file);
+        out.push(BackupFile { path, slot, name, when: stamp.or(modified), before_write, setlist });
     }
     out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.path.cmp(&b.path)));
     out
@@ -112,7 +182,28 @@ pub(super) fn scan_backup_dirs(dirs: &[PathBuf]) -> Vec<BackupFile> {
 
 impl App {
     pub(super) fn open_restore(&mut self) {
-        self.restore = Some(RestoreState { files: scan_backup_dirs(&self.backup_dirs()), asked: Default::default() });
+        let dirs = self.backup_dirs();
+        self.restore =
+            Some(RestoreState { files: scan_backup_dirs(&dirs), asked: Default::default(), irs: scan_ir_backups(&dirs), tab: 0 });
+    }
+
+    /// Put a kept IR back: the IR window opens with it in the slot it came from (changeable), showing what is there
+    /// now, and asks about NAM captures, as for any file sent to the pedal. Nothing is written until it is confirmed.
+    fn restore_ir_backup(&mut self, f: &IrBackup) {
+        let loaded = match crate::irs::load_file(&f.path, self.nam_opts()) {
+            Ok(l) => l,
+            Err(e) => return self.note(LogLevel::Bad, format!("Cannot read {}: {e}", f.path.display())),
+        };
+        let nam = crate::irs::is_nam_capture(&loaded.audio);
+        let Some(slot) = f.slot else { return self.note(LogLevel::Bad, "That file's name doesn't say which slot it came from.") };
+        let name = crate::irs::clean_name(&f.name);
+        let file = f.path.file_name().and_then(|s| s.to_str()).unwrap_or("?").to_owned();
+        let row = IrPlanRow { file, name, audio: loaded.audio, slot, nam, notes: loaded.notes.join(", ") };
+        self.ir_plan = Some(IrPlan { rows: vec![row], problems: Vec::new(), firmware_ok: crate::nam::enabled() });
+        // The window shows what each slot holds now; it needs the pedal's list.
+        if self.irs.is_none() {
+            self.send(Cmd::ListIrs);
+        }
     }
 
     /// Ask to write a backup back into a slot of the shown setlist. The write itself keeps
@@ -133,8 +224,25 @@ impl App {
             None => slot_label(slot),
         };
         let from = file.when.map(|w| format!(" saved {}", when_text(w))).unwrap_or_default();
+        // A backup made from another setlist goes where it is asked to, but not without saying so.
+        let other = match file.setlist {
+            Some(sl) if sl != self.setlist => {
+                let name = |i: i64| self.setlists.get(i as usize).cloned().unwrap_or_else(|| format!("setlist {}", i + 1));
+                format!("\n\nNote: this backup was made from {}, and it is being written into {}.", name(sl), name(self.setlist))
+            }
+            None if file.before_write && self.setlist > 0 => {
+                format!(
+                    "\n\nNote: a backup with no setlist in its name comes from the first setlist; it is being written into {}.",
+                    self.setlists.get(self.setlist as usize).cloned().unwrap_or_else(|| format!("setlist {}", self.setlist + 1))
+                )
+            }
+            _ => String::new(),
+        };
         self.confirm = Some((
-            format!("Write back \"{}\"{from} into {into} (now \"{now}\")?\n\nThe slot's current preset is backed up first.", file.name),
+            format!(
+                "Write back \"{}\"{from} into {into} (now \"{now}\")?\n\nThe slot's current preset is backed up first.{other}",
+                file.name
+            ),
             Cmd::WriteSlot { setlist: self.setlist, index: slot as i64, name: file.name.clone(), doc, backup: self.backup_dir() },
         ));
     }
@@ -144,6 +252,7 @@ impl App {
         let Some(mut st) = self.restore.take() else { return };
         let mut open = true;
         let mut pick: Option<(BackupFile, usize)> = None;
+        let mut pick_ir: Option<IrBackup> = None;
         let mut rescan = false;
         let slots = self.presets.len();
         let connected = self.connected.is_some();
@@ -158,6 +267,53 @@ impl App {
             .show(ctx, |ui| {
                 if warn {
                     self.storage_card(ui);
+                }
+                if let Some(t) = theme::segmented(ui, &["Presets", "IRs"], st.tab) {
+                    st.tab = t;
+                }
+                ui.add_space(4.0);
+                if st.tab == 1 {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("IRs kept before a slot was replaced or removed, and from a whole-pedal backup").color(muted()));
+                        theme::help(
+                            ui,
+                            &format!(
+                                "These files are in the IRs folder of {}.\nRestoring one opens the usual IR window, with the slot it came from filled in. You see what is in that slot now, can pick another, and nothing is written until you confirm; the slot's current IR is backed up first.",
+                                dir.display()
+                            ),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("Look again").clicked() {
+                            rescan = true;
+                        }
+                    });
+                    ui.add_space(4.0);
+                    if st.irs.is_empty() {
+                        ui.label(RichText::new("No IR backups yet. One is made each time an IR slot is replaced or removed.").color(muted()));
+                    }
+                    egui::ScrollArea::vertical().max_height(360.0).auto_shrink([true, true]).show(ui, |ui| {
+                        for f in &st.irs {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(f.slot.map(|s| format!("{:03}", s + 1)).unwrap_or_else(|| "???".into())).monospace().color(accent()));
+                                ui.label(RichText::new(&f.name).strong());
+                                if f.before_write {
+                                    theme::pill(ui, "before a change", muted());
+                                }
+                                if let Some(w) = f.when {
+                                    ui.label(RichText::new(when_text(w)).small().color(muted()));
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let go = ui.add_enabled(connected && f.slot.is_some(), egui::Button::new("Restore..."));
+                                    let go = go.on_disabled_hover_text(if connected { "The file name doesn't say a slot" } else { "Connect to a pedal first" });
+                                    if go.clicked() {
+                                        pick_ir = Some(f.clone());
+                                    }
+                                });
+                            });
+                        }
+                    });
+                    return;
                 }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Presets kept before a write, and from \"Back up this setlist\"").color(muted()));
@@ -189,6 +345,9 @@ impl App {
                             ui.label(RichText::new(&f.name).strong());
                             if f.before_write {
                                 theme::pill(ui, "before a write", muted());
+                            }
+                            if let Some(sl) = f.setlist {
+                                theme::pill(ui, &format!("setlist {}", sl + 1), blue());
                             }
                             if let Some(w) = f.when {
                                 ui.label(RichText::new(when_text(w)).small().color(muted()));
@@ -224,6 +383,11 @@ impl App {
             });
         if rescan {
             st.files = scan_backup_dirs(&dirs);
+            st.irs = scan_ir_backups(&dirs);
+        }
+        if let Some(f) = pick_ir {
+            self.restore_ir_backup(&f);
+            open = false;
         }
         if let Some((f, slot)) = pick {
             self.restore_to(&f, slot);
@@ -247,6 +411,45 @@ mod tests {
         assert_eq!(parse_slot_label("00A"), None);
         assert_eq!(parse_slot_label("01D"), None);
         assert_eq!(parse_slot_label("1A"), None);
+    }
+
+    #[test]
+    fn ir_backup_names_are_read() {
+        let (slot, name, when, before) = parse_ir_backup_name("003 Room - before overwrite 1763300000.wav");
+        assert_eq!((slot, name.as_str(), when, before), (Some(2), "Room", Some(1763300000), true));
+        let (slot, name, when, before) = parse_ir_backup_name("128 Big Hall.wav");
+        assert_eq!((slot, name.as_str(), when, before), (Some(127), "Big Hall", None, false));
+        // Not a slot number: 000, 129, or no number at all.
+        for f in ["000 X.wav", "129 X.wav", "room.wav"] {
+            assert_eq!(parse_ir_backup_name(f).0, None, "{f}");
+        }
+    }
+
+    #[test]
+    fn ir_backups_are_listed_from_the_irs_folders_once() {
+        let d = std::env::temp_dir().join(format!("tonestrand-ir-backups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (a, b) = (d.join("a"), d.join("b"));
+        for x in [&a, &b] {
+            std::fs::create_dir_all(x.join("IRs")).unwrap();
+        }
+        std::fs::write(a.join("IRs/001 One - before overwrite 200.wav"), "x").unwrap();
+        std::fs::write(b.join("IRs/001 One - before overwrite 200.wav"), "y").unwrap();
+        std::fs::write(b.join("IRs/002 Two - before overwrite 300.wav"), "y").unwrap();
+        std::fs::write(b.join("IRs/notes.txt"), "y").unwrap();
+        let list = scan_ir_backups(&[a.clone(), b]);
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[0].slot, list[0].name.as_str()), (Some(1), "Two"));
+        assert_eq!(list[1].path, a.join("IRs/001 One - before overwrite 200.wav"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_backups_setlist_is_read_from_its_name() {
+        assert_eq!(parse_backup_setlist("01A Lead - before overwrite 1763300000 sl2.hxpreset"), Some(2));
+        assert_eq!(parse_backup_setlist("01A Lead - before overwrite 1763300000 sl2 (2).hxpreset"), Some(2));
+        assert_eq!(parse_backup_setlist("01A Lead - before overwrite 1763300000.hxpreset"), None);
+        assert_eq!(parse_backup_setlist("01A Lead.hxpreset"), None);
     }
 
     #[test]

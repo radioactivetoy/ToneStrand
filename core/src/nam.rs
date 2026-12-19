@@ -395,6 +395,10 @@ pub fn convert(text: &str, opts: Options) -> Result<Converted, String> {
     if w.len() != N_WEIGHTS {
         return Err(format!("it has {} weights; A2 Lite has {N_WEIGHTS}", w.len()));
     }
+    // The pedal runs these as 32-bit floats: one that is not a number, or too big for that, is not a usable capture.
+    if w.iter().any(|v| !(*v as f32).is_finite()) {
+        return Err("it has a weight that is not a usable number".into());
+    }
     let meta = doc.get("metadata");
     let dbu = if opts.use_level { finite(meta.and_then(|m| m.get("input_level_dbu"))) } else { None };
     let loud = if opts.use_loudness { finite(meta.and_then(|m| m.get("loudness"))) } else { None };

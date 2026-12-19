@@ -42,7 +42,7 @@ pub fn device_controllers(
     cat: Option<&Catalog>,
     dirty: &mut bool,
 ) {
-    let fam = snapshots::family_of_device(crate::nam::unit());
+    let fam = snapshots::family_of_device(preset.unit_for(crate::nam::unit(), live));
     let mut list = preset.controllers();
     let slots = preset.slots();
     let name_of_ctl = |c: i64| snapshots::Source::from_code(c, fam).map(|s| s.label()).unwrap_or_else(|| format!("Controller {c}"));
@@ -59,6 +59,8 @@ pub fn device_controllers(
         })
         .collect();
     let mut changed = false;
+    // Values typed for the snapshot the preset is on: they are the knobs' values now, so they go to the block too.
+    let mut snap_edits: Vec<(i64, bool, usize, Value)> = Vec::new();
     let mut remove: Option<usize> = None;
     theme::flat(ui, |ui| {
         ui.horizontal(|ui| {
@@ -200,11 +202,19 @@ pub fn device_controllers(
                                 ui.label(RichText::new("-").color(muted()));
                                 continue;
                             }
-                            let r = ui.push_id(("snapv", i, s), |ui| bound_cell(ui, &v, meta.as_ref())).inner;
+                            // On the loaded preset the pedal only takes a value for the snapshot it is on: another
+                            // snapshot's value can't be sent, so it is shown, not edited.
+                            let editable = !live || s == preset.current_snapshot();
+                            let r = ui
+                                .add_enabled_ui(editable, |ui| ui.push_id(("snapv", i, s), |ui| bound_cell(ui, &v, meta.as_ref())).inner)
+                                .inner;
                             if let Some(nv) = r {
                                 if let Some(slot) = list[i].snaps.get_mut(s) {
-                                    *slot = Some((on, nv));
+                                    *slot = Some((on, nv.clone()));
                                     changed = true;
+                                    if s == preset.current_snapshot() {
+                                        snap_edits.push((c.wire, c.cab, c.index, nv));
+                                    }
                                 }
                             }
                         }
@@ -268,45 +278,51 @@ pub fn device_controllers(
                 for src in sources {
                     ui.menu_button(src.label(), |ui| {
                         for s in slots.iter().filter(|s| s.kind == Kind::Block) {
-                            let Some(m) = s.model else { continue };
-                            ui.menu_button(describe(Some(cat), m).0, |ui| {
-                                for (k, (id, vt, _)) in cat.default_values(m).into_iter().enumerate() {
-                                    let (label, meta) = cat.param(m, k);
-                                    let label = if label.is_empty() { id } else { label };
-                                    let taken = list.iter().any(|c| c.wire == s.wire_block() && c.index == k && !c.cab && c.kind == 0);
-                                    if ui.add_enabled(!taken, egui::Button::new(label)).clicked() {
-                                        let (lo, hi) = meta.as_ref().map(|p| (p.min, p.max)).unwrap_or((0.0, 1.0));
-                                        let typed = |x: f64| match vt {
-                                            2 => Value::Bool(x != 0.0),
-                                            0 => Value::int(x.round() as i64),
-                                            _ => Value::F32(x as f32),
-                                        };
-                                        let code = src.code(fam);
-                                        let snaps = (0..preset.snapshot_names().len())
-                                            .map(|_| {
-                                                (code == fam.snapshots_ctrl)
-                                                    .then(|| (false, preset.knob_value(s.wire_block(), k, false).unwrap_or(Value::Nil)))
-                                            })
-                                            .collect();
-                                        let cc = if code == fam.midi_ctrl { 1 } else { 4 };
-                                        if live {
-                                            cmds.push(Cmd::AssignController {
-                                                block: s.wire_block(),
-                                                cab: false,
-                                                index: k as i64,
-                                                controller: code,
-                                                cc,
-                                            });
-                                        } else {
-                                            let mut c = crate::devpreset::Ctl::knob(code, s.wire_block(), k);
-                                            (c.min, c.max, c.cc, c.snaps) = (typed(lo), typed(hi), cc, snaps);
-                                            list.push(c);
-                                            changed = true;
+                            // The block's own knobs, and those of the cab paired with it (an amp's cab, a dual cab's second).
+                            for (model, cab) in [(s.model, false), (s.paired, true)] {
+                                let Some(m) = model else { continue };
+                                let title = if cab { format!("{} (cab)", describe(Some(cat), m).0) } else { describe(Some(cat), m).0 };
+                                ui.menu_button(title, |ui| {
+                                    for (k, (id, vt, _)) in cat.default_values(m).into_iter().enumerate() {
+                                        let (label, meta) = cat.param(m, k);
+                                        let label = if label.is_empty() { id } else { label };
+                                        let taken =
+                                            list.iter().any(|c| c.wire == s.wire_block() && c.index == k && c.cab == cab && c.kind == 0);
+                                        if ui.add_enabled(!taken, egui::Button::new(label)).clicked() {
+                                            let (lo, hi) = meta.as_ref().map(|p| (p.min, p.max)).unwrap_or((0.0, 1.0));
+                                            let typed = |x: f64| match vt {
+                                                2 => Value::Bool(x != 0.0),
+                                                0 => Value::int(x.round() as i64),
+                                                _ => Value::F32(x as f32),
+                                            };
+                                            let code = src.code(fam);
+                                            let snaps = (0..preset.snapshot_names().len())
+                                                .map(|_| {
+                                                    (code == fam.snapshots_ctrl)
+                                                        .then(|| (false, preset.knob_value(s.wire_block(), k, cab).unwrap_or(Value::Nil)))
+                                                })
+                                                .collect();
+                                            let cc = if code == fam.midi_ctrl { 1 } else { 4 };
+                                            if live {
+                                                cmds.push(Cmd::AssignController {
+                                                    block: s.wire_block(),
+                                                    cab,
+                                                    index: k as i64,
+                                                    controller: code,
+                                                    cc,
+                                                });
+                                            } else {
+                                                let mut c = crate::devpreset::Ctl::knob(code, s.wire_block(), k);
+                                                c.cab = cab;
+                                                (c.min, c.max, c.cc, c.snaps) = (typed(lo), typed(hi), cc, snaps);
+                                                list.push(c);
+                                                changed = true;
+                                            }
+                                            ui.close_menu();
                                         }
-                                        ui.close_menu();
                                     }
-                                }
-                            });
+                                });
+                            }
                         }
                     });
                 }
@@ -326,6 +342,19 @@ pub fn device_controllers(
     if changed {
         // On the live preset, adding and removing come back with the pedal's own document.
         preset.set_controllers(&list);
+        for (wire, cab, index, value) in snap_edits {
+            // The block's own value follows (the Block tab shows it), and on the live preset the pedal is told.
+            if let Some(slot) = preset.slots().into_iter().find(|s| s.wire_block() == wire) {
+                if cab {
+                    preset.set_paired_value(slot.path, slot.position, index, value.clone());
+                } else {
+                    preset.set_value(slot.path, slot.position, index, value.clone());
+                }
+                if live {
+                    cmds.push(Cmd::SetParam { block: wire, path: cab as i64, index: index as i64, value });
+                }
+            }
+        }
         *dirty = true;
     }
 }

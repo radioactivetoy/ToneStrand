@@ -186,6 +186,21 @@ pub enum Cmd {
         cat: std::sync::Arc<crate::catalog::Catalog>,
         backup: PathBuf,
     },
+    /// Read every preset of a setlist and answer with the User IR slots each one uses (`Event::IrUsage`).
+    ScanIrUsage {
+        setlist: i64,
+        cat: std::sync::Arc<crate::catalog::Catalog>,
+    },
+    /// Move the blocks of the listed presets (slots of the setlist) from User IR slot `from` to `to` (both 1 to
+    /// 128). Each preset is backed up first and read back after.
+    RelinkIr {
+        setlist: i64,
+        from: i64,
+        to: i64,
+        indices: Vec<i64>,
+        cat: std::sync::Arc<crate::catalog::Catalog>,
+        backup: PathBuf,
+    },
     /// Live controller and footswitch changes on the loaded preset.
     AssignController {
         block: i64,
@@ -291,6 +306,11 @@ pub enum Event {
     Irs(Vec<(i64, String)>),
     /// Which slots hold NAM captures: (slot, name, is a NAM capture).
     IrKinds(Vec<(i64, String, bool)>),
+    /// The presets of a setlist that point at User IR slots.
+    IrUsage {
+        setlist: i64,
+        uses: Vec<IrUse>,
+    },
     /// A self-test step: passed (Some(true)), failed (Some(false)) or a note (None).
     TestStep {
         name: String,
@@ -303,6 +323,23 @@ pub enum Event {
 }
 
 impl Cmd {
+    /// A command that writes to, or moves between, the pedal's slots (or changes which preset is loaded or listed): none
+    /// of these is started while a backup, restore or self-test is still going, so nothing lands in the middle of one.
+    pub fn changes_slots(&self) -> bool {
+        matches!(
+            self,
+            Cmd::Select(..)
+                | Cmd::Presets(_)
+                | Cmd::WriteSlot { .. }
+                | Cmd::WriteHlx { .. }
+                | Cmd::SlotOp { .. }
+                | Cmd::Rename { .. }
+                | Cmd::Clear { .. }
+                | Cmd::SaveCurrent { .. }
+                | Cmd::RelinkIr { .. }
+        )
+    }
+
     /// Whether the pedal thread answers this command with a fresh copy of the loaded preset. The window
     /// counts these so that an older copy, still on its way when the next edit is made, doesn't put the
     /// previous state back on screen.

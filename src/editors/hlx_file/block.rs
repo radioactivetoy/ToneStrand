@@ -107,6 +107,9 @@ pub(super) fn block_panel(
                 let col_top = ui.cursor().top();
                 footswitch_row(ui, json, &b, fam, &name, dirty);
                 ui.add_space(8.0);
+                if layout.focus.is_none() {
+                    super::super::mic_pad::hlx_mic_pad(ui, json, &b, &b.model, info.as_ref(), dirty);
+                }
                 knob_grid(ui, json, &b, info.as_ref(), &layout, dirty);
                 line_y = cab_controls(ui, json, &b, view, &layout, col_top, dirty);
             });
@@ -227,7 +230,7 @@ fn footswitch_row(
         let current = snapshots::footswitch(json, b);
         let mut fs = current.map(|c| c.0).unwrap_or(0);
         let mut choices: Vec<(i64, String)> = vec![(0, "None".into())];
-        for n in 1..=fam.fs_count.min(5) {
+        for n in 1..=fam.fs_count {
             choices.push((n, format!("FS {n}")));
         }
         let named: Vec<(i64, &str)> = choices.iter().map(|(v, n)| (*v, n.as_str())).collect();
@@ -442,6 +445,7 @@ fn cab_controls(
                     }
                 }
                 ui.add_space(4.0);
+                super::super::mic_pad::hlx_mic_pad(ui, json, &cab_block, &cab_model, cab_info.as_ref(), dirty);
                 let mut cab_moved: Option<(String, serde_json::Value)> = None;
                 ui.push_id(&cab_block.key, |ui| {
                     let per_row = shared::knobs_per_row(ui.available_width());

@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Restore from a backup** has an **IRs** tab: IRs kept before a slot was replaced or removed, and those in a whole-pedal backup, open the usual IR window with the slot filled in. A preset backup names the setlist it came from.
+- **Compare two snapshots** of one preset (blocks on or off, snapshot-controlled knobs, Command Center), next to comparing two presets.
+- **IR slots in use** (IRs page, "Where used..."): reads a setlist and lists which presets and blocks point at each User IR slot. A slot that moved can be pointed at again for the presets you tick; each is backed up first, written through the checked path and read back, and it stops at the first one that goes wrong.
+- **Mic placement pad** on cabs that model a microphone (pedal presets and `.hlx` files), drawn over the cab's photo as Focus is: drag across for Position and down for Distance; the knobs beside it follow and the live preset hears each move.
+
+### Fixed
+
+- **Restoring the whole pedal** no longer sends NAM captures to a pedal that isn't confirmed to have the NAM A2 Lite firmware (a box to tick, as on the IRs page), and two IR files for one slot are no longer both written.
+- **A transfer that stops half way** now ends the connection at once: nothing more is sent, not even an acknowledgement, and the commands waiting behind it are dropped.
+- **`--put-slot`** backs up the slot first and checks the document fits the pedal's loaded preset; **`--send-hlx`** writes its backup safely and keeps the preset's name beside it.
+- **Downloading IRs** never replaces a file already in the library (a numbered copy is made instead).
+- **Opening a pedal slot** no longer replaces a preset file you have open (or another setlist's slot), so Ctrl+S can't overwrite it. A name is read from the right setlist.
+- **Snapshot values in Controllers** go to the pedal (and the Block tab) when you edit the snapshot it is on; the other snapshots of the live preset are shown but not editable. "Add knob" lists the paired cab's knobs too.
+- **Setlists:** the list and its names change together when the pedal answers; a "Copy, swap or move" box doesn't follow you to another setlist; restoring a backup made from another setlist says so.
+- Slot writes and preset switches wait while a backup, a whole-pedal restore or the self-test is running.
+- Footswitches and expression pedals offered for a `.hlx` or a pedal file are those of its unit (EXP 3 on a Helix, FS 6 and up); pedal files from another unit read by their own unit.
+- The BPM box on the live preset is greyed out (the pedal's tempo is not sent from there).
+- Sending a preset from the Library uses its saved name.
+- A `.hlx` block you drag stays selected, and undo/redo can't leave a block number that no longer exists selected.
+- Light palette: the drop-files veil and loop markers follow the palette, and coloured text (warnings, green and red notes, the accent colour) is darkened until it reads on every light surface (it was about 2.5 to 3.5:1, now 4.5:1 or more; a test covers every accent).
+- Android: picking many files no longer overflows the JNI reference table or leaves a Java error pending; `.hls` setlists get the larger size limit; a failed save's temporary copy is removed once the old contents are back.
+- `--cc-live` refuses a negative slot or snapshot.
+
+### Security
+
+- A crafted `.hxb` can no longer make ToneStrand allocate far more than the file's size (entries are counted by what they copy), and oversized backup and setlist files are refused before they are read.
+- Library scans read only a WAV's header to spot NAM captures, files are size-checked before they are read, and a long recording is no longer mixed into memory whole.
+- The ToneStrand Box client doesn't follow redirects, and a paired box is not followed to an address on the strength of an answer with no id.
+- `--box-proxy` warns when it listens beyond this computer, limits connections, header sizes, channels and saved documents, and times out silent peers (its example now says 127.0.0.1).
+- Update checks use https only, redirects included; leftover update download folders are cleared after a day; beta versions with more than one number compare correctly.
+- The release workflow only makes the beta series leading to 1.0.0 the latest release, and uses the Inno Setup the runner already has.
+
+### Changed
+
+- Tidying: an empty tracked file, a dead flag and an emoji button label are gone; `Cargo.toml` names the ToneStrand Box; library folder scans skip folder links; the capture checks cache is bounded; a NAM capture with a weight that isn't a usable number is refused.
+
 ## 1.0.0-beta.27 - 2026-12-17
 
 ### Added
