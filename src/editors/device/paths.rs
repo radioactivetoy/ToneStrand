@@ -61,6 +61,7 @@ pub(super) fn cut<'a>(in_path: &[&'a SlotView]) -> (shared::Partition, Vec<&'a S
 
 /// A pedal document keeps the layout of the unit it came from; setting another unit does not convert it.
 fn unit_note(ui: &mut egui::Ui, preset: &DevicePreset) {
+    // This compares the document with the unit in use, so it is the connected unit that is read here.
     let fam = snapshots::family_of_device(crate::nam::unit());
     let have = preset.layout().len();
     if have != fam.paths && have > 0 {
@@ -137,7 +138,7 @@ impl<'a> Lanes<'a> {
         // The lane shows while the path is split (the pedal's own flag), or holds or is being edited.
         let show_lower = !lower.is_empty() && (lower_used || lower_selected || preset.split_active(path));
         // On units whose two lanes share the slots, a full path has no room for a lower lane.
-        let dev_fam = snapshots::family_of_device(crate::nam::unit());
+        let dev_fam = snapshots::family_of_device(preset.unit_for(crate::nam::unit(), false));
         let path_full = in_path.iter().filter(|s| s.kind == Kind::Block).count() as i64 >= dev_fam.max_blocks;
         // The lower lane is drawn packed: its effects in order from the split, then one free place.
         // (The pedal keeps them in numbered slots with gaps; only their order matters.)

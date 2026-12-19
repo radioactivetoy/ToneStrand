@@ -204,6 +204,8 @@ impl App {
             product_id: None,
             ask_helix: false,
             slot_drop: None,
+            setlist_asked: None,
+            long_op: false,
             last_live_send: None,
             sent_knobs: Default::default(),
             link_dead: false,

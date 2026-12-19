@@ -20,7 +20,7 @@ pub(super) fn ir_ops(s: &mut Session, send: &dyn Fn(Event), cmd: Cmd) -> Result<
             for (i, (slot, name)) in slots.iter().enumerate() {
                 send(Event::Busy(format!("Downloading IR {}/{total}...", i + 1)));
                 let audio = s.ir_audio(*slot).map_err(|e| e.to_string())?;
-                let file = folder.join(crate::irs::file_name(*slot, name));
+                let file = crate::files::unique_path(&folder, &crate::irs::file_name(*slot, name));
                 crate::files::write_atomic(&file, &crate::irs::audio_to_wav(&audio)).map_err(|e| e.to_string())?;
             }
             send(Event::Done(format!("Downloaded {total} IR{} to {}", if total == 1 { "" } else { "s" }, folder.display())));

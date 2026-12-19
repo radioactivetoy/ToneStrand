@@ -375,7 +375,11 @@ impl App {
         let bpm = doc.kind.doc().tempo();
         if let Some(mut t) = bpm {
             ui.label(RichText::new("BPM").color(muted()));
-            if ui.add(egui::DragValue::new(&mut t).range(30.0..=240.0).speed(0.5).fixed_decimals(1)).changed() {
+            // The pedal's tempo is not sent from here: on the live preset a change would only be lost.
+            let live = doc.is_live();
+            let drag = ui.add_enabled(!live, egui::DragValue::new(&mut t).range(30.0..=240.0).speed(0.5).fixed_decimals(1));
+            let drag = if live { drag.on_disabled_hover_text("Set the tempo on the pedal; this view follows it") } else { drag };
+            if drag.changed() {
                 doc.kind.doc_mut().set_tempo(t);
                 doc.dirty = true;
             }

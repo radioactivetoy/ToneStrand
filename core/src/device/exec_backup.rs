@@ -225,3 +225,21 @@ fn restore_irs(
     }
     (irs_written, stopped)
 }
+
+/// Write a document to a slot the way the app does, for the command-line tools: the document must have the shape of
+/// the pedal's loaded preset, the slot's old contents are kept in `backup` first, and if either can't be done nothing
+/// is written. Returns the old copy's note (if the slot held anything) and the bytes that were sent.
+pub fn write_slot_guarded(
+    s: &mut Session,
+    setlist: i64,
+    index: i64,
+    name: &str,
+    doc: Vec<u8>,
+    backup: &Path,
+) -> Result<(Option<String>, Vec<u8>), String> {
+    let now = loaded_preset(s)?;
+    check_doc_layout(&now, name, index, &doc)?;
+    let note = backup_slot(s, backup, setlist, index)?;
+    let sent = s.write_slot(setlist, index, name, doc).map_err(|e| e.to_string())?;
+    Ok((note, sent))
+}

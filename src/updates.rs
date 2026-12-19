@@ -42,7 +42,7 @@ pub enum Found {
 
 /// `1.0.0-beta.12` as something comparable: the numbers, then the pre-release part. A release
 /// is newer than any of its pre-releases, and `beta.12` than `beta.9`.
-fn parse(v: &str) -> (Vec<u64>, Option<(String, u64)>) {
+fn parse(v: &str) -> (Vec<u64>, Option<(String, Vec<u64>)>) {
     let v = v.trim().trim_start_matches('v');
     let (num, pre) = match v.split_once('-') {
         Some((n, p)) => (n, Some(p)),
@@ -51,7 +51,8 @@ fn parse(v: &str) -> (Vec<u64>, Option<(String, u64)>) {
     let nums = num.split('.').map(|p| p.parse().unwrap_or(0)).collect();
     let pre = pre.map(|p| {
         let (name, n) = p.split_once('.').unwrap_or((p, "0"));
-        (name.to_string(), n.parse().unwrap_or(0))
+        // "beta.1.2" counts as 1, 2: every part is compared, not just the first.
+        (name.to_string(), n.split('.').map(|x| x.parse().unwrap_or(0)).collect())
     });
     (nums, pre)
 }
@@ -156,16 +157,41 @@ fn curl() -> Command {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x0800_0000); // no console window
     }
-    c.args(["-sS", "-L", "--fail", "--max-time", "20", "-H", "User-Agent: ToneStrand"]);
+    // Everything here is https only, redirects included (a release page that sent us elsewhere is not trusted).
+    c.args(["-sS", "-L", "--fail", "--max-time", "20", "--proto", "=https", "--proto-redir", "=https", "-H", "User-Agent: ToneStrand"]);
     c
 }
 
 /// Asks GitHub whether a newer version exists (blocks; run it on a thread).
 pub fn check(current: &str) -> Found {
-    match curl().args(["-H", "Accept: application/vnd.github+json", LATEST]).output() {
+    sweep_old_downloads();
+    // The answer is a few KB of JSON; a far larger one is not it.
+    match curl().args(["--max-filesize", "2097152", "-H", "Accept: application/vnd.github+json", LATEST]).output() {
         Ok(o) if o.status.success() => read_release(&String::from_utf8_lossy(&o.stdout), current),
         Ok(o) => Found::Failed(String::from_utf8_lossy(&o.stderr).trim().to_string()),
         Err(_) => Found::Failed("could not reach GitHub (curl is missing)".into()),
+    }
+}
+
+/// Remove the download folders of earlier updates (`tonestrand-update-*` in the temp folder) once they are a day old:
+/// a started installer keeps its own folder while it runs, and is long finished by then.
+fn sweep_old_downloads() {
+    let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for e in rd.flatten() {
+        let name = e.file_name();
+        if !name.to_str().is_some_and(|n| n.starts_with("tonestrand-update-")) {
+            continue;
+        }
+        let old = e
+            .metadata()
+            .ok()
+            .filter(|m| m.is_dir() && !m.file_type().is_symlink())
+            .and_then(|m| m.modified().ok())
+            .is_some_and(|t| t.elapsed().is_ok_and(|age| age > day));
+        if old {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
     }
 }
 
@@ -204,22 +230,13 @@ pub fn install(r: &Release) -> Result<(), String> {
 }
 
 fn download_and_run(dir: &std::path::Path, url: &str, sum_url: &str, version: &str) -> Result<(), String> {
-    let s = curl()
-        .args(["--proto", "=https", "--proto-redir", "=https", "--max-filesize", "1024"])
-        .arg(sum_url)
-        .output()
-        .map_err(|_| "could not run curl".to_string())?;
+    let s = curl().args(["--max-filesize", "1024"]).arg(sum_url).output().map_err(|_| "could not run curl".to_string())?;
     if !s.status.success() || s.stdout.len() > 1024 {
         return Err("the installer's checksum could not be downloaded".into());
     }
     let want = read_checksum(&String::from_utf8_lossy(&s.stdout)).ok_or("the installer's checksum file is not readable")?;
     let file = dir.join(format!("ToneStrand-Setup-{version}.exe"));
-    let o = curl()
-        .args(["--proto", "=https", "--proto-redir", "=https", "--max-time", "300", "-o"])
-        .arg(&file)
-        .arg(url)
-        .output()
-        .map_err(|_| "could not run curl".to_string())?;
+    let o = curl().args(["--max-time", "300", "-o"]).arg(&file).arg(url).output().map_err(|_| "could not run curl".to_string())?;
     if !o.status.success() {
         let _ = std::fs::remove_file(&file);
         return Err(format!("the download failed: {}", String::from_utf8_lossy(&o.stderr).trim()));
@@ -255,6 +272,9 @@ mod tests {
         assert!(!is_newer("1.0.0-beta.12", "1.0.0"));
         assert!(is_newer("1.1.0-beta.1", "1.0.0"));
         assert!(!is_newer("1.0.0", "1.0.0"));
+        // More than one number after the name still counts.
+        assert!(is_newer("1.0.0-beta.1.2", "1.0.0-beta.1.1"));
+        assert!(!is_newer("1.0.0-beta.1.1", "1.0.0-beta.1.2"));
     }
 
     #[test]

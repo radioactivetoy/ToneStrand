@@ -44,8 +44,12 @@ jobs:
       - name: Installer
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$env:VERSION" installer\tonestrand.iss
+          # The runner image ships Inno Setup 6; only fetch it (from Chocolatey) if a changed image no longer has it.
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=$env:VERSION" installer\tonestrand.iss
           if (-not (Test-Path "installer\Output\ToneStrand-Setup-$env:VERSION.exe")) { throw "the installer was not built" }
           # The app's "Update now" refuses an installer that does not match this file (lowercase hex, two spaces, file name).
           $name = "ToneStrand-Setup-$env:VERSION.exe"
@@ -227,6 +231,14 @@ jobs:
       - name: Make it the latest release
         shell: bash
         run: |
+          # Only the beta series that leads to 1.0.0 (and anything before it) is made the latest release while no
+          # stable one exists. Once 1.0.0 is out, a later pre-release (v1.1.0-beta.1) stays a pre-release, so the
+          # app's update check (releases/latest) never offers it to people on the stable version.
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$VERSION" == *-* && "$VERSION" != 1.0.0-* && "$VERSION" != 0.* ]]; then
+            echo "$GITHUB_REF_NAME is a pre-release of a later version: left as a pre-release."
+            exit 0
+          fi
           if ! gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' | grep -q -- '-android-arm64\.apk$'; then
             gh release view "$GITHUB_REF_NAME" --json body -q .body > notes.md
             printf '\nThe Android app was not attached to this release.\n' >> notes.md

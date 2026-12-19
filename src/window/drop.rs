@@ -9,7 +9,9 @@ impl App {
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
             let screen = ctx.screen_rect();
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-hint")));
-            painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(215));
+            // The page's own background, a little see-through: the text on it is read in either palette.
+            let veil = bg();
+            painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(veil.r(), veil.g(), veil.b(), 235));
             let inner = screen.shrink(24.0);
             painter.rect_stroke(inner, CornerRadius::same(12), Stroke::new(2.0_f32, accent()), egui::StrokeKind::Inside);
             painter.text(

@@ -155,7 +155,14 @@ fn string_of(env: &mut JNIEnv, s: &JString) -> Option<String> {
     if s.is_null() {
         return None;
     }
-    env.get_string(s).ok().map(Into::into)
+    match env.get_string(s) {
+        Ok(v) => Some(v.into()),
+        Err(_) => {
+            // A pending Java exception makes the next JNI call abort the process: clear it.
+            let _ = env.exception_clear();
+            None
+        }
+    }
 }
 
 /// A file name that is safe to create inside a folder of ours.
@@ -176,11 +183,28 @@ pub extern "system" fn Java_com_tonestrand_app_MainActivity_nativeCreated(_env: 
 #[no_mangle]
 pub extern "system" fn Java_com_tonestrand_app_MainActivity_nativePicked(mut env: JNIEnv, _class: JClass, id: jlong, paths: JObjectArray) {
     let mut files = Vec::new();
-    let n = if paths.is_null() { 0 } else { env.get_array_length(&paths).unwrap_or(0) };
+    let n = if paths.is_null() {
+        0
+    } else {
+        env.get_array_length(&paths).unwrap_or_else(|_| {
+            let _ = env.exception_clear();
+            0
+        })
+    };
     for i in 0..n {
-        if let Ok(o) = env.get_object_array_element(&paths, i) {
-            if let Some(s) = string_of(&mut env, &JString::from(o)) {
-                files.push(PathBuf::from(s));
+        match env.get_object_array_element(&paths, i) {
+            Ok(o) => {
+                // Each element is a local reference; Android allows about 512 at once, and a long selection would
+                // overflow that and abort the process. It is freed as soon as its text is read.
+                let js = JString::from(o);
+                let text = string_of(&mut env, &js);
+                let _ = env.delete_local_ref(js);
+                if let Some(s) = text {
+                    files.push(PathBuf::from(s));
+                }
+            }
+            Err(_) => {
+                let _ = env.exception_clear();
             }
         }
     }

@@ -95,6 +95,17 @@ impl Doc {
         fresh
     }
 
+    /// After undo or redo the file may hold fewer blocks than the picked block's number: pick the last one then
+    /// (the markers for splits, merges and jacks are far above any block number and are left as they are).
+    fn keep_selection_in_range(&mut self) {
+        if let (DocKind::Hlx { json }, Some(sel)) = (&self.kind, self.selected) {
+            let n = crate::hlx::blocks(json).len();
+            if sel < 10_000 && sel >= n {
+                self.selected = n.checked_sub(1);
+            }
+        }
+    }
+
     /// The decision part of `App::track_history`: `before` is the preset as it was before this frame's edits,
     /// `history` asks to undo (true) or redo (false). `gesture_active` says a Focus pad gesture is going on;
     /// `start_pending` asks whether a new one has just begun, and `started` is called when this edit takes it.
@@ -117,6 +128,7 @@ impl Doc {
                     self.redo.push(std::mem::replace(&mut self.kind, prev));
                     self.dirty = true;
                     self.last_edit = None;
+                    self.keep_selection_in_range();
                 }
                 return;
             }
@@ -125,6 +137,7 @@ impl Doc {
                     self.undo.push(std::mem::replace(&mut self.kind, next));
                     self.dirty = true;
                     self.last_edit = None;
+                    self.keep_selection_in_range();
                 }
                 return;
             }

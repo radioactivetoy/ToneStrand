@@ -10,11 +10,14 @@ impl App {
                 return;
             }
             if !self.setlists.is_empty() {
-                let current = self.setlists.get(self.setlist as usize).cloned().unwrap_or_default();
+                // The setlist just asked for is shown while its presets are on their way; until they arrive the list
+                // (and every action on it) still belongs to the setlist it was read from.
+                let shown = self.setlist_asked.unwrap_or(self.setlist);
+                let current = self.setlists.get(shown as usize).cloned().unwrap_or_default();
                 egui::ComboBox::from_id_salt("setlist").selected_text(current).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
                     for (i, s) in self.setlists.clone().iter().enumerate() {
-                        if ui.selectable_label(i as i64 == self.setlist, s).clicked() {
-                            self.setlist = i as i64;
+                        if ui.selectable_label(i as i64 == shown, s).clicked() {
+                            self.setlist_asked = Some(i as i64);
                             self.chosen = None;
                             self.send(Cmd::Presets(i as i64));
                         }
