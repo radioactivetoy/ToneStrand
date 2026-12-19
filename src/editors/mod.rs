@@ -19,6 +19,7 @@ mod doc;
 mod focus_pad;
 mod hlx_file;
 mod io;
+mod mic_pad;
 mod pacing;
 mod panel_layout;
 mod picker;

@@ -267,6 +267,9 @@ impl App {
                             self.confirm = Some((format!("Remove {} IR{} from the pedal? ({})\nPresets that use them will have an empty IR.", picked.len(), if picked.len() == 1 { "" } else { "s" }, names.join(", ")), Cmd::DeleteIrs { slots: picked.iter().map(|p| p.0).collect(), backup: self.backup_dir() }));
                         }
                     });
+                    if ui.add_enabled(!busy, egui::Button::new("Where used...")).on_hover_text("Which presets of the shown setlist use which IR slots, and pointing them at another slot").clicked() {
+                        self.open_ir_usage();
+                    }
                     if !sel.is_empty() && ui.button("Clear selection").clicked() {
                         self.ir_sel.clear();
                     }

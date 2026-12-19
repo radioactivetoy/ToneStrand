@@ -169,6 +169,8 @@ pub struct App {
     pub(super) restore: Option<backups::RestoreState>,
     pub(super) restore_all: Option<restore_all::RestoreAllState>,
     pub(super) compare: Option<compare_window::CompareState>,
+    /// The "IR slots in use" window, when it is open.
+    pub(super) ir_usage: Option<irusage_window::IrUsageState>,
     /// What the current (or last) link was made to: a USB pedal or a ToneStrand Box.
     pub(super) last_target: Option<Target>,
     /// A link that dropped and is being made again: tries so far and when the next one is due.
@@ -265,7 +267,11 @@ impl App {
             self.note(LogLevel::Info, "The pedal is busy with a backup, a restore or a test; try again when it has finished.");
             return;
         }
-        if matches!(cmd, Cmd::Backup { .. } | Cmd::FullBackup { .. } | Cmd::RestoreAll { .. }) && self.link.is_some() {
+        if matches!(
+            cmd,
+            Cmd::Backup { .. } | Cmd::FullBackup { .. } | Cmd::RestoreAll { .. } | Cmd::RelinkIr { .. } | Cmd::ScanIrUsage { .. }
+        ) && self.link.is_some()
+        {
             self.long_op = true;
         }
         if let Some(l) = &self.link {

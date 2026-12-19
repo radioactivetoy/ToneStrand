@@ -32,6 +32,7 @@ impl App {
                 self.tests.done = Some(failures);
             }
             Event::Irs(list) => self.on_irs(list),
+            Event::IrUsage { setlist, uses } => self.on_ir_usage(setlist, uses),
             Event::IrKinds(kinds) => self.on_ir_kinds(kinds),
             Event::Setlists(s) => self.setlists = s,
             Event::Presets(sl, p) => {

@@ -944,3 +944,27 @@ fn a_slot_outside_the_pedal_is_refused_before_anything_is_sent() {
     s.rename_slot(0, 0, "A").unwrap();
     s.rename_slot(0, 127, "A").unwrap();
 }
+
+#[test]
+fn relinking_an_ir_slot_backs_up_writes_and_leaves_other_presets_alone() {
+    use crate::devpreset::{block_slot, DevicePreset};
+    let (_, pack) = crate::catalog::builtin().expect("a built-in catalog");
+    let cat = Arc::new(crate::catalog::Catalog::from_pack(pack).unwrap());
+    let ir = cat.number_of_symbol("HD2_ImpulseResponse1024Mono").expect("an IR block");
+    let linked = DevicePreset::path_for_tests(vec![block_slot(&cat, ir, None, true, true)]).encode_checked().unwrap();
+    let other = tagged_document("B");
+    let (mut s, slots) = pedal_with(&[(1, "Linked", linked.clone()), (2, "Other", other.clone())], None);
+    let dir = scratch_dir("relink");
+    let events = run_one(
+        &mut s,
+        crate::device::Cmd::RelinkIr { setlist: 0, from: 1, to: 9, indices: vec![1, 2], cat: cat.clone(), backup: dir.clone() },
+    );
+    assert!(events.iter().any(|e| matches!(e, Event::Done(_))), "it finishes (events: {})", events.len());
+    let st = slots.lock().unwrap();
+    let after = DevicePreset::parse(&st[&1].1).unwrap();
+    assert_eq!(crate::irusage::refs(&after, &cat).iter().map(|r| r.slot).collect::<Vec<_>>(), vec![9]);
+    assert_eq!(st[&1].0, "Linked", "the name is kept");
+    assert_eq!(st[&2].1, other, "a preset with no such slot is not written");
+    assert_eq!(kept(&dir), vec![linked], "the preset is kept as it was before the write");
+    let _ = std::fs::remove_dir_all(&dir);
+}

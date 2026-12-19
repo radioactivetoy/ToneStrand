@@ -66,6 +66,7 @@ impl App {
         self.restore_all_window(ctx);
         self.restore_all_list_window(ctx);
         self.compare_window(ctx);
+        self.ir_usage_window(ctx);
         if let Some((text, cmd)) = self.confirm.take() {
             let mut result = None;
             egui::Window::new("Please confirm").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(
