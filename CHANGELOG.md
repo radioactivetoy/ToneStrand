@@ -7,7 +7,7 @@
 - **Restore from a backup** has an **IRs** tab: IRs kept before a slot was replaced or removed, and those in a whole-pedal backup, open the usual IR window with the slot filled in. A preset backup names the setlist it came from.
 - **Compare two snapshots** of one preset (blocks on or off, snapshot-controlled knobs, Command Center), next to comparing two presets.
 - **IR slots in use** (IRs page, "Where used..."): reads a setlist and lists which presets and blocks point at each User IR slot. A slot that moved can be pointed at again for the presets you tick; each is backed up first, written through the checked path and read back, and it stops at the first one that goes wrong.
-- **Mic placement pad** on cabs that model a microphone: drag across for Position and down for Distance; the knobs beside it follow and the live preset hears each move.
+- **Mic placement pad** on cabs that model a microphone (pedal presets and `.hlx` files): drag across for Position and down for Distance; the knobs beside it follow and the live preset hears each move.
 
 ### Fixed
 

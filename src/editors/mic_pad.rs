@@ -38,6 +38,16 @@ pub(super) fn axes(cat: &Catalog, model: i64) -> Option<(Axis, Axis)> {
     Some((find("Position")?, find("Distance")?))
 }
 
+/// Position and Distance among a model's parameters (index = place in `params`), for a file's block.
+fn hlx_axes(info: &crate::catalog::ModelInfo) -> Option<(Axis, Axis)> {
+    let find = |id: &str| {
+        let index = info.params.iter().position(|p| p.id == id)?;
+        let p = &info.params[index];
+        (p.value_type == 1 && p.max > p.min).then_some(Axis { index, lo: p.min, hi: p.max })
+    };
+    Some((find("Position")?, find("Distance")?))
+}
+
 /// The two values for a point of the pad: `(x, y)` are 0 to 1 from the left and from the top.
 pub(super) fn values_at(x: f64, y: f64, position: Axis, distance: Axis) -> (f64, f64) {
     (position.at(x), distance.at(y))
@@ -46,6 +56,73 @@ pub(super) fn values_at(x: f64, y: f64, position: Axis, distance: Axis) -> (f64,
 /// Where the puck sits for the knobs' values, as 0 to 1 from the left and from the top.
 pub(super) fn point_of(position_value: f64, distance_value: f64, position: Axis, distance: Axis) -> (f64, f64) {
     (position.unit(position_value), distance.unit(distance_value))
+}
+
+/// The pad itself: draws it with the puck at `at` (0 to 1 from the left and the top) and returns where the pointer put it
+/// this frame, if it did, and whether that ends the gesture (a release or a tap).
+fn pad_widget(ui: &mut egui::Ui, at: (f64, f64)) -> (Option<(f64, f64)>, bool) {
+    let size = if theme::touch() { Vec2::new(240.0, 170.0) } else { Vec2::new(180.0, 130.0) };
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+    let inner = rect.shrink(8.0);
+    let puck = egui::pos2(inner.left() + at.0 as f32 * inner.width(), inner.top() + at.1 as f32 * inner.height());
+    let p = ui.painter();
+    // A step off the panel in both palettes (the card colour is nearly the panel's on the light one).
+    p.rect_filled(rect, CornerRadius::same(6), card_hi());
+    p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, knob_rim()), egui::StrokeKind::Inside);
+    p.line_segment([egui::pos2(inner.left(), puck.y), egui::pos2(inner.right(), puck.y)], Stroke::new(1.0_f32, knob_rim()));
+    p.line_segment([egui::pos2(puck.x, inner.top()), egui::pos2(puck.x, inner.bottom())], Stroke::new(1.0_f32, knob_rim()));
+    p.circle_filled(puck, 7.0, accent());
+    let mut hit = None;
+    if resp.dragged() || resp.clicked() || resp.drag_started() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = |v: f32, lo: f32, len: f32| ((v - lo) / len.max(1.0)).clamp(0.0, 1.0) as f64;
+            hit = Some((t(pos.x, inner.left(), inner.width()), t(pos.y, inner.top(), inner.height())));
+        }
+    }
+    (hit, resp.drag_stopped() || resp.clicked())
+}
+
+/// The pad's labels, beside it.
+fn pad_labels(ui: &mut egui::Ui) {
+    ui.vertical(|ui| {
+        ui.label(RichText::new("Mic placement").small().color(muted()));
+        ui.label(RichText::new("across: Position").small().color(muted()));
+        ui.label(RichText::new("down: Distance (close at the top)").small().color(muted()));
+    });
+}
+
+/// The same pad for a block of an `.hlx` file (`block` is the cab's own block for an amp's cab). Moved knobs go
+/// under snapshot control as when turned by hand.
+pub(super) fn hlx_mic_pad(
+    ui: &mut egui::Ui,
+    json: &mut serde_json::Value,
+    block: &crate::hlx::HlxBlock,
+    info: Option<&crate::catalog::ModelInfo>,
+    dirty: &mut bool,
+) {
+    let Some((px, py)) = info.and_then(hlx_axes) else { return };
+    let (kx, ky) = (info.map(|i| i.params[px.index].id.clone()), info.map(|i| i.params[py.index].id.clone()));
+    let (Some(kx), Some(ky)) = (kx, ky) else { return };
+    let read = |json: &serde_json::Value, k: &str| crate::hlx::block(json, block).and_then(|o| o.get(k)).and_then(|v| v.as_f64());
+    let (Some(vx), Some(vy)) = (read(json, &kx), read(json, &ky)) else { return };
+    ui.horizontal(|ui| {
+        let (hit, _) = pad_widget(ui, point_of(vx, vy, px, py));
+        if let Some((x, y)) = hit {
+            let (nx, ny) = values_at(x, y, px, py);
+            for (k, old, nv) in [(&kx, vx, nx), (&ky, vy, ny)] {
+                if (old - nv).abs() > 1e-6 {
+                    let prev = crate::hlx::block(json, block).and_then(|o| o.get(k.as_str())).cloned();
+                    if let (Some(prev), Some(slot)) = (prev, crate::hlx::block_mut(json, block).and_then(|o| o.get_mut(k.as_str()))) {
+                        *slot = serde_json::json!(nv);
+                        *dirty = true;
+                        crate::snapshots::knob_moved(json, block, k, &prev);
+                    }
+                }
+            }
+        }
+        pad_labels(ui);
+    });
+    ui.add_space(4.0);
 }
 
 /// Draw the pad for the cab (`cab`: the second one of an amp's block or a dual cab) of block `s`. Does nothing for a
@@ -61,41 +138,27 @@ pub(super) fn mic_pad(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, cab: bool
         preset.slot_at(s.global).map(|x| x.values).unwrap_or_else(|| s.values.clone())
     };
     let (Some(vx), Some(vy)) = (values.get(px.index).and_then(Value::as_f64), values.get(py.index).and_then(Value::as_f64)) else { return };
-    let size = if theme::touch() { Vec2::new(240.0, 170.0) } else { Vec2::new(180.0, 130.0) };
     ui.horizontal(|ui| {
-        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-        let inner = rect.shrink(8.0);
-        let (ux, uy) = point_of(vx, vy, px, py);
-        let puck = egui::pos2(inner.left() + ux as f32 * inner.width(), inner.top() + uy as f32 * inner.height());
-        let p = ui.painter();
-        p.rect_filled(rect, CornerRadius::same(6), card_bg());
-        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, line()), egui::StrokeKind::Inside);
-        p.line_segment([egui::pos2(inner.left(), puck.y), egui::pos2(inner.right(), puck.y)], Stroke::new(1.0_f32, line()));
-        p.line_segment([egui::pos2(puck.x, inner.top()), egui::pos2(puck.x, inner.bottom())], Stroke::new(1.0_f32, line()));
-        p.circle_filled(puck, 7.0, accent());
+        let (hit, commit) = pad_widget(ui, point_of(vx, vy, px, py));
         let mut moved = false;
-        if resp.dragged() || resp.clicked() || resp.drag_started() {
-            if let Some(at) = resp.interact_pointer_pos() {
-                let t = |v: f32, lo: f32, len: f32| ((v - lo) / len.max(1.0)).clamp(0.0, 1.0) as f64;
-                let (nx, ny) = values_at(t(at.x, inner.left(), inner.width()), t(at.y, inner.top(), inner.height()), px, py);
-                for (axis, nv) in [(px, nx), (py, ny)] {
-                    let old = values.get(axis.index).and_then(Value::as_f64).unwrap_or(nv);
-                    if (old - nv).abs() > 1e-6 {
-                        let value = Value::F32(nv as f32);
-                        if cab {
-                            preset.set_paired_value(s.path, s.position, axis.index, value);
-                        } else {
-                            preset.set_value(s.path, s.position, axis.index, value);
-                        }
-                        moved = true;
+        if let Some((x, y)) = hit {
+            let (nx, ny) = values_at(x, y, px, py);
+            for (axis, nv) in [(px, nx), (py, ny)] {
+                let old = values.get(axis.index).and_then(Value::as_f64).unwrap_or(nv);
+                if (old - nv).abs() > 1e-6 {
+                    let value = Value::F32(nv as f32);
+                    if cab {
+                        preset.set_paired_value(s.path, s.position, axis.index, value);
+                    } else {
+                        preset.set_value(s.path, s.position, axis.index, value);
                     }
+                    moved = true;
                 }
             }
         }
         if moved {
             *dirty = true;
         }
-        let commit = resp.drag_stopped() || resp.clicked();
         if live && pacing::live_send(ui, ("mic-pad", s.global, cab), moved, commit) {
             let now =
                 if cab { preset.paired_values(s.path, s.position) } else { preset.slot_at(s.global).map(|x| x.values).unwrap_or_default() };
@@ -105,11 +168,7 @@ pub(super) fn mic_pad(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, cab: bool
                 }
             }
         }
-        ui.vertical(|ui| {
-            ui.label(RichText::new("Mic placement").small().color(muted()));
-            ui.label(RichText::new("across: Position").small().color(muted()));
-            ui.label(RichText::new("down: Distance (close at the top)").small().color(muted()));
-        });
+        pad_labels(ui);
     });
     ui.add_space(4.0);
 }
@@ -145,6 +204,8 @@ mod tests {
         let (x, y) = axes(&cat, mic).expect("a mic cab has both");
         assert_eq!((x.index, y.index), (1, 2));
         assert_eq!((y.lo, y.hi), (1.0, 12.0));
+        let (hx, hy) = hlx_axes(cat.info_for_symbol("HD2_CabMicIr_1x12USDeluxe").expect("info")).expect("a file's block has both");
+        assert_eq!((hx.lo, hx.hi, hy.lo, hy.hi), (0.0, 1.0, 1.0, 12.0));
         let plain = cat.number_of_symbol("HD2_Cab1x12USDeluxe").unwrap();
         assert!(axes(&cat, plain).is_none());
     }

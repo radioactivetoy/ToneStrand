@@ -153,7 +153,7 @@ pub fn diff(a: &Summary, b: &Summary) -> Vec<Line> {
             (None, Some(y)) => lines.push(line(Change::Added, format!("{}: {} is only in the other", place_text(p), y.model))),
             (Some(x), Some(y)) => {
                 if x.model != y.model {
-                    lines.push(line(Change::Changed, format!("{}: {} → {}", place_text(p), x.model, y.model)));
+                    lines.push(line(Change::Changed, format!("{}: {} -> {}", place_text(p), x.model, y.model)));
                     continue;
                 }
                 if x.on != y.on {
@@ -162,10 +162,10 @@ pub fn diff(a: &Summary, b: &Summary) -> Vec<Line> {
                         Some(false) => "off",
                         None => "?",
                     };
-                    lines.push(line(Change::Changed, format!("{}: {} is {} → {}", place_text(p), x.model, word(x.on), word(y.on))));
+                    lines.push(line(Change::Changed, format!("{}: {} is {} -> {}", place_text(p), x.model, word(x.on), word(y.on))));
                 }
                 for ((name, v1), (_, v2)) in x.knobs.iter().zip(&y.knobs).filter(|((_, v1), (_, v2))| v1 != v2) {
-                    lines.push(line(Change::Changed, format!("{}: {} · {name} {v1} → {v2}", place_text(p), x.model)));
+                    lines.push(line(Change::Changed, format!("{}: {} · {name} {v1} -> {v2}", place_text(p), x.model)));
                 }
             }
             (None, None) => {}
@@ -177,7 +177,7 @@ pub fn diff(a: &Summary, b: &Summary) -> Vec<Line> {
             (Some(x), Some(y)) if x != y => lines.push(line(
                 Change::Changed,
                 format!(
-                    "Path {}: split before {}, merge before {} → split before {}, merge before {}",
+                    "Path {}: split before {}, merge before {} -> split before {}, merge before {}",
                     d + 1,
                     x.0 + 1,
                     x.1 + 1,
@@ -192,11 +192,11 @@ pub fn diff(a: &Summary, b: &Summary) -> Vec<Line> {
     }
     if let (Some(x), Some(y)) = (a.tempo, b.tempo) {
         if (x - y).abs() > 0.05 {
-            lines.push(line(Change::Changed, format!("Tempo {x:.0} → {y:.0} BPM")));
+            lines.push(line(Change::Changed, format!("Tempo {x:.0} -> {y:.0} BPM")));
         }
     }
     if a.snapshots != b.snapshots {
-        lines.push(line(Change::Note, format!("Snapshots: {} → {}", a.snapshots.join(", "), b.snapshots.join(", "))));
+        lines.push(line(Change::Note, format!("Snapshots: {} -> {}", a.snapshots.join(", "), b.snapshots.join(", "))));
     }
     lines
 }
@@ -231,10 +231,10 @@ pub fn snapshot_diff(p: &DevicePreset, cat: &Catalog, a: usize, b: usize) -> Vec
                 None => "?",
             };
             let model = s.model.map(|m| cat.model_name(m)).unwrap_or_default();
-            lines
-                .push(Line {
-                    change: Change::Changed, text: format!("{}: {model} is {} → {}", place_text(place_of(s)), word(x), word(y))
-                });
+            lines.push(Line {
+                change: Change::Changed,
+                text: format!("{}: {model} is {} -> {}", place_text(place_of(s)), word(x), word(y)),
+            });
         }
     }
     let fam = crate::snapshots::family_of_device(p.guess_device());
@@ -255,7 +255,7 @@ pub fn snapshot_diff(p: &DevicePreset, cat: &Catalog, a: usize, b: usize) -> Vec
         lines.push(Line {
             change: Change::Changed,
             text: format!(
-                "{}: {} · {prefix}{name} {} → {}",
+                "{}: {} · {prefix}{name} {} -> {}",
                 place_text(place_of(slot)),
                 cat.model_name(model),
                 format_value(meta.as_ref(), fx.unwrap_or(0.0)),
@@ -269,7 +269,7 @@ pub fn snapshot_diff(p: &DevicePreset, cat: &Catalog, a: usize, b: usize) -> Vec
             let show = |v: &Option<Vec<i64>>| {
                 v.as_ref().map(|v| v.iter().map(i64::to_string).collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "-".into())
             };
-            lines.push(Line { change: Change::Changed, text: format!("Command Center {}: {} → {}", slot + 1, show(&x), show(&y)) });
+            lines.push(Line { change: Change::Changed, text: format!("Command Center {}: {} -> {}", slot + 1, show(&x), show(&y)) });
         }
     }
     lines
@@ -303,13 +303,13 @@ mod tests {
         b.blocks.insert((0, 0, 4), block("Plate", true, &[]));
         b.splits.insert(0, (1, 3));
         let text: Vec<String> = diff(&a, &b).into_iter().map(|l| l.text).collect();
-        assert!(text.contains(&"Path 1 A1: Minotaur is on → off".to_owned()), "{text:?}");
-        assert!(text.contains(&"Path 1 A1: Minotaur · Gain 3.5 → 4.0".to_owned()));
-        assert!(text.contains(&"Path 1 A3: Digital → Simple Delay".to_owned()));
+        assert!(text.contains(&"Path 1 A1: Minotaur is on -> off".to_owned()), "{text:?}");
+        assert!(text.contains(&"Path 1 A1: Minotaur · Gain 3.5 -> 4.0".to_owned()));
+        assert!(text.contains(&"Path 1 A3: Digital -> Simple Delay".to_owned()));
         assert!(text.contains(&"Path 1 A5: Plate is only in the other".to_owned()));
         assert!(text.contains(&"Path 1 B2: Rotary is not in the other".to_owned()));
-        assert!(text.iter().any(|t| t.starts_with("Path 1: split before 2, merge before 3 → split before 2, merge before 4")));
-        assert!(text.contains(&"Tempo 120 → 96 BPM".to_owned()));
+        assert!(text.iter().any(|t| t.starts_with("Path 1: split before 2, merge before 3 -> split before 2, merge before 4")));
+        assert!(text.contains(&"Tempo 120 -> 96 BPM".to_owned()));
         assert!(!text.iter().any(|t| t.contains("Tone")), "an unchanged knob is not listed");
     }
 }
@@ -350,7 +350,7 @@ mod snapshot_tests {
         };
         let lines = snapshot_diff(&p, &cat, 0, 1);
         assert_eq!(lines.len(), 1, "{:?}", lines.iter().map(|l| &l.text).collect::<Vec<_>>());
-        assert!(lines[0].text.contains("is on → off"), "{}", lines[0].text);
+        assert!(lines[0].text.contains("is on -> off"), "{}", lines[0].text);
         assert!(snapshot_diff(&p, &cat, 0, 0).is_empty() && snapshot_diff(&p, &cat, 0, 9).is_empty());
     }
 }
