@@ -3,6 +3,11 @@
 use super::*;
 
 impl Session {
+    /// Why the link can't be used any more (a transfer stopped half way, or the wire failed), if so.
+    pub fn broken(&self) -> Option<&str> {
+        self.broken.as_deref()
+    }
+
     /// Warnings gathered since the last call.
     pub fn take_warnings(&mut self) -> Vec<String> {
         std::mem::take(&mut self.warnings)
@@ -75,6 +80,11 @@ impl Session {
     }
 
     fn write(&mut self, f: &Frame) -> Result<()> {
+        // After a transfer stopped half way nothing more goes out, not even an acknowledgement: the pedal may be
+        // waiting for the rest of it.
+        if let Some(why) = &self.broken {
+            return Err(SessionError::Lost(why.clone()));
+        }
         let bytes = f.encode();
         if debug() {
             eprintln!("OUT {}", hex(&bytes));
@@ -346,6 +356,9 @@ impl Session {
     /// Keep things moving while nothing is being asked: read, acknowledge,
     /// gather notifications, and keep the box link alive.
     pub fn idle(&mut self, budget: Duration) -> Result<Vec<(i64, Value)>> {
+        if let Some(why) = &self.broken {
+            return Err(SessionError::Lost(why.clone()));
+        }
         let until = Instant::now() + budget;
         while Instant::now() < until {
             if !self.read_once(Duration::from_millis(20))? {

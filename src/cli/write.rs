@@ -4,11 +4,13 @@ use super::{fail, need, open_session, tool_catalog};
 use crate::msgpack::Value;
 use crate::{catalog, devpreset, hlx};
 
-/// `--put-slot <box address> <slot like 42B> <file.hxpreset> <name>`: WRITES a saved pedal document back to a
-/// slot (to undo a test). Reads the slot back and says whether it came back the same.
+/// `--put-slot <box address> <slot like 42B> <file.hxpreset> <name> [backup folder]`: WRITES a saved pedal document
+/// back to a slot (to undo a test). The document must fit the pedal's loaded preset and the slot's old contents are
+/// kept first (in the backup folder, by default the file's own folder). Reads the slot back and says whether it came
+/// back the same.
 pub(super) fn put_slot_tool(rest: &[String]) {
     let (Some(host), Some(label), Some(file), Some(name)) = (rest.first(), rest.get(1), rest.get(2), rest.get(3)) else {
-        bad!("usage: --put-slot <box address> <slot like 42B> <file.hxpreset> <name>");
+        bad!("usage: --put-slot <box address> <slot like 42B> <file.hxpreset> <name> [backup folder]");
         return;
     };
     let Some(slot) = crate::cmdtool::slot_index(label) else {
@@ -20,7 +22,17 @@ pub(super) fn put_slot_tool(rest: &[String]) {
         return;
     }
     let Some(mut s) = open_session(Some(host)) else { return };
-    let Some(sent) = need(s.write_slot(0, slot as i64, name, bytes), "writing the slot") else { return };
+    let folder = rest.get(4).map(std::path::PathBuf::from).unwrap_or_else(|| {
+        std::path::Path::new(file).parent().filter(|d| !d.as_os_str().is_empty()).map_or_else(|| ".".into(), std::path::Path::to_path_buf)
+    });
+    let Some((note, sent)) =
+        need(tonestrand_core::device::write_slot_guarded(&mut s, 0, slot as i64, name, bytes, &folder), "writing the slot")
+    else {
+        return;
+    };
+    if let Some(note) = note {
+        println!("{note}");
+    }
     let back = need(s.fetch_slot(0, slot as i64), "reading it back").flatten();
     println!("wrote {file} to {label}; read back {}", if back.as_deref() == Some(sent.as_slice()) { "the same" } else { "DIFFERENT" });
 }
@@ -59,8 +71,11 @@ pub(super) fn send_hlx_tool(rest: &[String]) {
     let _ = std::fs::create_dir_all(folder);
     // Never over an earlier backup: running this twice keeps the original.
     let backup = tonestrand_core::files::unique_path(std::path::Path::new(folder), &format!("{label} before.hxpreset"));
-    if need(std::fs::write(&backup, &old), "saving the backup").is_none() {
+    if need(tonestrand_core::files::write_atomic(&backup, &old), "saving the backup").is_none() {
         return;
+    }
+    if let Some(n) = s.presets(0).ok().and_then(|p| p.get(slot).cloned()) {
+        let _ = tonestrand_core::files::write_name_sidecar(&backup, &n);
     }
     println!("backed up {label} to {}", backup.display());
     let Some(template) = need(devpreset::DevicePreset::parse(&old), "the slot's document") else { return };

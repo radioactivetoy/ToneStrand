@@ -260,7 +260,9 @@ impl App {
         // The pedal's own name for it (sent just before) when it is for this slot; else the list's.
         let name = match &self.current {
             Some((sl, idx, n)) if *idx == index && *sl == setlist && !n.is_empty() => n.clone(),
-            _ => self.presets.get(slot).cloned().unwrap_or_default(),
+            // The list holds the shown setlist's names only.
+            _ if setlist == self.setlist => self.presets.get(slot).cloned().unwrap_or_default(),
+            _ => String::new(),
         };
         let Some(blob) = blob else {
             self.note(LogLevel::Info, format!("{} is empty", slot_label(slot)));
@@ -293,7 +295,11 @@ impl App {
                 let existing = if live {
                     self.docs.iter().position(|d| d.is_live())
                 } else {
-                    self.docs.iter().position(|d| d.title == title && !d.dirty)
+                    // Only this very slot's own tab: never one opened from a file, or another setlist's slot.
+                    self.docs.iter().position(|d| {
+                        !d.dirty
+                            && matches!(&d.kind, DocKind::Device { origin: Origin::Slot { setlist: sl, index: idx }, .. } if *sl == setlist && *idx == index)
+                    })
                 };
                 if let Some(i) = existing {
                     if !live {
@@ -302,6 +308,7 @@ impl App {
                     }
                     let keep = self.docs[i].selected.filter(|_| self.docs[i].name == name);
                     self.docs[i].kind = DocKind::Device { preset, origin };
+                    self.docs[i].path = None;
                     self.docs[i].dirty = false;
                     self.docs[i].title = title;
                     self.docs[i].name = name;

@@ -329,6 +329,21 @@ fn a_transfer_cut_half_way_stops_all_sending() {
 }
 
 #[test]
+fn a_broken_session_neither_idles_nor_acknowledges() {
+    let (mut s, shared) = open(friendly);
+    s.preset_info().unwrap();
+    shared.lock().unwrap().sends_left = Some(3 + 1);
+    assert!(s.write_slot(0, 1, "A", big_document()).is_err());
+    assert!(s.broken().is_some());
+    shared.lock().unwrap().sends_left = None;
+    let frames_before = shared.lock().unwrap().frames.len();
+    // A ping arrives while the pedal may be mid-transfer: it must not be answered, and the link is not "alive".
+    FakePedal::ping(&shared, ChannelId::EVENTS);
+    assert!(s.idle(Duration::from_millis(30)).is_err());
+    assert_eq!(shared.lock().unwrap().frames.len(), frames_before, "no acknowledgement after the break");
+}
+
+#[test]
 fn pings_get_acknowledged() {
     let (mut s, shared) = open(friendly);
     let n = shared.lock().unwrap().frames.len();

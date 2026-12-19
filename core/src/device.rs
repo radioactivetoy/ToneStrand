@@ -23,6 +23,7 @@ pub use backup::*;
 pub use cmd::*;
 pub use coalesce::*;
 pub use command_center::*;
+pub use exec_backup::write_slot_guarded;
 use exec_backup::*;
 use exec_controls::*;
 use exec_ir::*;

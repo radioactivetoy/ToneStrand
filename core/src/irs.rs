@@ -182,6 +182,57 @@ pub fn is_nam_capture(audio: &[u8]) -> bool {
     f(0) == Some(0.5) && f(1) == Some(-0.5) && f(2) == Some(3.0)
 }
 
+/// Whether a .wav file is a NAM A2 Lite capture, from its header alone (a 48 kHz mono 32-bit float file whose first
+/// samples are 0.5, -0.5, 3.0). Only the chunk headers and the first 12 bytes of audio are read, so a long recording
+/// in the same folder costs nothing; anything unreadable is "no".
+pub fn is_nam_wav_file(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(path) else { return false };
+    let mut head = [0u8; 12];
+    if f.read_exact(&mut head).is_err() || &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+        return false;
+    }
+    let mut float32_mono_48k = false;
+    // A real file has a handful of chunks; a hostile one must not keep this walking.
+    for _ in 0..64 {
+        let mut ch = [0u8; 8];
+        if f.read_exact(&mut ch).is_err() {
+            return false;
+        }
+        let size = u32::from_le_bytes([ch[4], ch[5], ch[6], ch[7]]) as u64;
+        if &ch[0..4] == b"fmt " && size >= 16 {
+            let mut b = [0u8; 16];
+            if f.read_exact(&mut b).is_err() {
+                return false;
+            }
+            let mut format = u16le(&b, 0);
+            if format == 0xfffe && size >= 40 {
+                let mut ext = [0u8; 10];
+                if f.seek(SeekFrom::Current(8)).is_err() || f.read_exact(&mut ext).is_err() {
+                    return false;
+                }
+                format = u16le(&ext, 8);
+                if f.seek(SeekFrom::Current(-18)).is_err() {
+                    return false;
+                }
+            }
+            float32_mono_48k = format == 3 && u16le(&b, 2) == 1 && u32le(&b, 4) == RATE && u16le(&b, 14) == 32;
+            if f.seek(SeekFrom::Current((size - 16 + (size & 1)) as i64)).is_err() {
+                return false;
+            }
+        } else if &ch[0..4] == b"data" {
+            let mut s = [0u8; 12];
+            if !float32_mono_48k || f.read_exact(&mut s).is_err() {
+                return false;
+            }
+            return is_nam_capture(&s);
+        } else if f.seek(SeekFrom::Current((size + (size & 1)) as i64)).is_err() {
+            return false;
+        }
+    }
+    false
+}
+
 /// A file name for a downloaded IR: "005 Name.wav".
 pub fn file_name(slot: i64, name: &str) -> String {
     let n = crate::device::sanitize(if name.is_empty() { "IR" } else { name });
@@ -239,5 +290,25 @@ mod tests {
         s[2] = 3.0;
         let bytes: Vec<u8> = s.iter().flat_map(|v| v.to_le_bytes()).collect();
         assert!(is_nam_capture(&bytes));
+    }
+
+    #[test]
+    fn nam_wav_is_recognised_from_its_header_only() {
+        let dir = std::env::temp_dir().join(format!("tonestrand-namwav-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut s = vec![0f32; SAMPLES];
+        let plain: Vec<u8> = s.iter().flat_map(|v| v.to_le_bytes()).collect();
+        s[0] = 0.5;
+        s[1] = -0.5;
+        s[2] = 3.0;
+        let nam: Vec<u8> = s.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(dir.join("nam.wav"), audio_to_wav(&nam)).unwrap();
+        std::fs::write(dir.join("plain.wav"), audio_to_wav(&plain)).unwrap();
+        std::fs::write(dir.join("junk.wav"), b"not a wav").unwrap();
+        assert!(is_nam_wav_file(&dir.join("nam.wav")));
+        assert!(!is_nam_wav_file(&dir.join("plain.wav")));
+        assert!(!is_nam_wav_file(&dir.join("junk.wav")));
+        assert!(!is_nam_wav_file(&dir.join("missing.wav")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
