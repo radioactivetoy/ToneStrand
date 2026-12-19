@@ -1,8 +1,8 @@
 name: Release
 
 # Push a tag like v1.0.0 (or v1.0.0-beta.1, published as a pre-release) to build the Windows installer
-# and zip and publish a GitHub release.
-# "Run workflow" (workflow_dispatch) does the Windows build without publishing, to try it out:
+# and zip, the Linux tarball and .deb, and publish a GitHub release.
+# "Run workflow" (workflow_dispatch) does the Windows and Linux builds without publishing, to try them out:
 # the files are attached to the run (the Android job needs a tag).
 on:
   push:
@@ -65,6 +65,7 @@ jobs:
             echo "### Install"
             echo "- **ToneStrand-Setup-$VERSION.exe**: installer (current user, no administrator rights)."
             echo "- **ToneStrand-$VERSION-windows.zip**: portable, just unzip and run."
+            echo "- **ToneStrand-$VERSION-linux-x86_64.tar.gz** and **tonestrand_$(echo "$VERSION" | sed 's/-/~/')_amd64.deb**: Linux (experimental, 64-bit). The .deb also installs the udev rule that lets ToneStrand open the pedal over USB; with the tarball, run \`sudo ./install-udev.sh\` once. The Wi-Fi Box needs no rule. See the README."
             echo "- HX Edit is optional: ToneStrand has a built-in effects list and uses HX Edit's own files when it is installed."
             echo "- Windows SmartScreen may warn because the program is not code-signed: choose More info, then Run anyway."
           } >> notes.md
@@ -88,6 +89,42 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then PRE="--prerelease"; fi
           gh release create "$GITHUB_REF_NAME" --title "ToneStrand $VERSION" --notes-file notes.md $PRE \
             "ToneStrand-$VERSION-windows.zip" "installer/Output/ToneStrand-Setup-$VERSION.exe" "installer/Output/ToneStrand-Setup-$VERSION.exe.sha256"
+
+  # Linux x86_64 (experimental, see packaging/linux/): a tarball and a .deb, attached to the release the Windows job
+  # created. ubuntu-22.04 so that the program runs on any distribution with glibc 2.35 or newer.
+  linux:
+    needs: windows
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Version
+        shell: bash
+        run: |
+          VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$VERSION" ]]; then
+            echo "The tag $GITHUB_REF_NAME does not match Cargo.toml's version $VERSION" >&2
+            exit 1
+          fi
+
+      - name: Build
+        run: cargo build --release
+      - name: Pack the tarball and the .deb
+        run: packaging/linux/build-linux.sh "$VERSION"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ToneStrand-${{ env.VERSION }}-linux
+          path: dist/*
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
 
   # The Android app (android/, see docs/ANDROID.md): a signed arm64 release APK, attached to the release the
   # Windows job created. The four signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
@@ -219,7 +256,7 @@ jobs:
   # it the latest once the Windows files are attached, whether or not the Android app made it (it must not depend on
   # the Android job, which can fail or be skipped). If no APK is attached, the notes say so.
   promote:
-    needs: [windows, android]
+    needs: [windows, android, linux]
     if: ${{ always() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     permissions:
@@ -242,6 +279,11 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' | grep -q -- '-android-arm64\.apk$'; then
             gh release view "$GITHUB_REF_NAME" --json body -q .body > notes.md
             printf '\nThe Android app was not attached to this release.\n' >> notes.md
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          fi
+          if ! gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' | grep -q -- '\.deb$'; then
+            gh release view "$GITHUB_REF_NAME" --json body -q .body > notes.md
+            printf '\nThe Linux files were not attached to this release.\n' >> notes.md
             gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
           fi
           gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest
