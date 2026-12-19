@@ -85,11 +85,11 @@ fn relink(
             )
         };
         let Some(bytes) = s.fetch_slot(setlist, index).map_err(|e| fail(e.to_string()))? else { continue };
-        let mut p = crate::devpreset::DevicePreset::parse(&bytes).map_err(|e| fail(e))?;
+        let mut p = crate::devpreset::DevicePreset::parse(&bytes).map_err(&fail)?;
         if crate::irusage::relink(&mut p, cat, from, to) == 0 {
             continue; // nothing points at the slot here any more
         }
-        let doc = p.encode_checked().map_err(|e| fail(e))?;
+        let doc = p.encode_checked().map_err(&fail)?;
         if let Some(note) = backup_slot(s, &backup, setlist, index).map_err(&fail)? {
             send(Event::Info(note));
         }
