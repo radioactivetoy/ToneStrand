@@ -354,8 +354,33 @@ fn make_room(json: &mut serde_json::Value, dsp: &str, room: &shared::Room, posit
     hlx::fit_lanes(json, dsp, positions);
 }
 
-/// Carries out what the paths asked for. Returns true when a block was removed.
+/// Carries out what the paths asked for. Returns true when a block was removed. The picked block stays picked when
+/// moves reorder the list it is an index into.
 fn apply_actions(
+    ui: &egui::Ui,
+    json: &mut serde_json::Value,
+    selected: &mut Option<usize>,
+    dirty: &mut bool,
+    picker: &mut Option<PickerState>,
+    v: View,
+    a: Actions,
+) -> bool {
+    let (cat, unit) = (v.cat, v.unit);
+    let kept = selected.filter(|i| *i < 10_000).and_then(|i| v.blocks.get(i)).map(|b| (b.dsp.clone(), b.key.clone()));
+    let before = *selected;
+    let removed = apply_actions_inner(ui, json, selected, dirty, picker, v, a);
+    if let (false, Some((dsp, key)), true) = (removed, kept, *selected == before) {
+        // Same selection as before the actions: find that block again where it is now.
+        let mut probe = Some(0);
+        let now = super::shown_blocks(json, &mut probe, cat, unit);
+        if let Some(i) = now.iter().position(|b| b.dsp == dsp && b.key == key) {
+            *selected = Some(i);
+        }
+    }
+    removed
+}
+
+fn apply_actions_inner(
     ui: &egui::Ui,
     json: &mut serde_json::Value,
     selected: &mut Option<usize>,

@@ -126,6 +126,10 @@ pub struct App {
     pub(super) ask_helix: bool,
     /// A preset dropped on another slot, waiting for "copy, swap or move" (from, to).
     pub(super) slot_drop: Option<(usize, usize)>,
+    /// The setlist just picked, until its presets arrive (`setlist` and `presets` are the one on show until then).
+    pub(super) setlist_asked: Option<i64>,
+    /// A backup or a whole-pedal restore has been sent and has not answered yet.
+    pub(super) long_op: bool,
     /// When a live change was last sent to the pedal (shows "sent" for a moment).
     pub(super) last_live_send: Option<Instant>,
     /// Knob values sent a moment ago: the pedal's repeats of them are skipped, its other knob messages are shown.
@@ -255,6 +259,15 @@ impl App {
     }
 
     pub(super) fn send(&mut self, cmd: Cmd) {
+        // A backup, a restore or the self-test is working through the pedal's slots: another write or a preset switch
+        // would only queue up behind it, to run later on a list that has changed under it.
+        if cmd.changes_slots() && (self.long_op || self.tests.running) {
+            self.note(LogLevel::Info, "The pedal is busy with a backup, a restore or a test; try again when it has finished.");
+            return;
+        }
+        if matches!(cmd, Cmd::Backup { .. } | Cmd::FullBackup { .. } | Cmd::RestoreAll { .. }) && self.link.is_some() {
+            self.long_op = true;
+        }
         if let Some(l) = &self.link {
             if matches!(
                 cmd,

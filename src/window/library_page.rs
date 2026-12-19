@@ -160,8 +160,11 @@ impl App {
                                     continue;
                                 }
                             };
-                            let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset");
-                            let name = super::backups::strip_slot_label(name).to_owned();
+                            // The name kept beside the file is exact; the file name is only its sanitized form.
+                            let name = crate::files::read_name_sidecar(&p).unwrap_or_else(|| {
+                                let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset");
+                                super::backups::strip_slot_label(stem).to_owned()
+                            });
                             let now = self.presets.get(slot).cloned().unwrap_or_default();
                             self.confirm = Some((
                                 format!("Write \"{name}\" into {} (now \"{now}\")?", slot_label(slot)),

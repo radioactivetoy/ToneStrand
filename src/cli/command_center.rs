@@ -107,6 +107,16 @@ pub(super) fn cc_live_tool(rest: &[String]) {
     };
     let nums: Option<Vec<i64>> = rest[2..].iter().map(|a| need(a.parse::<i64>(), a)).collect();
     let Some(n) = nums else { return };
+    // The slot and the snapshot are positions: a negative one (or snapshot 0) would wrap around to a huge index.
+    let first_ok = match (kind.as_str(), n.as_slice()) {
+        ("type" | "momentary", [slot, ..]) => *slot >= 0,
+        ("value", [snap, slot, ..]) => *snap >= 1 && *slot >= 0,
+        _ => true,
+    };
+    if !first_ok {
+        bad!("the slot must be 0 or more and the snapshot 1 or more");
+        return;
+    }
     let change = match (kind.as_str(), n.as_slice()) {
         ("type", [slot, id, args @ ..]) => crate::device::CcChange::Type { slot: *slot as usize, id: *id, args: args.to_vec() },
         ("value", [snap, slot, args @ ..]) => {

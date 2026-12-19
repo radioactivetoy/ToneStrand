@@ -303,6 +303,22 @@ pub enum Event {
 }
 
 impl Cmd {
+    /// A command that writes to, or moves between, the pedal's slots (or changes which preset is loaded or listed): none
+    /// of these is started while a backup, restore or self-test is still going, so nothing lands in the middle of one.
+    pub fn changes_slots(&self) -> bool {
+        matches!(
+            self,
+            Cmd::Select(..)
+                | Cmd::Presets(_)
+                | Cmd::WriteSlot { .. }
+                | Cmd::WriteHlx { .. }
+                | Cmd::SlotOp { .. }
+                | Cmd::Rename { .. }
+                | Cmd::Clear { .. }
+                | Cmd::SaveCurrent { .. }
+        )
+    }
+
     /// Whether the pedal thread answers this command with a fresh copy of the loaded preset. The window
     /// counts these so that an older copy, still on its way when the next edit is made, doesn't put the
     /// previous state back on screen.

@@ -227,7 +227,7 @@ fn footswitch_row(
         let current = snapshots::footswitch(json, b);
         let mut fs = current.map(|c| c.0).unwrap_or(0);
         let mut choices: Vec<(i64, String)> = vec![(0, "None".into())];
-        for n in 1..=fam.fs_count.min(5) {
+        for n in 1..=fam.fs_count {
             choices.push((n, format!("FS {n}")));
         }
         let named: Vec<(i64, &str)> = choices.iter().map(|(v, n)| (*v, n.as_str())).collect();

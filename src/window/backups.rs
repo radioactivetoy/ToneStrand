@@ -14,6 +14,8 @@ pub(super) struct BackupFile {
     pub when: Option<u64>,
     /// Made by a write ("before overwrite") rather than by "Back up this setlist".
     pub before_write: bool,
+    /// The setlist (zero-based) its name says it came from (" sl2"), when it says; the first setlist is not named.
+    pub setlist: Option<i64>,
 }
 
 /// The window's state: the files found and the slots picked for files whose own slot
@@ -64,6 +66,14 @@ pub(super) fn parse_backup_name(file_name: &str) -> (Option<usize>, String, Opti
     (slot, rest.to_owned(), None, false)
 }
 
+/// The setlist a backup's file name says it came from: a write's backup ends " sl<n>" after the time (the first
+/// setlist is not named, so a name with none says nothing).
+pub(super) fn parse_backup_setlist(file_name: &str) -> Option<i64> {
+    let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
+    let (_, tail) = stem.rsplit_once(" - before overwrite ")?;
+    tail.split(' ').find_map(|w| w.strip_prefix("sl")?.parse::<i64>().ok())
+}
+
 /// "16 Nov 2026 14:03 UTC" for Unix seconds.
 pub(super) fn when_text(secs: u64) -> String {
     let (year, month, day, hour, minute) = crate::files::civil(secs);
@@ -90,7 +100,8 @@ pub(super) fn scan_backups(dir: &Path) -> Vec<BackupFile> {
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
-        out.push(BackupFile { path, slot, name, when: stamp.or(modified), before_write });
+        let setlist = parse_backup_setlist(&file);
+        out.push(BackupFile { path, slot, name, when: stamp.or(modified), before_write, setlist });
     }
     out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.path.cmp(&b.path)));
     out
@@ -133,8 +144,25 @@ impl App {
             None => slot_label(slot),
         };
         let from = file.when.map(|w| format!(" saved {}", when_text(w))).unwrap_or_default();
+        // A backup made from another setlist goes where it is asked to, but not without saying so.
+        let other = match file.setlist {
+            Some(sl) if sl != self.setlist => {
+                let name = |i: i64| self.setlists.get(i as usize).cloned().unwrap_or_else(|| format!("setlist {}", i + 1));
+                format!("\n\nNote: this backup was made from {}, and it is being written into {}.", name(sl), name(self.setlist))
+            }
+            None if file.before_write && self.setlist > 0 => {
+                format!(
+                    "\n\nNote: a backup with no setlist in its name comes from the first setlist; it is being written into {}.",
+                    self.setlists.get(self.setlist as usize).cloned().unwrap_or_else(|| format!("setlist {}", self.setlist + 1))
+                )
+            }
+            _ => String::new(),
+        };
         self.confirm = Some((
-            format!("Write back \"{}\"{from} into {into} (now \"{now}\")?\n\nThe slot's current preset is backed up first.", file.name),
+            format!(
+                "Write back \"{}\"{from} into {into} (now \"{now}\")?\n\nThe slot's current preset is backed up first.{other}",
+                file.name
+            ),
             Cmd::WriteSlot { setlist: self.setlist, index: slot as i64, name: file.name.clone(), doc, backup: self.backup_dir() },
         ));
     }
@@ -247,6 +275,14 @@ mod tests {
         assert_eq!(parse_slot_label("00A"), None);
         assert_eq!(parse_slot_label("01D"), None);
         assert_eq!(parse_slot_label("1A"), None);
+    }
+
+    #[test]
+    fn a_backups_setlist_is_read_from_its_name() {
+        assert_eq!(parse_backup_setlist("01A Lead - before overwrite 1763300000 sl2.hxpreset"), Some(2));
+        assert_eq!(parse_backup_setlist("01A Lead - before overwrite 1763300000 sl2 (2).hxpreset"), Some(2));
+        assert_eq!(parse_backup_setlist("01A Lead - before overwrite 1763300000.hxpreset"), None);
+        assert_eq!(parse_backup_setlist("01A Lead.hxpreset"), None);
     }
 
     #[test]

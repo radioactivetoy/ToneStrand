@@ -175,7 +175,13 @@ fn nam_problem(p: &Path, opts: crate::nam::Options) -> Option<String> {
     }
     let problem = std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| crate::nam::convert(&t, opts).map(|_| ())).err();
     if let Some(s) = stamp {
-        CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(p.to_owned(), (s, problem.clone()));
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = cache.get_or_insert_with(Default::default);
+        // Captures deleted since the last scan are never asked about again: a big library must not keep them for ever.
+        if cache.len() >= 4096 {
+            cache.clear();
+        }
+        cache.insert(p.to_owned(), (s, problem.clone()));
     }
     problem
 }
@@ -320,7 +326,7 @@ impl ToneLib {
                     }
                 }
                 ui.add_space(10.0);
-                if !cfg!(target_os = "android") && ui.small_button("📁 Show library folder").clicked() {
+                if !cfg!(target_os = "android") && ui.small_button("Show library folder").clicked() {
                     folders::open_in_explorer(&self.root);
                 }
             });

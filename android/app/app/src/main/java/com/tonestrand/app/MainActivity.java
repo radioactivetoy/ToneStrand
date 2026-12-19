@@ -178,6 +178,7 @@ public class MainActivity extends GameActivity {
                 // them back if the write fails or comes out short, so a failed save never leaves the
                 // user's file empty or cut off.
                 File backup = null;
+                boolean restored = false;
                 if (existed) {
                     backup = new File(getCacheDir(), "save-old-" + id);
                     try (InputStream old = getContentResolver().openInputStream(target);
@@ -188,6 +189,9 @@ public class MainActivity extends GameActivity {
                         copy(old, os, MAX_BACKUP_BYTES);
                     } catch (Throwable e) {
                         error = "Not saved: the existing file could not be kept safe (" + e.getMessage() + ")";
+                        // A half-made copy is of no use, and nothing was written over the file.
+                        //noinspection ResultOfMethodCallIgnored
+                        backup.delete();
                     }
                 }
                 if (error == null) {
@@ -211,13 +215,16 @@ public class MainActivity extends GameActivity {
                              OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
                             if (out != null) {
                                 copy(in, out, Long.MAX_VALUE);
+                                restored = true;
                             }
                         } catch (Throwable e) {
                             error = error + " (and the old contents could not be put back: " + e.getMessage() + ")";
                         }
                     }
                 }
-                if (backup != null && error == null) {
+                // The old copy goes once it is no longer needed: the save worked, or the old contents were put back.
+                // If they could not be put back it is the only copy left, so it stays (the cache sweep clears it later).
+                if (backup != null && (error == null || restored)) {
                     //noinspection ResultOfMethodCallIgnored
                     backup.delete();
                 }
@@ -391,7 +398,7 @@ public class MainActivity extends GameActivity {
     /** Most a picked file may be: backups and setlists are bigger than a single IR or NAM capture. */
     private static long limitFor(String name) {
         String n = name.toLowerCase(java.util.Locale.ROOT);
-        return (n.endsWith(".hxb") || n.endsWith(".zip") || n.endsWith(".hxs")) ? MAX_BACKUP_BYTES : MAX_FILE_BYTES;
+        return (n.endsWith(".hxb") || n.endsWith(".zip") || n.endsWith(".hls")) ? MAX_BACKUP_BYTES : MAX_FILE_BYTES;
     }
 
     private static void copy(InputStream in, OutputStream out, long limit) throws IOException {

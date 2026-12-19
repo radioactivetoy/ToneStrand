@@ -167,7 +167,7 @@ fn draw_studio_block(ui: &egui::Ui, rect: Rect, look: StudioBlock) {
 /// a send rises with an arrow going out; a return comes down with an arrow coming in.
 fn draw_loop_marker(ui: &egui::Ui, rect: Rect, title: &str, on: bool, selected: bool, hovered: bool) {
     let p = ui.painter();
-    let col = if on { Color32::from_rgb(0x4f, 0xc9, 0xb4) } else { Color32::from_gray(95) };
+    let col = if on { accent() } else { muted() };
     let stroke = Stroke::new(2.0_f32, col);
     let cy = rect.center().y;
     let top = rect.top() + 22.0;

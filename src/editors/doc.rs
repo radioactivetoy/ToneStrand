@@ -68,7 +68,7 @@ impl PresetDoc for DevicePreset {
     }
 
     fn path_meters(&self, cat: Option<&Catalog>) -> Vec<(usize, usize, Option<f64>)> {
-        let fam = snapshots::family_of_device(crate::nam::unit());
+        let fam = snapshots::family_of_device(self.unit_for(crate::nam::unit(), false));
         let slots = self.slots();
         (0..fam.paths as i64)
             .map(|p| {

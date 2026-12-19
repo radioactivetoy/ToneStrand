@@ -15,11 +15,14 @@ impl App {
             Event::Refused { code, action } => self.on_refused(code, action),
             Event::EditFailed => self.refresh.failed(),
             Event::Error(m) => {
+                self.setlist_asked = None;
+                self.long_op = false;
                 self.busy = None;
                 self.show_loaded = None;
                 self.note(LogLevel::Bad, m);
             }
             Event::Done(m) => {
+                self.long_op = false;
                 self.busy = None;
                 self.note(LogLevel::Good, m);
             }
@@ -32,7 +35,12 @@ impl App {
             Event::IrKinds(kinds) => self.on_ir_kinds(kinds),
             Event::Setlists(s) => self.setlists = s,
             Event::Presets(sl, p) => {
+                // A copy-swap-move asked about the list that was showing is not carried over to another one.
+                if sl != self.setlist {
+                    self.slot_drop = None;
+                }
                 self.setlist = sl;
+                self.setlist_asked = None;
                 self.presets = p;
             }
             Event::Current(sl, idx, name) => self.current = Some((sl, idx, name)),
@@ -121,6 +129,8 @@ impl App {
         self.confirm = None;
         self.picker = None;
         self.slot_drop = None;
+        self.setlist_asked = None;
+        self.long_op = false;
         self.rename = None;
         self.ir_rename = None;
         self.ir_plan = None;

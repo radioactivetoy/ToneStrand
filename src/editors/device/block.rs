@@ -193,7 +193,7 @@ fn lane_b_controls(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView, merge: 
     let DeviceEdit { preset, live, dirty, .. } = lend(ed);
     if merge && !preset.lanes_merge(s.path) {
         if let Some(route) = preset.lane_b_output(s.path) {
-            let fam = snapshots::family_of_device(crate::nam::unit());
+            let fam = snapshots::family_of_device(preset.unit_for(crate::nam::unit(), live));
             let mut names: Vec<(i64, String)> =
                 crate::routes::route_names(fam, false, s.path > 0).into_iter().map(|(v, n)| (v, n.to_owned())).collect();
             if !names.iter().any(|(v, _)| *v == route) {
@@ -249,7 +249,7 @@ fn lane_b_controls(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView, merge: 
 /// Which footswitch turns this block on and off.
 fn footswitch_row(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView) {
     let DeviceEdit { preset, live, cmds, cat, dirty, .. } = lend(ed);
-    let fam = snapshots::family_of_device(crate::nam::unit());
+    let fam = snapshots::family_of_device(preset.unit_for(crate::nam::unit(), live));
     let wire = s.wire_block();
     let current = preset.block_footswitch(wire);
     ui.horizontal(|ui| {

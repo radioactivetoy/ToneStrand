@@ -128,6 +128,18 @@ impl DevicePreset {
         }
     }
 
+    /// The unit to read this document by: `connected` (the pedal in use) when the document fits it, else the unit the
+    /// document itself was made for. A file from another unit then shows that unit's footswitches, expression pedals
+    /// and jacks, not the connected one's. The loaded preset is always the connected unit's.
+    pub fn unit_for(&self, connected: i64, live: bool) -> i64 {
+        let n = self.command_count();
+        if live || n == 0 || crate::cmdtool::unit_slots(connected).len() == n {
+            connected
+        } else {
+            self.guess_device()
+        }
+    }
+
     fn footswitch_records(&self) -> Vec<FsRecord> {
         let Some(table) = self.tone.at(&[3, 8]).and_then(Value::as_array) else { return Vec::new() };
         let mut out = Vec::new();

@@ -552,8 +552,8 @@ pub fn device_command_center(
     cmds: &mut Vec<crate::device::Cmd>,
     dirty: &mut bool,
 ) {
-    let fam = snapshots::family_of_device(crate::nam::unit());
-    let device = crate::nam::unit();
+    let device = preset.unit_for(crate::nam::unit(), live);
+    let fam = snapshots::family_of_device(device);
     let count = preset.command_count();
     let slots = unit_slots(device);
     {
