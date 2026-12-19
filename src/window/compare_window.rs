@@ -12,6 +12,11 @@ struct Pick {
 pub(super) struct CompareState {
     a: Option<Pick>,
     b: Option<Pick>,
+    /// 0: two presets, 1: two snapshots of the preset in the tab that was in front.
+    mode: usize,
+    /// The tab for the snapshot comparison, and the two snapshots (from 0).
+    tab: usize,
+    snaps: (usize, usize),
 }
 
 impl App {
@@ -62,7 +67,7 @@ impl App {
         };
         let a = self.pick_tab(self.active, &cat);
         let b = (0..self.docs.len()).find(|i| *i != self.active).and_then(|i| self.pick_tab(i, &cat));
-        self.compare = Some(CompareState { a, b });
+        self.compare = Some(CompareState { a, b, mode: 0, tab: self.active, snaps: (0, 1) });
     }
 
     pub(super) fn compare_window(&mut self, ctx: &egui::Context) {
@@ -78,6 +83,76 @@ impl App {
             .default_width(600.0)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
+                if let Some(m) = theme::segmented(ui, &["Two presets", "Two snapshots"], st.mode) {
+                    st.mode = m;
+                }
+                ui.add_space(4.0);
+                if st.mode == 1 {
+                    let device = self.docs.get(st.tab).and_then(|d| match &d.kind {
+                        DocKind::Device { preset, .. } => Some((d.title.clone(), preset)),
+                        DocKind::Hlx { .. } => None,
+                    });
+                    let Some((title, preset)) = device else {
+                        ui.label(
+                            RichText::new(
+                                "Snapshots are compared in a pedal preset (a slot or a .hxpreset file). Open one and look again.",
+                            )
+                            .color(muted()),
+                        );
+                        return;
+                    };
+                    let names = preset.snapshot_names();
+                    if names.len() < 2 {
+                        ui.label(RichText::new("This preset has fewer than two snapshots.").color(muted()));
+                        return;
+                    }
+                    ui.label(RichText::new(&title).strong());
+                    let label = |i: usize| {
+                        if names[i].trim().is_empty() {
+                            format!("Snapshot {}", i + 1)
+                        } else {
+                            format!("{}: {}", i + 1, names[i])
+                        }
+                    };
+                    st.snaps = (st.snaps.0.min(names.len() - 1), st.snaps.1.min(names.len() - 1));
+                    ui.horizontal(|ui| {
+                        for side in 0..2 {
+                            let cur = if side == 0 { &mut st.snaps.0 } else { &mut st.snaps.1 };
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(if side == 0 { "From" } else { "To" }).small().color(muted()));
+                                egui::ComboBox::from_id_salt(("compare-snap", side)).width(200.0).selected_text(label(*cur)).show_ui(
+                                    ui,
+                                    |ui| {
+                                        for i in 0..names.len() {
+                                            ui.selectable_value(cur, i, label(i));
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                    });
+                    ui.add_space(6.0);
+                    let lines = compare::snapshot_diff(preset, &cat, st.snaps.0, st.snaps.1);
+                    if st.snaps.0 == st.snaps.1 {
+                        ui.label(RichText::new("Pick two different snapshots.").color(muted()));
+                    } else if lines.is_empty() {
+                        ui.label(
+                            RichText::new("These two snapshots are the same: the same blocks on, and the same knob and command values.")
+                                .color(good()),
+                        );
+                    } else {
+                        ui.label(RichText::new(format!("{} difference{}", lines.len(), if lines.len() == 1 { "" } else { "s" })).strong());
+                    }
+                    egui::ScrollArea::vertical().max_height(380.0).auto_shrink([true, true]).show(ui, |ui| {
+                        for l in &lines {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new("~").monospace().strong().color(orange()));
+                                ui.label(&l.text);
+                            });
+                        }
+                    });
+                    return;
+                }
                 ui.horizontal(|ui| {
                     for side in 0..2 {
                         let pick = if side == 0 { &st.a } else { &st.b };
