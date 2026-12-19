@@ -228,6 +228,7 @@ impl App {
             restore: None,
             restore_all: None,
             compare: None,
+            ir_usage: None,
             last_target: None,
             reconnect: None,
             live_focused: false,

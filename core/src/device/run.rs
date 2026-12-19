@@ -136,6 +136,7 @@ fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) 
         | Cmd::AssignFootswitch { .. }
         | Cmd::UnassignFootswitch { .. }) => control_ops(s, send, c),
         c @ (Cmd::Backup { .. } | Cmd::FullBackup { .. } | Cmd::RestoreAll { .. }) => backup_ops(s, send, &mut st.last, c),
+        c @ (Cmd::ScanIrUsage { .. } | Cmd::RelinkIr { .. }) => irusage_ops(s, send, &mut st.last, c),
         c @ (Cmd::ListIrs
         | Cmd::ImportIrs { .. }
         | Cmd::ExportIrs { .. }
