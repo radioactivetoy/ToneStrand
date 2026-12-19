@@ -60,17 +60,35 @@ pub(super) fn point_of(position_value: f64, distance_value: f64, position: Axis,
 
 /// The pad itself: draws it with the puck at `at` (0 to 1 from the left and the top) and returns where the pointer put it
 /// this frame, if it did, and whether that ends the gesture (a release or a tap).
-fn pad_widget(ui: &mut egui::Ui, at: (f64, f64)) -> (Option<(f64, f64)>, bool) {
-    let size = if theme::touch() { Vec2::new(240.0, 170.0) } else { Vec2::new(180.0, 130.0) };
+fn pad_widget(ui: &mut egui::Ui, at: (f64, f64), symbol: Option<&str>) -> (Option<(f64, f64)>, bool) {
+    let photo = symbol.and_then(|s| crate::modelinfo::photo(ui.ctx(), s));
+    let size = match (theme::touch(), photo.is_some()) {
+        (true, true) => Vec2::new(340.0, 240.0),
+        (true, false) => Vec2::new(240.0, 170.0),
+        (false, true) => Vec2::new(260.0, 180.0),
+        (false, false) => Vec2::new(180.0, 130.0),
+    };
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let inner = rect.shrink(8.0);
     let puck = egui::pos2(inner.left() + at.0 as f32 * inner.width(), inner.top() + at.1 as f32 * inner.height());
     let p = ui.painter();
-    // A step off the panel in both palettes (the card colour is nearly the panel's on the light one).
-    p.rect_filled(rect, CornerRadius::same(6), card_hi());
-    p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, knob_rim()), egui::StrokeKind::Inside);
-    p.line_segment([egui::pos2(inner.left(), puck.y), egui::pos2(inner.right(), puck.y)], Stroke::new(1.0_f32, knob_rim()));
-    p.line_segment([egui::pos2(puck.x, inner.top()), egui::pos2(puck.x, inner.bottom())], Stroke::new(1.0_f32, knob_rim()));
+    let stroke = if let Some(tex) = &photo {
+        // As in Focus: the cab's photo, dimmed, on a dark card (it is dark in both palettes), the cross-hair in white.
+        p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(0x10, 0x11, 0x14));
+        let img = tex.size_vec2();
+        let k = (rect.width() / img.x.max(1.0)).min(rect.height() / img.y.max(1.0));
+        let shown = egui::Rect::from_center_size(rect.center(), img * k);
+        p.image(tex.id(), shown, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_gray(135));
+        p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, line()), egui::StrokeKind::Inside);
+        Stroke::new(1.0_f32, Color32::from_white_alpha(70))
+    } else {
+        // A step off the panel in both palettes (the card colour is nearly the panel's on the light one).
+        p.rect_filled(rect, CornerRadius::same(6), card_hi());
+        p.rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0_f32, knob_rim()), egui::StrokeKind::Inside);
+        Stroke::new(1.0_f32, knob_rim())
+    };
+    p.line_segment([egui::pos2(inner.left(), puck.y), egui::pos2(inner.right(), puck.y)], stroke);
+    p.line_segment([egui::pos2(puck.x, inner.top()), egui::pos2(puck.x, inner.bottom())], stroke);
     p.circle_filled(puck, 7.0, accent());
     let mut hit = None;
     if resp.dragged() || resp.clicked() || resp.drag_started() {
@@ -97,6 +115,7 @@ pub(super) fn hlx_mic_pad(
     ui: &mut egui::Ui,
     json: &mut serde_json::Value,
     block: &crate::hlx::HlxBlock,
+    symbol: &str,
     info: Option<&crate::catalog::ModelInfo>,
     dirty: &mut bool,
 ) {
@@ -106,7 +125,7 @@ pub(super) fn hlx_mic_pad(
     let read = |json: &serde_json::Value, k: &str| crate::hlx::block(json, block).and_then(|o| o.get(k)).and_then(|v| v.as_f64());
     let (Some(vx), Some(vy)) = (read(json, &kx), read(json, &ky)) else { return };
     ui.horizontal(|ui| {
-        let (hit, _) = pad_widget(ui, point_of(vx, vy, px, py));
+        let (hit, _) = pad_widget(ui, point_of(vx, vy, px, py), Some(symbol));
         if let Some((x, y)) = hit {
             let (nx, ny) = values_at(x, y, px, py);
             for (k, old, nv) in [(&kx, vx, nx), (&ky, vy, ny)] {
@@ -139,7 +158,7 @@ pub(super) fn mic_pad(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, cab: bool
     };
     let (Some(vx), Some(vy)) = (values.get(px.index).and_then(Value::as_f64), values.get(py.index).and_then(Value::as_f64)) else { return };
     ui.horizontal(|ui| {
-        let (hit, commit) = pad_widget(ui, point_of(vx, vy, px, py));
+        let (hit, commit) = pad_widget(ui, point_of(vx, vy, px, py), cat.symbol(model));
         let mut moved = false;
         if let Some((x, y)) = hit {
             let (nx, ny) = values_at(x, y, px, py);
