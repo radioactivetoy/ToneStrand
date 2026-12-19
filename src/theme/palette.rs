@@ -105,14 +105,21 @@ pub fn wash(alpha: u8) -> Color32 {
         Color32::from_white_alpha(alpha)
     }
 }
-/// The colour a palette-independent colour is drawn in on the light palette: darker, so it
-/// reads on white.
+/// The colour a palette-independent colour is drawn in on the light palette: darkened until it reads as text on
+/// every light surface (4.5:1 on the darkest, `card_hi`), so a coloured label or warning is as readable there as on
+/// the dark palette. The dark palette uses the colour as it is.
 fn for_palette(c: Color32) -> Color32 {
-    if is_light() {
-        let k = 0.78;
-        Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8)
-    } else {
-        c
+    if !is_light() {
+        return c;
+    }
+    let darkest_surface = Color32::from_rgb(0xe6, 0xe9, 0xf0);
+    let mut k = 0.78_f32;
+    loop {
+        let shaded = Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8);
+        if k <= 0.3 || contrast(shaded, darkest_surface) >= 4.5 {
+            return shaded;
+        }
+        k -= 0.02;
     }
 }
 /// The accent colour, picked in Settings (teal by default).
@@ -254,6 +261,28 @@ mod tests {
             for (rgb, name) in ACCENTS {
                 set_accent(rgb);
                 assert!(contrast(on_accent(), accent_fill()) >= 4.5, "{name} accent, light={light}");
+            }
+        }
+        set_light(false);
+        set_accent(0x2ec4b6);
+        coloured_text_reads_on_every_light_surface();
+    }
+
+    /// Coloured text (warnings, labels in the accent) on the light palette; called from the test above, since the
+    /// palette is a global the tests must not flip at the same time.
+    fn coloured_text_reads_on_every_light_surface() {
+        set_light(true);
+        let mut colours = vec![("orange", orange()), ("pink", pink()), ("blue", blue()), ("good", good()), ("bad", bad())];
+        for (rgb, name) in ACCENTS {
+            set_accent(rgb);
+            colours.push((name, accent()));
+            for surface in [bg(), panel(), card_bg(), card_hi()] {
+                assert!(contrast(accent(), surface) >= 4.5, "{name} accent as text");
+            }
+        }
+        for (name, c) in colours {
+            for surface in [bg(), panel(), card_bg(), card_hi()] {
+                assert!(contrast(c, surface) >= 4.5, "{name} as text on a light surface");
             }
         }
         set_light(false);

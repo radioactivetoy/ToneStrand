@@ -16,7 +16,7 @@
 - The BPM box on the live preset is greyed out (the pedal's tempo is not sent from there).
 - Sending a preset from the Library uses its saved name.
 - A `.hlx` block you drag stays selected, and undo/redo can't leave a block number that no longer exists selected.
-- Light palette: the drop-files veil, loop markers and the input/output picture follow the palette.
+- Light palette: the drop-files veil and loop markers follow the palette, and coloured text (warnings, green and red notes, the accent colour) is darkened until it reads on every light surface (it was about 2.5 to 3.5:1, now 4.5:1 or more; a test covers every accent).
 - Android: picking many files no longer overflows the JNI reference table or leaves a Java error pending; `.hls` setlists get the larger size limit; a failed save's temporary copy is removed once the old contents are back.
 - `--cc-live` refuses a negative slot or snapshot.
 

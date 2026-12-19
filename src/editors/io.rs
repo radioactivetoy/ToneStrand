@@ -40,37 +40,43 @@ pub(super) fn io_params(input: bool) -> Vec<(&'static str, Param)> {
 /// The picture beside an input's or output's settings, where an effect has its photo: a jack with an arrow
 /// showing which way the sound goes.
 fn io_tile(ui: &mut egui::Ui, input: bool, width: f32) {
-    egui::Frame::new().fill(card_bg()).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-        ui.set_width(width - 12.0);
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(width - 24.0, 110.0), egui::Sense::hover());
-        let p = ui.painter();
-        let c = rect.center() + Vec2::new(if input { 14.0 } else { -14.0 }, -6.0);
-        let steel = Color32::from_rgb(0x8a, 0x90, 0x9a);
-        // The jack: a nut, its sleeve, and the hole.
-        p.circle_filled(c, 30.0, Color32::from_rgb(0x2a, 0x2d, 0x33));
-        p.circle_stroke(c, 30.0, Stroke::new(2.0_f32, steel.linear_multiply(0.55)));
-        p.circle_filled(c, 21.0, steel.linear_multiply(0.75));
-        p.circle_filled(c, 13.0, Color32::from_rgb(0x08, 0x09, 0x0b));
-        p.circle_filled(c, 4.0, steel.linear_multiply(0.5));
-        // An arrow into the jack (input) or out of it (output).
-        let y = c.y;
-        let (from, to) = if input { (c.x - 78.0, c.x - 38.0) } else { (c.x + 38.0, c.x + 78.0) };
-        let col = accent();
-        p.line_segment([egui::pos2(from, y), egui::pos2(to, y)], Stroke::new(3.0_f32, col));
-        let tip = to;
-        p.add(egui::Shape::convex_polygon(
-            vec![egui::pos2(tip + 8.0, y), egui::pos2(tip - 2.0, y - 7.0), egui::pos2(tip - 2.0, y + 7.0)],
-            col,
-            Stroke::NONE,
-        ));
-        p.text(
-            egui::pos2(rect.center().x, rect.bottom() - 8.0),
-            egui::Align2::CENTER_CENTER,
-            if input { "Input" } else { "Output" },
-            egui::FontId::proportional(11.0),
-            muted(),
-        );
-    });
+    egui::Frame::new()
+        .fill(Color32::from_rgb(0x10, 0x11, 0x14))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(6))
+        .show(ui, |ui| {
+            ui.set_width(width - 12.0);
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(width - 24.0, 110.0), egui::Sense::hover());
+            let p = ui.painter();
+            let c = rect.center() + Vec2::new(if input { 14.0 } else { -14.0 }, -6.0);
+            let steel = Color32::from_rgb(0x8a, 0x90, 0x9a);
+            // The jack: a nut, its sleeve, and the hole.
+            p.circle_filled(c, 30.0, Color32::from_rgb(0x2a, 0x2d, 0x33));
+            p.circle_stroke(c, 30.0, Stroke::new(2.0_f32, steel.linear_multiply(0.55)));
+            p.circle_filled(c, 21.0, steel.linear_multiply(0.75));
+            p.circle_filled(c, 13.0, Color32::from_rgb(0x08, 0x09, 0x0b));
+            p.circle_filled(c, 4.0, steel.linear_multiply(0.5));
+            // An arrow into the jack (input) or out of it (output).
+            let y = c.y;
+            let (from, to) = if input { (c.x - 78.0, c.x - 38.0) } else { (c.x + 38.0, c.x + 78.0) };
+            // This picture is dark in both palettes (like an effect's photo), so its colours are the dark palette's.
+            let rgb = accent_rgb();
+            let col = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+            p.line_segment([egui::pos2(from, y), egui::pos2(to, y)], Stroke::new(3.0_f32, col));
+            let tip = to;
+            p.add(egui::Shape::convex_polygon(
+                vec![egui::pos2(tip + 8.0, y), egui::pos2(tip - 2.0, y - 7.0), egui::pos2(tip - 2.0, y + 7.0)],
+                col,
+                Stroke::NONE,
+            ));
+            p.text(
+                egui::pos2(rect.center().x, rect.bottom() - 8.0),
+                egui::Align2::CENTER_CENTER,
+                if input { "Input" } else { "Output" },
+                egui::FontId::proportional(11.0),
+                Color32::from_rgb(0x9a, 0xa2, 0xb6),
+            );
+        });
 }
 
 /// An input's or output's panel, laid out like an effect's: the picture on the left, the settings on the right.
