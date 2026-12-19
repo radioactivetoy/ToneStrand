@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 - 2026-12-19
+
+The first full release: ToneStrand leaves beta. It is still built and checked on an HX Stomp; the other units are supported from their documented layouts.
 
 ### Added
 

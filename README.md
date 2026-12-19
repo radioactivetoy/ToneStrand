@@ -93,7 +93,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   command type, a Momentary switch where the command has one, values per snapshot, in a file or live on the loaded
   preset (the pedal's own requests, checked by reading back). A `.hlx` sent to the pedal carries its Command Center.
   The other units' layouts come from the documentation and are marked as not checked.
-- **Compare two presets** (files, open tabs or a slot's preset) and **restore** a backed-up preset or a
+- **Compare two presets** (files, open tabs or a slot's preset) or **two snapshots of one preset**, and **restore** a backed-up preset or a
   whole-pedal backup, after a list of what it holds.
 - **Backups**: the **Backups** menu of the pedal's preset list has "Back up this setlist..." and "Back up the whole
   pedal..." (every setlist and all User IRs). Writing to a preset slot ("Save on pedal" included) or replacing or
@@ -106,6 +106,8 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   untick "Look for a newer version when ToneStrand starts" in Settings, About ("Check now" is there too).
 - **Preset library** on disk (real folders) with tags and search (names, effects, snapshot names, tags), import of HX Edit backups (`.hxb`) and setlists
   (`.hls`), conversion between units with a report of what doesn't fit.
+- **IR slots in use**: "Where used..." on the IRs page lists which presets and blocks point at each User IR slot, and can point a moved slot at again (backed up, written and read back).
+- **Mic placement pad** on cabs that model a microphone: drag across for Position and down for Distance, over the cab's photo.
 - **User IRs**: list, upload (any `.wav`, resampled to the pedal's format), download, rename,
   remove; IRs and NAM captures are told apart.
 - **NAM A2 Lite** (optional community firmware for HX Stomp / XL / HX Effects): the block's
@@ -235,7 +237,7 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 
 ## Status
 
-**Beta.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
+**Version 1.0.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
 and have not been tried on real hardware, so back up before writing to them.
 
 Used daily on an HX Stomp, over USB and through a ToneStrand Box (live editing, IR upload and
