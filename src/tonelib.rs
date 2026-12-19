@@ -132,10 +132,7 @@ fn read_library(root: &Path, opts: crate::nam::Options) -> (Vec<String>, Vec<Ent
                     });
                 }
                 "wav" if !paired.contains(p) => {
-                    let nam_wav = std::fs::read(p)
-                        .ok()
-                        .and_then(|b| crate::irs::wav_to_audio(&b).ok())
-                        .is_some_and(|(a, _)| crate::irs::is_nam_capture(&a));
+                    let nam_wav = crate::irs::is_nam_wav_file(p);
                     entries.push(Entry {
                         kind: if nam_wav { Kind::NamWav } else { Kind::Ir },
                         path: p.clone(),

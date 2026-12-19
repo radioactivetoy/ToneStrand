@@ -80,7 +80,8 @@ pub fn url_host(host: &str) -> String {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(3)).timeout(Duration::from_secs(5)).build()
+    // A box never redirects; one that does is not the box (and would be sent the saved token along).
+    ureq::AgentBuilder::new().redirects(0).timeout_connect(Duration::from_secs(3)).timeout(Duration::from_secs(5)).build()
 }
 
 fn read_json(r: Result<ureq::Response, ureq::Error>) -> Result<(u16, serde_json::Value), String> {

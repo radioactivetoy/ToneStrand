@@ -24,7 +24,7 @@ pub(super) fn dump_loaded_tool(rest: &[String]) {
 /// `--box-proxy <listen address:port> <box address[:port]> [folder for documents]`
 pub(super) fn box_proxy_tool(rest: &[String]) {
     let (Some(listen), Some(target)) = (rest.first(), rest.get(1)) else {
-        bad!("usage: --box-proxy <listen address:port, e.g. 0.0.0.0:8080> <box address[:port]> [folder for documents]");
+        bad!("usage: --box-proxy <listen address:port, e.g. 127.0.0.1:8080> <box address[:port]> [folder for documents]");
         return;
     };
     let target = if target.rsplit_once(':').is_some_and(|(_, p)| p.chars().all(|c| c.is_ascii_digit())) && !target.contains("::") {

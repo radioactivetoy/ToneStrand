@@ -6,7 +6,7 @@ impl App {
     /// Take the presets out of a device backup (.hxb) or setlist export (.hls) into the
     /// library: a folder named after the file, with a folder per setlist, one .hlx per preset.
     pub(super) fn import_backup(&mut self, file: &Path, into: &Path) -> Result<(usize, Vec<String>), String> {
-        let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+        let bytes = crate::files::read_capped(file, crate::backup::TOTAL_CEILING).map_err(|e| e.to_string())?;
         let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let (setlists, irs) = if ext == "hxb" {
             let c = crate::backup::read_hxb(&bytes)?;
@@ -120,7 +120,9 @@ impl App {
                         self.note(LogLevel::Bad, "Sending .hlx presets needs HX Edit's effect list (see Settings).");
                         continue;
                     };
-                    let json = std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| crate::hlx::parse_text(&t));
+                    let json = crate::files::read_to_string_capped(&p, crate::files::MAX_PRESET_FILE)
+                        .map_err(|e| e.to_string())
+                        .and_then(|t| crate::hlx::parse_text(&t));
                     let mut json = match json {
                         Ok(j) => j,
                         Err(e) => {
@@ -146,7 +148,10 @@ impl App {
                 }
                 library::Action::SendToPedal(p) => {
                     let Some(slot) = self.chosen else { continue };
-                    match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)) {
+                    match crate::files::read_capped(&p, crate::files::MAX_PRESET_FILE)
+                        .map_err(|e| e.to_string())
+                        .and_then(|b| DevicePreset::parse(&b))
+                    {
                         Ok(preset) => {
                             let doc = match preset.encode_checked() {
                                 Ok(d) => d,

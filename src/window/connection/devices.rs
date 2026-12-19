@@ -260,11 +260,11 @@ pub(super) enum Follow {
 
 /// Whether to follow `seen` (a box found on the network) to its new address. A paired box is sent its saved token, so it
 /// only moves by itself to an address the person agreed to; a box without a token, or one added by typing its address
-/// (no id), has nothing to leak.
+/// (no id), has nothing to leak. An answer without an id never moves a paired box by itself.
 pub(super) fn follow_decision(known: &BoxInfo, seen: &BoxInfo, paired: bool, trusted: &[String]) -> Follow {
     if known.host == seen.host {
         Follow::Ignore
-    } else if known.id.is_empty() || seen.id.is_empty() || !paired || trusted.contains(&seen.host) {
+    } else if known.id.is_empty() || !paired || trusted.contains(&seen.host) {
         Follow::Automatic
     } else {
         Follow::Ask
@@ -341,6 +341,7 @@ mod tests {
         assert_eq!(follow_decision(&known, &bx("abc", "192.168.1.9"), true, &["192.168.1.9".to_string()]), Follow::Automatic);
         // A box added by typing its address has no id: never asks.
         assert_eq!(follow_decision(&bx("", "192.168.1.5"), &bx("abc", "192.168.1.9"), true, &[]), Follow::Automatic);
-        assert_eq!(follow_decision(&known, &bx("", "192.168.1.9"), true, &[]), Follow::Automatic);
+        // A paired box is not followed to an answer that gives no id.
+        assert_eq!(follow_decision(&known, &bx("", "192.168.1.9"), true, &[]), Follow::Ask);
     }
 }

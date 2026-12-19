@@ -162,8 +162,10 @@ impl App {
     fn ask_restore_all(&mut self, st: &RestoreAllState) {
         let mut presets = Vec::new();
         for p in st.presets.iter().filter(|p| p.take) {
-            let doc =
-                std::fs::read(&p.path).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)).and_then(|d| d.encode_checked());
+            let doc = crate::files::read_capped(&p.path, crate::files::MAX_PRESET_FILE)
+                .map_err(|e| e.to_string())
+                .and_then(|b| DevicePreset::parse(&b))
+                .and_then(|d| d.encode_checked());
             match doc {
                 Ok(d) => presets.push((p.setlist as i64, p.slot as i64, p.name.clone(), d)),
                 Err(e) => return self.note(LogLevel::Bad, format!("{} can't be restored ({e}); nothing was written", p.path.display())),
@@ -176,7 +178,9 @@ impl App {
                 skipped += 1;
                 continue;
             }
-            let audio = std::fs::read(&i.path).map_err(|e| e.to_string()).and_then(|b| crate::irs::wav_to_audio(&b).map(|a| a.0));
+            let audio = crate::files::read_capped(&i.path, crate::irs::MAX_WAV)
+                .map_err(|e| e.to_string())
+                .and_then(|b| crate::irs::wav_to_audio(&b).map(|a| a.0));
             match audio {
                 // Checked again on what is about to be sent, not only on the file name's scan.
                 Ok(a) if crate::irs::is_nam_capture(&a) && !st.firmware_ok => skipped += 1,

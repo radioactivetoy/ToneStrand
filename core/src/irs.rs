@@ -25,7 +25,7 @@ fn u32le(b: &[u8], at: usize) -> u32 {
 }
 
 /// The largest WAV file read for an IR.
-const MAX_WAV: u64 = 64 * 1024 * 1024;
+pub const MAX_WAV: u64 = 64 * 1024 * 1024;
 
 /// A name the pedal can show: printable ASCII, at most 26 characters.
 pub fn clean_name(s: &str) -> String {
@@ -101,7 +101,12 @@ pub fn wav_to_audio(b: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
             *o = sample(i, 0) as f32;
         }
     } else {
-        let mono: Vec<f64> = (0..frames).map(|i| (0..channels as usize).map(|c| sample(i, c)).sum::<f64>() / channels as f64).collect();
+        // Only the stretch the 2,048 output samples can reach is mixed (a long recording would otherwise be copied
+        // into memory whole): the first 2,048 samples at 48 kHz, plus the resampler's reach at other rates.
+        let step = rate as f64 / RATE as f64;
+        let reach = (SAMPLES as f64 * step + 16.0 / (RATE as f64 / rate as f64).min(1.0)).ceil() as usize + 2;
+        let mono: Vec<f64> =
+            (0..frames.min(reach)).map(|i| (0..channels as usize).map(|c| sample(i, c)).sum::<f64>() / channels as f64).collect();
         if channels > 1 {
             notes.push(format!("{channels} channels mixed to mono"));
         }
@@ -280,6 +285,38 @@ mod tests {
         assert_eq!(audio.len(), 8192);
         assert!(notes.iter().any(|n| n.contains("mono")));
         assert!(notes.iter().any(|n| n.contains("resampled")));
+    }
+
+    #[test]
+    fn a_long_recording_gives_the_same_ir_as_the_part_that_matters() {
+        let wav = |frames: usize, rate: u32| {
+            let mut data = Vec::new();
+            for i in 0..frames {
+                let v = (((i as f64) * 0.05).sin() * 12000.0 + ((i * 7919) % 2000) as f64) as i16;
+                data.extend(v.to_le_bytes());
+            }
+            let mut w = Vec::new();
+            w.extend(b"RIFF");
+            w.extend((36 + data.len() as u32).to_le_bytes());
+            w.extend(b"WAVEfmt ");
+            w.extend(16u32.to_le_bytes());
+            w.extend(1u16.to_le_bytes());
+            w.extend(1u16.to_le_bytes());
+            w.extend(rate.to_le_bytes());
+            w.extend((rate * 2).to_le_bytes());
+            w.extend(2u16.to_le_bytes());
+            w.extend(16u16.to_le_bytes());
+            w.extend(b"data");
+            w.extend((data.len() as u32).to_le_bytes());
+            w.extend(&data);
+            w
+        };
+        for rate in [44_100u32, 96_000, 48_000] {
+            let (long, notes) = wav_to_audio(&wav(400_000, rate)).unwrap();
+            let (short, _) = wav_to_audio(&wav(12_000, rate)).unwrap();
+            assert_eq!(long, short, "{rate} Hz");
+            assert!(notes.iter().any(|n| n.contains("cut")));
+        }
     }
 
     #[test]

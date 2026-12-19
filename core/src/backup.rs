@@ -13,7 +13,8 @@ use serde_json::Value;
 
 const CEILING: u64 = 64 * 1024 * 1024;
 /// All the entries of one backup together, unpacked.
-const TOTAL_CEILING: u64 = 256 * 1024 * 1024;
+/// The most a backup file (.hxb, .hls) may be on disk, and may unpack to.
+pub const TOTAL_CEILING: u64 = 256 * 1024 * 1024;
 
 /// One preset taken out: its slot in the setlist, name and .hlx document.
 pub struct Preset {
