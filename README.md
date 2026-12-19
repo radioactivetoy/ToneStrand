@@ -53,6 +53,20 @@ The guitar input impedance and pad are settings of the preset and sit here.*
 *The library: presets kept on this computer, in folders you make, searchable by name, effect, snapshot name or
 tag (right-click a preset to tag it).*
 
+![The TONE3000 page: search, sort and filter chips on top, and NAM captures as picture cards with their gear, NAM and Lite pills, creator and age](docs/images/tone3000-grid.png)
+
+*TONE3000 captures (IRs > TONE3000): search NAM captures as picture cards or a list, sort and filter them, and see which of
+the ones you downloaded have a newer version. The picture shows made-up demo data.*
+
+![A capture's detail panel on the TONE3000 page: its pictures, creator, license, counts and models, with a Download button](docs/images/tone3000-detail.png)
+
+*Click a card for its details and models. A download goes to your IR and NAM library with its creator, license and TONE3000
+page beside it, and is checked for the NAM A2 Lite block.*
+
+![Settings, Libraries: the preset library, the IR and NAM library and the TONE3000 card showing that you are signed in](docs/images/settings-tone3000.png)
+
+*Settings > Libraries holds the library folders and the TONE3000 sign-in (the card in this picture).*
+
 The effect pictures and names come from Line 6; see "Third-party material" below.
 
 ## What it does
