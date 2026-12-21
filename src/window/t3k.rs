@@ -57,6 +57,8 @@ pub(super) struct T3k {
     /// The TONE3000 page is the one shown in the IRs area.
     pub(super) page_open: bool,
     loaded: bool,
+    /// The client ID as it was last committed, so a click in and out of the field is not an edit.
+    client_id_committed: String,
     tokens: Option<Tokens>,
     chan: Option<(Sender<Msg>, Receiver<Msg>)>,
     signing: Option<Signing>,
@@ -222,6 +224,7 @@ impl App {
         if !self.t3k.loaded {
             self.t3k.loaded = true;
             self.t3k.tokens = tone3000::store::load();
+            self.t3k.client_id_committed = self.settings.tone3000_client_id.clone();
         }
     }
 
@@ -562,7 +565,7 @@ impl App {
                     .hint_text("Leave empty to use ToneStrand's own")
                     .desired_width(f32::INFINITY),
             );
-            if r.lost_focus() && r.changed() || r.lost_focus() && !self.settings.tone3000_client_id.is_empty() {
+            if r.lost_focus() && self.settings.tone3000_client_id.trim() != self.t3k.client_id_committed {
                 changed = true;
             }
             if self.settings.tone3000_client_id.trim().starts_with("t3k_cs_") {
@@ -571,7 +574,7 @@ impl App {
                         "That is the secret key. Use the publishable client ID (t3k_pub_...), and keep the secret one to yourself.",
                     )
                     .small()
-                    .color(Color32::from_rgb(220, 90, 80)),
+                    .color(bad()),
                 );
             }
             ui.add_space(4.0);
@@ -598,6 +601,7 @@ impl App {
                 // A sign-in belongs to one client ID.
                 self.t3k_sign_out();
             }
+            self.t3k.client_id_committed = self.settings.tone3000_client_id.clone();
             self.settings.save();
         }
         if sign_out {
