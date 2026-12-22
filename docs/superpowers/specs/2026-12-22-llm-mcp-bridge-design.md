@@ -41,8 +41,13 @@ person approves each new client in the app. No network listener.
 `describe_effect`, `add_block`, `replace_block`, `set_param`, `set_bypass`, `create_draft`. Anything else is
 refused. Every call is validated against the catalog (model, parameter, range, unit block limits, DSP estimate).
 
+**Owner feedback (2026-12-22):** MCP is an optional feature the person turns on (off by default). Starting live
+editing needs the person's approval. Approving each change on the unit is a setting that can be on or off.
+OPEN (asked of the owner): whether that setting also covers saving to a slot and raises over the level cap. Until
+answered, those two always need a click, whatever the setting says.
+
 **Modes (Settings, off by default).**
-- Propose: every change is a diff card and applies on the person's click.
+- Propose (the "approve each change" setting on): every change is a diff card and applies on the person's click.
 - Live with limits: changes go to the edit buffer only; never saved to a slot without a click; a visible
   "LLM connected" bar with a kill switch and "Undo everything the LLM did" (restores a copy of the preset taken
   at session start; live presets have no undo today, so this is new).

@@ -14,6 +14,7 @@
 
 ## Global Constraints
 
+- MCP is optional: the whole feature is off until turned on. Starting live editing needs a click. "Approve each change" is a setting (on or off); saving to a slot and raises over the cap always need a click until the owner says otherwise (OPEN).
 - Mode setting is off by default; new `Settings` fields get a value in `impl Default for Settings` (AGENTS.md rule 7).
 - Pedal writes: backup first, `DevicePreset::encode_checked`, `files::write_atomic`, `SETTLE_FLASH` 750 ms, no stacked writes (AGENTS.md rule 1).
 - No raw protocol tools; no tool can read `tone3000.json` or any path outside the library and drafts folders.
@@ -140,7 +141,7 @@
 **Files:** Modify `src/window/settings.rs`, `core/src/boxes/settings.rs`, `docs/ARCHITECTURE.md`, `AGENTS.md`; create `docs/LLM_BRIDGE.md` with the hardware checklist.
 
 - [ ] Test: `old_settings_file_loads_with_llm_off`.
-- [ ] Add mode choice (Off, Propose, Live with limits, Offline), default Off; "LLM" card under Pedal or a new tab per the settings-page layout.
+- [ ] Add the on/off switch for the feature, the "Approve each change" setting and the mode choice (Off, Propose, Live with limits, Offline), default Off; "LLM" card under Pedal or a new tab per the settings-page layout.
 - [ ] Document the tools, caps (as unverified) and what was not tried on a pedal. Run fmt, clippy, tests; commit.
 
 ## Self-review
