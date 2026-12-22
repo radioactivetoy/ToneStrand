@@ -43,8 +43,8 @@ refused. Every call is validated against the catalog (model, parameter, range, u
 
 **Owner feedback (2026-12-22):** MCP is an optional feature the person turns on (off by default). Starting live
 editing needs the person's approval. Approving each change on the unit is a setting that can be on or off.
-OPEN (asked of the owner): whether that setting also covers saving to a slot and raises over the level cap. Until
-answered, those two always need a click, whatever the setting says.
+SETTLED (owner said yes): with that setting off, saving to a slot and raises over the level cap still always need a
+click.
 
 **Modes (Settings, off by default).**
 - Propose (the "approve each change" setting on): every change is a diff card and applies on the person's click.
@@ -55,8 +55,7 @@ answered, those two always need a click, whatever the setting says.
 
 **Limits in live mode.**
 - Raises to output level, amp master or volume, gain, effect mix and delay feedback above a cap need approval each
-  time. Lowering is free. OPEN FOR THE OWNER'S VIEW: the alternative is to clamp silently; approval is the
-  coordinator's pick, not yet the owner's.
+  time. Lowering is free. Settled by the owner: approval, never a silent clamp.
 - Change size and rate per step are capped; added blocks arrive at conservative level and mix.
 - Caps per unit come from catalog ranges; they must be checked on a real HX Stomp (not done).
 - Writing to a slot uses the existing path: backup first, `encode_checked`, `write_atomic`, settle delay.

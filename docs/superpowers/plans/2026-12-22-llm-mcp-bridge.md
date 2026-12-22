@@ -14,12 +14,12 @@
 
 ## Global Constraints
 
-- MCP is optional: the whole feature is off until turned on. Starting live editing needs a click. "Approve each change" is a setting (on or off); saving to a slot and raises over the cap always need a click until the owner says otherwise (OPEN).
+- MCP is optional: the whole feature is off until turned on. Starting live editing needs a click. "Approve each change" is a setting (on or off); saving to a slot and raises over the cap always need a click, whatever that setting says (settled by the owner).
 - Mode setting is off by default; new `Settings` fields get a value in `impl Default for Settings` (AGENTS.md rule 7).
 - Pedal writes: backup first, `DevicePreset::encode_checked`, `files::write_atomic`, `SETTLE_FLASH` 750 ms, no stacked writes (AGENTS.md rule 1).
 - No raw protocol tools; no tool can read `tone3000.json` or any path outside the library and drafts folders.
 - Live mode changes the edit buffer only; saving to a slot always needs the person's click.
-- Raise of level, master, volume, gain, mix or feedback above its cap needs approval each time (OPEN: the owner may prefer silent clamping). Lowering is free.
+- Raise of level, master, volume, gain, mix or feedback above its cap needs approval each time (settled by the owner; never a silent clamp). Lowering is free.
 - UI wording plain (rule 4); colours from `theme::` (rule 6); units via `snapshots::family_of_device` (rule 8).
 - `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` stay green.
 
@@ -113,7 +113,7 @@
 **Interfaces:**
 - Consumes: `validate`, `judge`. Produces: `struct Proposal { changes: Vec<Change>, diff: Vec<DiffLine> }`, apply through existing `Cmd`s; re-validated at apply time (Review Focus).
 
-- [ ] Tests (`App::bare` style): `proposal_applies_only_on_click`, `second_proposal_revalidated_after_first`, `replace_block_diff_lists_lost_assignments`.
+- [ ] Tests (`App::bare` style): `proposal_applies_only_on_click`, `slot_save_and_over_cap_raise_ask_even_when_approval_off`, `second_proposal_revalidated_after_first`, `replace_block_diff_lists_lost_assignments`.
 - [ ] Implement; run; screenshot the card with `--screenshot`; commit.
 
 ### Task 8: Live mode, undo and kill switch
@@ -146,4 +146,4 @@
 
 ## Self-review
 
-Spec coverage: connection (5, 6), tools (1), modes (7, 8, 9), limits (2), privacy and audit (4), examples (tests in 3, 7, 8, 9), settings (10). Gap: example-request tests as end-to-end scripts are not a task; add them as part of Task 7 and 8 acceptance. Hardware caps stay unverified until a pedal test.
+Spec coverage: connection (5, 6), tools (1), modes (7, 8, 9), limits (2), privacy and audit (4), examples (tests in 3, 7, 8, 9), settings (10). Added in the same pass: a test in Task 7 that with "Approve each change" off, a slot save and an over-cap raise still ask. Gap: example-request tests as end-to-end scripts are not a task; add them as part of Task 7 and 8 acceptance. Hardware caps stay unverified until a pedal test.
