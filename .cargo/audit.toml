@@ -1,0 +1,9 @@
+# Advisories we have looked at and accepted for now. Each needs a reason and an end condition.
+[advisories]
+ignore = [
+    # quick-xml 0.30 comes only through eframe -> accesskit_unix -> atspi -> zbus_xml (Linux screen-reader support).
+    # It parses the D-Bus introspection XML of the person's own session bus, not files or network data, so the
+    # memory and run-time problems are not reachable by anything outside the machine. Remove when eframe moves on.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]
