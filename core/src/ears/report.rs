@@ -31,6 +31,35 @@ pub struct BandLevel {
     pub relative_db: f64,
 }
 
+/// One point of the frequency curve: a third-octave band's centre and its level in dB.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CurvePoint {
+    pub hz: f64,
+    pub db: f64,
+}
+
+/// Third-octave centres from 100 Hz to 12.5 kHz (the standard ISO series).
+pub const THIRD_OCTAVES: [f64; 22] = [
+    100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0,
+    6300.0, 8000.0, 10000.0, 12500.0,
+];
+
+/// Power in each third-octave band of a spectrum from `power_spectrum`.
+pub(super) fn third_octave_powers(spec: &[f64], bin_hz: f64) -> Vec<f64> {
+    let edge = 2f64.powf(1.0 / 6.0);
+    THIRD_OCTAVES
+        .iter()
+        .map(|c| {
+            let (lo, hi) = (c / edge, c * edge);
+            spec.iter().enumerate().filter(|(k, _)| (*k as f64 * bin_hz) >= lo && (*k as f64 * bin_hz) < hi).map(|(_, p)| p).sum()
+        })
+        .collect()
+}
+
+pub(super) fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EarsReport {
     pub seconds: f64,
@@ -43,6 +72,8 @@ pub struct EarsReport {
     /// Where the "centre of gravity" of the sound sits, in Hz: higher means brighter.
     pub brightness_hz: f64,
     pub bands: Vec<BandLevel>,
+    /// The frequency curve in third-octave bands, in dB relative to the loudest band (0 at the top).
+    pub curve: Vec<CurvePoint>,
     pub clipping: bool,
     /// Plain-words notes about the recording itself ("very quiet", "clips").
     pub notes: Vec<String>,
@@ -83,7 +114,7 @@ pub fn analyse(samples: &[f32], sample_rate: u32) -> Result<EarsReport, EarsErro
     if peak < 1e-5 {
         return Err(EarsError::Silent);
     }
-    let size = 4096;
+    let size = 8192;
     let spec = power_spectrum(samples, size);
     let bin_hz = fs / size as f64;
     let power_in = |from: f64, to: f64| -> f64 {
@@ -108,6 +139,13 @@ pub fn analyse(samples: &[f32], sample_rate: u32) -> Result<EarsReport, EarsErro
             relative_db: if top > 0.0 { db(p / top) } else { f64::NEG_INFINITY },
         })
         .collect();
+    let third = third_octave_powers(&spec, bin_hz);
+    let third_top = third.iter().cloned().fold(0.0, f64::max);
+    let curve = THIRD_OCTAVES
+        .iter()
+        .zip(&third)
+        .map(|(&hz, &p)| CurvePoint { hz, db: if third_top > 0.0 { round1(db(p / third_top)) } else { -120.0 } })
+        .collect();
     let (num, den) = spec.iter().enumerate().skip(1).fold((0.0, 0.0), |(n, d), (k, p)| (n + k as f64 * bin_hz * p, d + p));
     let brightness_hz = if den > 0.0 { num / den } else { 0.0 };
     let peak_dbfs = 20.0 * peak.max(1e-10).log10();
@@ -121,7 +159,18 @@ pub fn analyse(samples: &[f32], sample_rate: u32) -> Result<EarsReport, EarsErro
     if peak_dbfs < -40.0 {
         notes.push("The recording is very quiet; the numbers may be unreliable.".into());
     }
-    Ok(EarsReport { seconds: samples.len() as f64 / fs, sample_rate, peak_dbfs, rms_dbfs, lufs, brightness_hz, bands, clipping, notes })
+    Ok(EarsReport {
+        seconds: round1(samples.len() as f64 / fs),
+        sample_rate,
+        peak_dbfs: round1(peak_dbfs),
+        rms_dbfs: round1(rms_dbfs),
+        lufs: lufs.map(round1),
+        brightness_hz: brightness_hz.round(),
+        bands,
+        curve,
+        clipping,
+        notes,
+    })
 }
 
 #[cfg(test)]

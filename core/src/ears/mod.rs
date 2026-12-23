@@ -8,5 +8,8 @@
 mod fft;
 mod loudness;
 mod report;
+pub mod response;
+pub mod session;
+pub mod signal;
 
-pub use report::{analyse, Band, EarsError, EarsReport, BANDS};
+pub use report::{analyse, Band, CurvePoint, EarsError, EarsReport, BANDS, THIRD_OCTAVES};
