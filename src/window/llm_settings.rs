@@ -1,6 +1,7 @@
 //! Settings > Assistant: switching the AI assistant (MCP) on, how it may work, and what it knows about your rig.
 
 use super::*;
+use tonestrand_core::llmbridge::settings::{Guitar, MAX_GUITARS};
 use tonestrand_core::llmbridge::{channel, Mode};
 
 const PLAYS_THROUGH: [&str; 6] = [
@@ -82,37 +83,45 @@ impl App {
                 changed |= ui.checkbox(&mut self.settings.llm.share_rig, "Tell the assistant about my rig").changed();
                 theme::help(ui, "The same preset sounds very different through headphones and through a guitar amp. Nothing here is shared unless this is on, and it goes only to the AI app you connected.");
             });
+            self.settings.llm.rig.tidy();
+            let share = self.settings.llm.share_rig;
             let rig = &mut self.settings.llm.rig;
-            ui.add_enabled_ui(self.settings.llm.share_rig, |ui| {
+            ui.add_enabled_ui(share, |ui| {
+                ui.label(RichText::new("Your guitars").color(muted()));
+                let mut remove = None;
+                for (i, g) in rig.guitars.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        changed |= ui.radio_value(&mut rig.current, i, "").on_hover_text("The guitar you are playing now").changed();
+                        changed |= ui.add(egui::TextEdit::singleline(&mut g.name).hint_text("Guitar, e.g. Stratocaster").desired_width(170.0)).changed();
+                        changed |= ui.add(egui::TextEdit::singleline(&mut g.pickups).hint_text("Pickups, e.g. single coils").desired_width(170.0)).changed();
+                        changed |= ui.add(egui::TextEdit::singleline(&mut g.tuning).hint_text("Tuning").desired_width(90.0)).changed();
+                        if ui.button("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    rig.guitars.remove(i);
+                    changed = true;
+                }
+                ui.horizontal(|ui| {
+                    if rig.guitars.len() < MAX_GUITARS && ui.button("Add a guitar").clicked() {
+                        rig.guitars.push(Guitar::default());
+                        changed = true;
+                    }
+                    theme::help(ui, "The selected guitar is the one you are playing now. The assistant builds sounds for it, and can say when another of your guitars would suit a song better. You can change it from the assistant strip while it works.");
+                });
+                ui.add_space(4.0);
                 egui::Grid::new("rig-grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                    ui.label("Guitar");
-                    changed |=
-                        ui.add(egui::TextEdit::singleline(&mut rig.guitar).hint_text("e.g. Stratocaster").desired_width(280.0)).changed();
-                    ui.end_row();
-                    ui.label("Pickups");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut rig.pickups).hint_text("e.g. single coils, or humbuckers").desired_width(280.0),
-                        )
-                        .changed();
-                    ui.end_row();
                     ui.label("Plays through");
-                    egui::ComboBox::from_id_salt("rig-through")
-                        .selected_text(if rig.plays_through.is_empty() { "Choose" } else { rig.plays_through.as_str() })
-                        .show_ui(ui, |ui| {
-                            for p in PLAYS_THROUGH {
-                                changed |= ui.selectable_value(&mut rig.plays_through, p.to_owned(), p).changed();
-                            }
-                        });
+                    egui::ComboBox::from_id_salt("rig-through").selected_text(if rig.plays_through.is_empty() { "Choose" } else { rig.plays_through.as_str() }).show_ui(ui, |ui| {
+                        for p in PLAYS_THROUGH {
+                            changed |= ui.selectable_value(&mut rig.plays_through, p.to_owned(), p).changed();
+                        }
+                    });
                     ui.end_row();
                     ui.label("Style and taste");
-                    changed |= ui
-                        .add(
-                            egui::TextEdit::singleline(&mut rig.style_and_taste)
-                                .hint_text("e.g. clean and bright, not too much gain")
-                                .desired_width(280.0),
-                        )
-                        .changed();
+                    changed |= ui.add(egui::TextEdit::singleline(&mut rig.style_and_taste).hint_text("e.g. clean and bright, not too much gain").desired_width(420.0)).changed();
                     ui.end_row();
                 });
             });

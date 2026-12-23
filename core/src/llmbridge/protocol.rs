@@ -129,7 +129,7 @@ ToneStrand edits presets for a Line 6 Helix-family pedal (HX Stomp and relatives
 1. Research the sound yourself first with your own web search: the artist's gear, the song or album, interviews, rig \
 rundowns, articles and forums. ToneStrand has no web access; it only knows the pedal's effects. Keep track of which \
 settings come from a source and which are your guesses, and pass them in 'sources' with an honest confidence.
-2. Call get_rig (the player's guitar, pickups and what the pedal plays through) and get_tone_guide (typical settings, \
+2. Call get_rig (the player's guitars, which one they are playing now, and what the pedal plays through; recommend another of their guitars when it suits a song better) and get_tone_guide (typical settings, \
 block order, fixes for 'muddy' or 'harsh'), then get_loaded_preset to see the current chain.
 3. Find effects with search_effects and describe_effect: real names, the gear each is modelled on, what it is for, each \
 knob's range. Use only effects and knobs these tools return; values are in the units describe_effect shows.
@@ -409,7 +409,7 @@ pub fn tool_schemas() -> Value {
         step[k] = v;
     }
     json!([
-        tool("get_rig", "The player's guitar, pickups, what the pedal plays through and taste, if they chose to share it. The same preset sounds very different through headphones and a guitar amp: read this before choosing amps, cabs and levels.", json!({}), &[]),
+        tool("get_rig", "The player's guitars (each with pickups and tuning), which one they are playing now, what the pedal plays through and their taste, if they chose to share it. You can recommend which of their guitars suits a song or sound. The same preset sounds very different through headphones and a guitar amp: read this before choosing amps, cabs and levels.", json!({}), &[]),
         tool("get_tone_guide", "Practical guidance: block order, typical settings by style, what to change for 'muddy', 'harsh', 'thin', 'more attack', ambient and math-rock textures, and level staging. Optional topic filters the sections.", json!({"topic": {"type": "string"}}), &[]),
         tool("get_loaded_preset", "The preset being edited (the pedal's loaded preset, or the draft in progress): each slot's number, effect, real gear it is modelled on, on/off, footswitch, and knob values with their ranges; snapshots; DSP use per path; the unit and its limits.", json!({}), &[]),
         tool("search_effects", "Search this unit's effects by name, real gear (e.g. 'Fender Deluxe'), category or what they do (e.g. 'ambient reverb', 'tube screamer').", json!({"query": {"type": "string"}, "category": {"type": "string", "description": "e.g. Reverb, Delay, Distortion, Amp, Cab, Dynamics, Modulation"}, "limit": {"type": "integer"}}), &[]),

@@ -480,6 +480,7 @@ impl App {
             }
         }
         let mut act = None;
+        let mut guitar_changed = false;
         egui::Window::new("assistant-strip").title_bar(false).resizable(false).anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -44.0]).show(
             ctx,
             |ui| {
@@ -505,6 +506,17 @@ impl App {
                             act = Some(1);
                         }
                     }
+                    if self.settings.llm.share_rig && self.settings.llm.rig.guitars.len() > 1 {
+                        let rig = &mut self.settings.llm.rig;
+                        let now = rig.guitars.get(rig.current).map(|g| g.name.clone()).unwrap_or_default();
+                        egui::ComboBox::from_id_salt("llm-guitar").selected_text(format!("Playing: {now}")).show_ui(ui, |ui| {
+                            for (i, g) in rig.guitars.iter().enumerate() {
+                                if ui.selectable_value(&mut rig.current, i, &g.name).changed() {
+                                    guitar_changed = true;
+                                }
+                            }
+                        });
+                    }
                     if self.llm.server.is_some() && ui.button("Stop").on_hover_text("Switch the assistant off now").clicked() {
                         act = Some(2);
                     }
@@ -524,6 +536,9 @@ impl App {
                 }
             },
         );
+        if guitar_changed {
+            self.settings.save();
+        }
         match act {
             Some(0) => self.llm_flip(),
             Some(1) => self.llm_undo_all(),
@@ -704,7 +719,7 @@ mod tests {
     #[test]
     fn the_rig_stays_private_until_shared() {
         let mut a = app();
-        a.settings.llm.rig.guitar = "Strat".into();
+        a.settings.llm.rig.guitars.push(tonestrand_core::llmbridge::settings::Guitar { name: "Strat".into(), ..Default::default() });
         let r = ask(&mut a, Call::GetRig);
         assert!(!r.text.contains("Strat"));
         a.settings.llm.share_rig = true;

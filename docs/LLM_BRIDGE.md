@@ -11,8 +11,10 @@ preset you are working on, and you stay in charge. It is **off until you switch 
    or **Edit live** (changes go to the pedal's loaded preset, its edit buffer; never saved to a slot).
 2. Copy the snippet into your AI app's MCP settings. It runs `tonestrand --mcp`, which passes calls to the open window
    over a local connection (this computer only).
-3. Optional: fill in **Your rig** (guitar, pickups, what you play through, taste) and tick "Tell the assistant about my
-   rig". The same preset sounds very different through headphones and a guitar amp.
+3. Optional: fill in **Your rig**: your guitars (name, pickups, tuning; mark the one you are playing now), what you play
+   through and your taste, and tick "Tell the assistant about my rig". The assistant builds for the guitar you are
+   playing and can say when another of your guitars would suit a song better. You can switch the guitar from the strip
+   while it works. The same preset sounds very different through headphones and a guitar amp.
 4. Ask: "add an ambient math-rock reverb", "make a David Gilmour Comfortably Numb preset", "add pick attack".
 
 The AI does its own research on the web (gear, songs, articles, forums). ToneStrand never goes online for it.
