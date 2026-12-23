@@ -15,6 +15,9 @@ pub fn summarize(call: &Call) -> String {
     match call {
         Call::GetLoadedPreset => "get_loaded_preset".into(),
         Call::GetRig => "get_rig".into(),
+        Call::ListSavedPresets => "list_saved_presets".into(),
+        Call::ReadSavedPreset { name } => format!("read_saved_preset \"{}\"", short(name)),
+        Call::RememberTaste { note } => format!("remember_taste \"{}\"", short(note)),
         Call::GetToneGuide { topic } => format!("get_tone_guide {}", topic.as_deref().map(short).unwrap_or_default()),
         Call::SearchEffects { query, .. } => format!("search_effects \"{}\"", short(query)),
         Call::DescribeEffect { model } => format!("describe_effect \"{}\"", short(model)),

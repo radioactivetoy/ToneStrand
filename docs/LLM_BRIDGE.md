@@ -91,3 +91,12 @@ One click writes ToneStrand's MCP entry into an installed AI app's own config fi
 | OpenAI Codex, and the ChatGPT desktop app | `~/.codex/config.toml` | `[mcp_servers.tonestrand]`. OpenAI's docs say the Codex CLI, IDE extension and ChatGPT desktop app share this file. Comments and other entries are kept. |
 
 The button is greyed out when the app's folder is not found. Other apps can use the copyable snippet below the buttons. Locations come from each vendor's documentation as of December 2026; they have moved before, so a button that finds nothing means "not found where the docs say", not "not installed".
+
+## Optional extras (off by default)
+
+Both are switches in Settings > Assistant.
+
+- **Read my saved presets.** `list_saved_presets` and `read_saved_preset` let the assistant learn from the player's own sounds ("a lead like my Pneuma one"). They read the pedal presets saved in the library and backups, return the same names and values as `get_loaded_preset`, never file paths, and change nothing. Switched off, they answer that the player has not allowed it.
+- **Remember my taste.** `remember_taste` keeps one short note (up to 200 characters, 20 notes, oldest dropped) in the player's settings, where each note can be edited or removed. `get_rig` returns the notes next time. The notes are the player's data and are described to the assistant as such.
+
+TONE3000 captures for the assistant are not part of this: see the notes in the pull request.

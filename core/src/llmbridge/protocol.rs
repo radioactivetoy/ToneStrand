@@ -89,6 +89,16 @@ pub enum Call {
         topic: Option<String>,
     },
     GetRig,
+    /// The names of the pedal presets saved in the library and backups (only when the person allowed it).
+    ListSavedPresets,
+    /// One saved preset, read only, in the same form as `get_loaded_preset`.
+    ReadSavedPreset {
+        name: String,
+    },
+    /// A short note about the person's taste, kept in their settings (only when they allowed it).
+    RememberTaste {
+        note: String,
+    },
     /// One whole change: all steps are checked together, shown as one card, and undone together.
     Edit {
         summary: String,
@@ -115,6 +125,9 @@ impl Call {
             Call::DescribeEffect { .. } => "describe_effect",
             Call::GetToneGuide { .. } => "get_tone_guide",
             Call::GetRig => "get_rig",
+            Call::ListSavedPresets => "list_saved_presets",
+            Call::ReadSavedPreset { .. } => "read_saved_preset",
+            Call::RememberTaste { .. } => "remember_taste",
             Call::Edit { .. } => "edit_preset",
             Call::CreateDraft { .. } => "create_draft",
         }
@@ -133,7 +146,7 @@ ToneStrand edits presets for a Line 6 Helix-family pedal (HX Stomp and relatives
 rundowns, articles and forums. ToneStrand has no web access; it only knows the pedal's effects. Keep track of which \
 settings come from a source and which are your guesses, and pass them in 'sources' with an honest confidence.
 2. Call get_rig (the player's guitars, which one they are playing now, and what the pedal plays through; recommend another of their guitars when it suits a song better) and get_tone_guide (typical settings, \
-block order, fixes for 'muddy' or 'harsh'), then get_loaded_preset to see the current chain.
+block order, fixes for 'muddy' or 'harsh'), then get_loaded_preset to see the current chain. get_rig also returns any taste notes the player allowed; when they clearly tell you a preference, keep it with remember_taste. To sound like their own presets, use list_saved_presets and read_saved_preset (read only; they may be switched off: then say so and ask).
 3. Find effects with search_effects and describe_effect: real names, the gear each is modelled on, what it is for, each \
 knob's range. Use only effects and knobs these tools return; values are in the units describe_effect shows.
 4. Make ONE complete change with edit_preset (all steps are checked together, shown as one card, and undone with one \
@@ -303,6 +316,9 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
     Ok(match name {
         "get_loaded_preset" => Call::GetLoadedPreset,
         "get_rig" => Call::GetRig,
+        "list_saved_presets" => Call::ListSavedPresets,
+        "read_saved_preset" => Call::ReadSavedPreset { name: text(&need_s(args, "name")?, 100) },
+        "remember_taste" => Call::RememberTaste { note: text(&need_s(args, "note")?, 200) },
         "get_tone_guide" => Call::GetToneGuide { topic: s(args, "topic") },
         "search_effects" => Call::SearchEffects {
             query: s(args, "query").unwrap_or_default(),
@@ -418,6 +434,9 @@ pub fn tool_schemas() -> Value {
         step[k] = v;
     }
     json!([
+        tool("list_saved_presets", "The names of the pedal presets the player has saved (library and backups), so you can learn from their own sounds, e.g. for 'a lead like my Pneuma one'. Works only if the player allowed it in Settings > Assistant. Read only.", json!({}), &[]),
+        tool("read_saved_preset", "Read one saved preset (name from list_saved_presets): its effects, knob values and snapshots, in the same form as get_loaded_preset. Read only; nothing is changed. Works only if the player allowed it.", json!({"name": {"type": "string"}}), &["name"]),
+        tool("remember_taste", "Keep one short note about what the player likes or dislikes ('finds Plexi sounds too harsh', 'loves the Plate reverb at low mix'), only when they clearly said so. It is saved in their settings, where they can edit it, and returned by get_rig next time. Works only if the player allowed it.", json!({"note": {"type": "string", "description": "Up to 200 characters."}}), &["note"]),
         tool("get_rig", "The player's guitars (each with pickups and tuning), which one they are playing now, what the pedal plays through and their taste, if they chose to share it. You can recommend which of their guitars suits a song or sound. The same preset sounds very different through headphones and a guitar amp: read this before choosing amps, cabs and levels.", json!({}), &[]),
         tool("get_tone_guide", "Practical guidance: block order, typical settings by style, what to change for 'muddy', 'harsh', 'thin', 'more attack', ambient and math-rock textures, and level staging. Optional topic filters the sections.", json!({"topic": {"type": "string"}}), &[]),
         tool("get_loaded_preset", "The preset being edited (the pedal's loaded preset, or the draft in progress): each slot's number, effect, real gear it is modelled on, on/off, footswitch, and knob values with their ranges; snapshots; DSP use per path; the unit and its limits.", json!({}), &[]),
@@ -448,7 +467,7 @@ mod tests {
     fn every_listed_tool_is_known_to_the_parser() {
         let list = tool_schemas();
         let names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 12);
+        assert_eq!(names.len(), 15);
         for n in names {
             // Missing arguments are a Bad, never NotAllowed.
             assert!(!matches!(parse_call(n, &json!({})), Err(ProtocolError::NotAllowed(_))), "{n}");

@@ -129,6 +129,15 @@ impl App {
         let Request { call, reply } = r;
         let answer = match &call {
             Call::GetRig => Some(Reply::ok(self.settings.llm.rig_json().to_string())),
+            Call::RememberTaste { note } => Some(match self.settings.llm.add_taste(note) {
+                Ok(n) => {
+                    self.settings.save();
+                    Reply::ok(json!({"saved": true, "notes_kept": n, "next": "Saved in the player's settings, where they can edit or remove it."}).to_string())
+                }
+                Err(e) => Reply::err(e),
+            }),
+            Call::ListSavedPresets => Some(self.llm_list_saved()),
+            Call::ReadSavedPreset { name } => Some(self.llm_read_saved(name)),
             Call::GetToneGuide { topic } => Some(Reply::ok(knowledge::tone_guide(topic.as_deref()))),
             Call::SearchEffects { query, category, limit } => {
                 Some(self.llm_with_catalog(|cat, unit| Ok(knowledge::search(cat, unit, query, category.as_deref(), *limit).to_string())))
@@ -182,6 +191,69 @@ impl App {
                 })
             }
         }
+    }
+
+    /// The saved pedal presets the assistant may read: (name, file). Backups first (newest first), then the library.
+    fn llm_saved_files(&self) -> Vec<(String, PathBuf)> {
+        let mut out: Vec<(String, PathBuf)> = Vec::new();
+        let mut add = |name: String, path: PathBuf| {
+            if !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                out.push((name, path));
+            }
+        };
+        for d in self.backup_dirs() {
+            for b in backups::scan_backups(&d) {
+                add(b.name.clone(), b.path);
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir(&self.library_dir) {
+            for p in rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset"))) {
+                let name = crate::files::read_name_sidecar(&p).or_else(|| p.file_stem().map(|s| s.to_string_lossy().into_owned()));
+                if let Some(n) = name {
+                    add(n, p);
+                }
+            }
+        }
+        out.truncate(200);
+        out
+    }
+
+    fn llm_saved_allowed(&self) -> Result<(), Reply> {
+        if self.settings.llm.read_saved {
+            Ok(())
+        } else {
+            Err(Reply::err("the player has not allowed reading their saved presets (Settings > Assistant). Ask them to switch it on, or describe the sound you want."))
+        }
+    }
+
+    fn llm_list_saved(&self) -> Reply {
+        if let Err(r) = self.llm_saved_allowed() {
+            return r;
+        }
+        let names: Vec<String> = self.llm_saved_files().into_iter().map(|(n, _)| n).collect();
+        Reply::ok(json!({"saved_presets": names, "next": "Read one with read_saved_preset. They are read only."}).to_string())
+    }
+
+    fn llm_read_saved(&self, name: &str) -> Reply {
+        if let Err(r) = self.llm_saved_allowed() {
+            return r;
+        }
+        let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        let files = self.llm_saved_files();
+        let want = name.to_ascii_lowercase();
+        let found = files.iter().find(|(n, _)| n.to_ascii_lowercase() == want).or_else(|| {
+            let hits: Vec<_> = files.iter().filter(|(n, _)| n.to_ascii_lowercase().contains(&want)).collect();
+            (hits.len() == 1).then(|| hits[0])
+        });
+        let Some((n, path)) = found else {
+            return Reply::err("no saved preset by that name (or several match): use a name from list_saved_presets");
+        };
+        let preset = match crate::files::read_capped(path, 4 << 20).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)) {
+            Ok(p) => p,
+            Err(_) => return Reply::err("that saved preset could not be read"),
+        };
+        let ctx = Ctx { cat, unit: preset.unit_for(self.unit, false), live: false };
+        Reply::ok(engine::preset_json(&preset, &ctx, n, false).to_string())
     }
 
     fn llm_read_preset(&self) -> Reply {
@@ -814,6 +886,40 @@ mod tests {
         assert_eq!(a.docs.len(), 1);
         assert_eq!(std::fs::read(&file).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_presets_are_read_only_and_only_when_allowed() {
+        let mut a = app_with_preset();
+        let dir = std::env::temp_dir().join(format!("ts-llm-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Pneuma Lead.hxpreset");
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { unreachable!() };
+        std::fs::write(&file, preset.encode()).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        a.library_dir = dir.clone();
+        assert!(ask(&mut a, Call::ListSavedPresets).is_error, "off by default");
+        assert!(ask(&mut a, Call::ReadSavedPreset { name: "Pneuma".into() }).is_error);
+        a.settings.llm.read_saved = true;
+        let list = ask(&mut a, Call::ListSavedPresets);
+        assert!(list.text.contains("Pneuma Lead") && !list.text.contains(&dir.display().to_string()), "{}", list.text);
+        let r = ask(&mut a, Call::ReadSavedPreset { name: "pneuma".into() });
+        assert!(!r.is_error && r.text.contains("Test Amp") && !r.text.contains(&dir.display().to_string()), "{r:?}");
+        assert!(ask(&mut a, Call::ReadSavedPreset { name: "nothing".into() }).is_error);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert_eq!(a.docs.len(), 1, "reading opens no tab");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn taste_notes_are_kept_only_when_allowed_and_come_back_in_get_rig() {
+        let mut a = app();
+        assert!(ask(&mut a, Call::RememberTaste { note: "too dark".into() }).is_error);
+        assert!(a.settings.llm.taste_notes.is_empty());
+        a.settings.llm.remember_taste = true;
+        assert!(!ask(&mut a, Call::RememberTaste { note: "too dark".into() }).is_error);
+        assert_eq!(a.settings.llm.taste_notes, vec!["too dark".to_owned()]);
+        assert!(ask(&mut a, Call::GetRig).text.contains("too dark"));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 ### Added
 
 - **AI assistant (MCP).** An AI app such as Claude can look up effects (real gear, descriptions, knobs and ranges), build whole presets and edit the preset you are working on, through `tonestrand --mcp` and the open window. Off until switched on in Settings > Assistant. Changes go to a draft copy or, if you choose, live to the pedal's edit buffer; it can never save to a slot. Raising a level, gain, mix or feedback past a safe limit always asks you; "Ask me before each change" is on by default; every edit can be flipped between before and after, undone, or stopped. See docs/LLM_BRIDGE.md. Your rig can list several guitars (pickups, tuning) with the one you are playing now, so it can build for it or recommend another. Not tried on a pedal yet.
+- **Assistant extras, both off until you switch them on.** It can read your saved presets (read only, to learn from your own sounds) and keep short, editable notes about your taste.
 
 ## 1.0.1 - 2026-12-23
 

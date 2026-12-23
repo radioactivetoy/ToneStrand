@@ -55,6 +55,36 @@ impl App {
         });
         ui.add_space(10.0);
         theme::card(ui, |ui| {
+            theme::section(ui, "Optional extras (off until you switch them on)");
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.read_saved, "Let the assistant read my saved presets").changed();
+                theme::help(ui, "So you can ask for \"a lead like my Pneuma one\". It sees the effects, settings and snapshots of presets saved in your library and backups. It cannot change or delete them, and file locations are not shared.");
+            });
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.remember_taste, "Let the assistant remember my taste").changed();
+                theme::help(ui, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
+            });
+            if self.settings.llm.remember_taste || !self.settings.llm.taste_notes.is_empty() {
+                let mut remove = None;
+                for (i, n) in self.settings.llm.taste_notes.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        changed |= ui.add(egui::TextEdit::singleline(n).desired_width(480.0)).changed();
+                        if ui.button("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    self.settings.llm.taste_notes.remove(i);
+                    changed = true;
+                }
+                if self.settings.llm.taste_notes.is_empty() {
+                    ui.label(RichText::new("No notes yet.").small().color(muted()));
+                }
+            }
+        });
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
             theme::section(ui, "Connect your AI app");
             ui.label("Add ToneStrand to an AI app that is installed on this computer. Only the app's list of MCP servers changes: your other entries stay, and the old file is copied beside it first. Restart the app afterwards.");
             let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tonestrand".into());
