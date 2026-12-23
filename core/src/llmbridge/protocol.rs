@@ -76,13 +76,31 @@ pub struct Source {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     GetLoadedPreset,
-    SearchEffects { query: String, category: Option<String>, limit: usize },
-    DescribeEffect { model: String },
-    GetToneGuide { topic: Option<String> },
+    SearchEffects {
+        query: String,
+        category: Option<String>,
+        limit: usize,
+    },
+    DescribeEffect {
+        model: String,
+    },
+    GetToneGuide {
+        topic: Option<String>,
+    },
     GetRig,
     /// One whole change: all steps are checked together, shown as one card, and undone together.
-    Edit { summary: String, ops: Vec<Op>, sources: Vec<Source> },
-    CreateDraft { name: String, summary: String, blocks: Vec<BlockSpec>, snapshot_names: Vec<String>, sources: Vec<Source> },
+    Edit {
+        summary: String,
+        ops: Vec<Op>,
+        sources: Vec<Source>,
+    },
+    CreateDraft {
+        name: String,
+        summary: String,
+        blocks: Vec<BlockSpec>,
+        snapshot_names: Vec<String>,
+        sources: Vec<Source>,
+    },
 }
 
 impl Call {
@@ -170,12 +188,20 @@ fn spec(v: &Value) -> Result<BlockSpec, ProtocolError> {
     if let Some(list) = v.get("snapshot_params") {
         let list = list.as_array().ok_or_else(|| ProtocolError::Bad("'snapshot_params' must be a list".into()))?;
         for item in list {
-            snapshot_params.push((need_uint(item, "snapshot", "snapshot number from 1")?, need_s(item, "param")?, need_number(item, "value")?));
+            snapshot_params.push((
+                need_uint(item, "snapshot", "snapshot number from 1")?,
+                need_s(item, "param")?,
+                need_number(item, "value")?,
+            ));
         }
     }
     let snapshot_on = match v.get("snapshot_on") {
         None | Some(Value::Null) => None,
-        Some(Value::Array(a)) => Some(a.iter().map(|x| x.as_bool().ok_or_else(|| ProtocolError::Bad("'snapshot_on' is a list of true/false".into()))).collect::<Result<Vec<_>, _>>()?),
+        Some(Value::Array(a)) => Some(
+            a.iter()
+                .map(|x| x.as_bool().ok_or_else(|| ProtocolError::Bad("'snapshot_on' is a list of true/false".into())))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         Some(_) => return Err(ProtocolError::Bad("'snapshot_on' is a list of true/false, one per snapshot".into())),
     };
     Ok(BlockSpec {
@@ -196,15 +222,29 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
         "add" => Op::Add { spec: spec(v)?, slot: uint(v, "slot") },
         "replace" => Op::Replace { slot: slot()?, spec: spec(v)? },
         "remove" => Op::Remove { slot: slot()? },
-        "set" => Op::Set { slot: slot()?, param: need_s(v, "param")?, value: need_number(v, "value")?, cab: v.get("cab").and_then(Value::as_bool).unwrap_or(false) },
-        "bypass" => Op::Bypass { slot: slot()?, enabled: v.get("enabled").and_then(Value::as_bool).ok_or_else(|| ProtocolError::Bad("'enabled' (true or false) is required".into()))? },
+        "set" => Op::Set {
+            slot: slot()?,
+            param: need_s(v, "param")?,
+            value: need_number(v, "value")?,
+            cab: v.get("cab").and_then(Value::as_bool).unwrap_or(false),
+        },
+        "bypass" => Op::Bypass {
+            slot: slot()?,
+            enabled: v
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| ProtocolError::Bad("'enabled' (true or false) is required".into()))?,
+        },
         "move" => Op::Move { slot: slot()?, to: need_uint(v, "to", "the slot to swap with")? },
         "footswitch" => Op::Footswitch { slot: slot()?, fs: uint(v, "footswitch") },
         "rename_snapshot" => Op::RenameSnapshot { snapshot: need_uint(v, "snapshot", "from 1")?, name: need_s(v, "name")? },
         "snapshot_on" => Op::SnapshotOn {
             snapshot: need_uint(v, "snapshot", "from 1")?,
             slot: slot()?,
-            enabled: v.get("enabled").and_then(Value::as_bool).ok_or_else(|| ProtocolError::Bad("'enabled' (true or false) is required".into()))?,
+            enabled: v
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| ProtocolError::Bad("'enabled' (true or false) is required".into()))?,
         },
         "snapshot_set" => Op::SnapshotSet {
             snapshot: need_uint(v, "snapshot", "from 1")?,
@@ -213,7 +253,11 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
             value: need_number(v, "value")?,
             cab: v.get("cab").and_then(Value::as_bool).unwrap_or(false),
         },
-        other => return Err(ProtocolError::Bad(format!("unknown op '{other}'; use add, replace, remove, set, bypass, move, footswitch, rename_snapshot, snapshot_on or snapshot_set"))),
+        other => {
+            return Err(ProtocolError::Bad(format!(
+            "unknown op '{other}'; use add, replace, remove, set, bypass, move, footswitch, rename_snapshot, snapshot_on or snapshot_set"
+        )))
+        }
     })
 }
 
@@ -229,8 +273,15 @@ fn sources(v: &Value) -> Result<Vec<Source>, ProtocolError> {
                 _ => Confidence::Low,
             };
             // A link is kept only as plain text, and only if it looks like one.
-            let url = s(x, "url").filter(|u| (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(char::is_whitespace)).map(|u| text(&u, 200));
-            Ok(Source { claim: text(&need_s(x, "claim")?, 160), kind: text(&s(x, "kind").unwrap_or_else(|| "guess".into()), 24), url, confidence })
+            let url = s(x, "url")
+                .filter(|u| (u.starts_with("https://") || u.starts_with("http://")) && !u.contains(char::is_whitespace))
+                .map(|u| text(&u, 200));
+            Ok(Source {
+                claim: text(&need_s(x, "claim")?, 160),
+                kind: text(&s(x, "kind").unwrap_or_else(|| "guess".into()), 24),
+                url,
+                confidence,
+            })
         })
         .collect()
 }
@@ -275,7 +326,10 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
         }),
         "set_bypass" => single(Op::Bypass {
             slot: need_uint(args, "slot", "slot number")?,
-            enabled: args.get("enabled").and_then(Value::as_bool).ok_or_else(|| ProtocolError::Bad("'enabled' (true or false) is required".into()))?,
+            enabled: args
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| ProtocolError::Bad("'enabled' (true or false) is required".into()))?,
         }),
         "create_draft" => {
             let blocks = args
@@ -293,7 +347,13 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
                 .and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(|n| text(n, 10)).collect())
                 .unwrap_or_default();
-            Call::CreateDraft { name: text(&need_s(args, "name")?, 16), summary: summary(), blocks, snapshot_names, sources: sources(args)? }
+            Call::CreateDraft {
+                name: text(&need_s(args, "name")?, 16),
+                summary: summary(),
+                blocks,
+                snapshot_names,
+                sources: sources(args)?,
+            }
         }
         other => return Err(ProtocolError::NotAllowed(other.to_owned())),
     })
@@ -336,7 +396,16 @@ pub fn tool_schemas() -> Value {
     let mut step = block_props();
     step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "snapshot_on", "snapshot_set"],
         "description": "add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to (swaps two slots on a path). footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
-    for (k, v) in [("slot", json!({"type": "integer"})), ("to", json!({"type": "integer"})), ("param", json!({"type": "string"})), ("value", json!({"type": ["number", "boolean"]})), ("cab", json!({"type": "boolean"})), ("enabled", json!({"type": "boolean"})), ("snapshot", json!({"type": "integer", "description": "From 1."})), ("name", json!({"type": "string"}))] {
+    for (k, v) in [
+        ("slot", json!({"type": "integer"})),
+        ("to", json!({"type": "integer"})),
+        ("param", json!({"type": "string"})),
+        ("value", json!({"type": ["number", "boolean"]})),
+        ("cab", json!({"type": "boolean"})),
+        ("enabled", json!({"type": "boolean"})),
+        ("snapshot", json!({"type": "integer", "description": "From 1."})),
+        ("name", json!({"type": "string"})),
+    ] {
         step[k] = v;
     }
     json!([

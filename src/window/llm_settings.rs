@@ -1,0 +1,138 @@
+//! Settings > Assistant: switching the AI assistant (MCP) on, how it may work, and what it knows about your rig.
+
+use super::*;
+use tonestrand_core::llmbridge::{channel, Mode};
+
+const PLAYS_THROUGH: [&str; 6] = [
+    "Headphones",
+    "Studio monitors",
+    "FRFR or PA speaker",
+    "Guitar amp, power amp in",
+    "Guitar amp, front input",
+    "Audio interface to a computer",
+];
+
+impl App {
+    pub(super) fn assistant_settings(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+        theme::card(ui, |ui| {
+            theme::section(ui, "AI assistant");
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.enabled, "Let an AI assistant work with ToneStrand").changed();
+                theme::help(
+                    ui,
+                    "Turns on a local connection (this computer only) that an AI app such as Claude can use through MCP to look up effects, build presets and change the preset you are editing. It is off until you switch it on, and you can stop it any time.",
+                );
+            });
+            if let Some(e) = &self.llm.error {
+                ui.label(RichText::new(format!("Could not start: {e}")).color(bad()));
+            } else if self.llm.server.is_some() {
+                ui.label(RichText::new("On. Waiting for your AI app to connect.").color(good()));
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new("How it works").color(muted()));
+            ui.radio_value(
+                &mut self.settings.llm.mode,
+                Mode::Drafts,
+                "Make drafts: changes go to a copy in a new tab and never to the pedal",
+            );
+            ui.radio_value(
+                &mut self.settings.llm.mode,
+                Mode::Live,
+                "Edit live: changes go to the preset loaded on the pedal (not saved to a slot)",
+            );
+            changed |= ui.ctx().input(|i| i.pointer.any_released()) && self.settings.llm.enabled;
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.approve_each, "Ask me before each change").changed();
+                theme::help(
+                    ui,
+                    "With this on, every change shows what it will do and waits for your click. With it off, small changes apply at once, and you can still undo or flip between before and after. Saving to a slot, and raising a level, gain, mix or feedback past a safe limit, always ask.",
+                );
+            });
+            ui.label(RichText::new("Saving to a pedal slot, and loud changes, always ask you.").small().color(muted()));
+        });
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            theme::section(ui, "Connect your AI app");
+            let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tonestrand".into());
+            ui.label("In your AI app's MCP settings, add a server that runs this program with --mcp:");
+            let snippet =
+                serde_json::to_string_pretty(&serde_json::json!({"mcpServers": {"tonestrand": {"command": exe, "args": ["--mcp"]}}}))
+                    .unwrap_or_default();
+            ui.add(
+                egui::TextEdit::multiline(&mut snippet.as_str())
+                    .desired_rows(7)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace),
+            );
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text(snippet);
+            }
+            ui.label(
+                RichText::new("The AI looks up gear, songs and articles with its own web search; ToneStrand never goes online for it.")
+                    .small()
+                    .color(muted()),
+            );
+        });
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            theme::section(ui, "Your rig");
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.share_rig, "Tell the assistant about my rig").changed();
+                theme::help(ui, "The same preset sounds very different through headphones and through a guitar amp. Nothing here is shared unless this is on, and it goes only to the AI app you connected.");
+            });
+            let rig = &mut self.settings.llm.rig;
+            ui.add_enabled_ui(self.settings.llm.share_rig, |ui| {
+                egui::Grid::new("rig-grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.label("Guitar");
+                    changed |=
+                        ui.add(egui::TextEdit::singleline(&mut rig.guitar).hint_text("e.g. Stratocaster").desired_width(280.0)).changed();
+                    ui.end_row();
+                    ui.label("Pickups");
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut rig.pickups).hint_text("e.g. single coils, or humbuckers").desired_width(280.0),
+                        )
+                        .changed();
+                    ui.end_row();
+                    ui.label("Plays through");
+                    egui::ComboBox::from_id_salt("rig-through")
+                        .selected_text(if rig.plays_through.is_empty() { "Choose" } else { rig.plays_through.as_str() })
+                        .show_ui(ui, |ui| {
+                            for p in PLAYS_THROUGH {
+                                changed |= ui.selectable_value(&mut rig.plays_through, p.to_owned(), p).changed();
+                            }
+                        });
+                    ui.end_row();
+                    ui.label("Style and taste");
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut rig.style_and_taste)
+                                .hint_text("e.g. clean and bright, not too much gain")
+                                .desired_width(280.0),
+                        )
+                        .changed();
+                    ui.end_row();
+                });
+            });
+        });
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            theme::section(ui, "What it did");
+            let lines: Vec<String> = self.llm_audit_lines();
+            if lines.is_empty() {
+                ui.label(RichText::new("Nothing yet.").color(muted()));
+            }
+            for l in lines.iter().rev().take(12) {
+                ui.label(RichText::new(l).small().monospace());
+            }
+            if let Some(d) = channel::config_dir() {
+                ui.label(RichText::new(format!("The full log: {}", d.join("assistant-log.txt").display())).small().color(muted()));
+            }
+        });
+        if changed {
+            self.settings.save();
+        }
+    }
+}

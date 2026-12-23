@@ -97,7 +97,8 @@ pub fn offered(cat: &Catalog, unit: i64) -> Vec<Offered> {
 /// `want_cab`: only cabs; `want_amp`: not cabs. Amp+Cab entries resolve to the amp.
 pub fn resolve_model(cat: &Catalog, unit: i64, name: &str, cabs: bool) -> Result<i64, String> {
     let want = name.trim().to_lowercase();
-    let list: Vec<Offered> = offered(cat, unit).into_iter().filter(|o| (o.category.contains("Cab") && !o.category.contains("Amp")) == cabs).collect();
+    let list: Vec<Offered> =
+        offered(cat, unit).into_iter().filter(|o| (o.category.contains("Cab") && !o.category.contains("Amp")) == cabs).collect();
     let symbol_hit = cat.number_of_symbol(name.trim()).filter(|n| list.iter().any(|o| o.number == *n));
     if let Some(n) = symbol_hit {
         return Ok(n);
@@ -110,7 +111,10 @@ pub fn resolve_model(cat: &Catalog, unit: i64, name: &str, cabs: bool) -> Result
     part.dedup_by_key(|o| o.number);
     match part.len() {
         1 => Ok(part[0].number),
-        0 => Err(format!("no {} named '{name}' on this unit; use search_effects to find the exact name", if cabs { "cab" } else { "effect" })),
+        0 => Err(format!(
+            "no {} named '{name}' on this unit; use search_effects to find the exact name",
+            if cabs { "cab" } else { "effect" }
+        )),
         _ => {
             let names: Vec<String> = part.iter().take(8).map(|o| o.name.clone()).collect();
             Err(format!("'{name}' matches several effects ({}); use the exact name", names.join(", ")))
@@ -135,12 +139,24 @@ pub fn search(cat: &Catalog, unit: i64, query: &str, category: Option<&str>, lim
         let info = info_for(sym);
         let real = realnames::real(&o.name).unwrap_or_default();
         let name_part = format!("{} {} {}", o.name, real, o.category).to_lowercase();
-        let deep = format!("{} {} {} {}", name_part, o.sub, info.based_on.clone().unwrap_or_default(), info.description.clone().unwrap_or_default()).to_lowercase();
-        if !words.iter().all(|w| deep.contains(w.as_str())) {
+        let deep = format!(
+            "{} {} {} {}",
+            name_part,
+            o.sub,
+            info.based_on.clone().unwrap_or_default(),
+            info.description.clone().unwrap_or_default()
+        )
+        .to_lowercase();
+        // A word in the name, real gear or category counts most, one in the description counts too. An effect needs at
+        // least one word, and those with more rank first (so "ambient reverb" finds reverbs).
+        let in_name = words.iter().filter(|w| name_part.contains(w.as_str())).count() as i32;
+        let in_text = words.iter().filter(|w| deep.contains(w.as_str())).count() as i32;
+        if !words.is_empty() && in_text == 0 {
             continue;
         }
-        let score = words.iter().filter(|w| name_part.contains(w.as_str())).count() as i32 * 2 + i32::from(words.is_empty());
-        let mut e = json!({"name": o.name, "category": o.category, "sub_group": o.sub, "dsp_percent_of_a_path": dsp_percent(cat, o.number)});
+        let score = in_name * 3 + in_text * 2 + i32::from(words.is_empty());
+        let mut e =
+            json!({"name": o.name, "category": o.category, "sub_group": o.sub, "dsp_percent_of_a_path": dsp_percent(cat, o.number)});
         if !real.is_empty() {
             e["real_gear"] = json!(real);
         }
@@ -227,6 +243,15 @@ mod tests {
         assert!(r["total_matches"].as_u64().unwrap() >= 1);
         let r = search(&c, 2162694, "", Some("amp"), 10);
         assert_eq!(r["matches"][0]["name"], "Test Amp");
+    }
+
+    #[test]
+    fn a_search_with_a_word_nothing_has_still_finds_the_rest() {
+        let c = cat();
+        let r = search(&c, 2162694, "ambient amp", None, 10);
+        assert_eq!(r["matches"][0]["name"], "Test Amp");
+        let none = search(&c, 2162694, "zzzz", None, 10);
+        assert_eq!(none["total_matches"], 0);
     }
 
     #[test]

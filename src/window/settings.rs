@@ -12,17 +12,19 @@ pub(super) enum SettingsTab {
     Libraries,
     Pedal,
     Effects,
+    Assistant,
     About,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 7] = [
+    const ALL: [SettingsTab; 8] = [
         SettingsTab::General,
         SettingsTab::Display,
         SettingsTab::Editor,
         SettingsTab::Libraries,
         SettingsTab::Pedal,
         SettingsTab::Effects,
+        SettingsTab::Assistant,
         SettingsTab::About,
     ];
 
@@ -34,6 +36,7 @@ impl SettingsTab {
             SettingsTab::Libraries => "Libraries",
             SettingsTab::Pedal => "Pedal",
             SettingsTab::Effects => "Effects",
+            SettingsTab::Assistant => "Assistant",
             SettingsTab::About => "About",
         }
     }
@@ -86,6 +89,7 @@ impl App {
                     SettingsTab::Libraries => self.library_settings(ui),
                     SettingsTab::Pedal => self.pedal_settings(ui),
                     SettingsTab::Effects => self.effect_settings(ui),
+                    SettingsTab::Assistant => self.assistant_settings(ui),
                     SettingsTab::About => self.about_settings(ui),
                 }
             });

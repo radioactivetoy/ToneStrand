@@ -9,10 +9,12 @@
 //! - every call is written to an audit log (`audit`).
 
 pub mod audit;
+pub mod channel;
 pub mod engine;
 pub mod knowledge;
 pub mod limits;
 pub mod protocol;
+pub mod settings;
 
 /// How the person lets the LLM work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]

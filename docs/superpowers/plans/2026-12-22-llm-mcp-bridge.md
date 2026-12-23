@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status:** DRAFT. Written before the owner approved the design; revise if the design changes.
+**Status:** built; the plan was extended during the build with whole edits, snapshots and footswitches, a rig profile, before/after flipping, a tone guide and sources (see docs/LLM_BRIDGE.md for what shipped).
 
 **Goal:** Let an LLM, through MCP, create and edit presets in the running app, with live edits behind guardrails and nothing saved to a slot without the person's click.
 

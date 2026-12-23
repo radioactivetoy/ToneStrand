@@ -166,7 +166,11 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             if ctx.live {
                 cmds.push(Cmd::SetParam { block: wire(*path, *position), path: i64::from(*cab), index: *index as i64, value: new });
             }
-            Ok(old.as_f64().map(|v| Change::Param { path: *path, position: *position, cab: *cab, index: *index, to: v }).into_iter().collect())
+            Ok(old
+                .as_f64()
+                .map(|v| Change::Param { path: *path, position: *position, cab: *cab, index: *index, to: v })
+                .into_iter()
+                .collect())
         }
         Change::Enable { path, position, on } => {
             let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
@@ -350,14 +354,26 @@ impl Builder<'_, '_> {
         let model = resolve_model(cat, self.ctx.unit, &spec.model, false)?;
         let cab = match (&spec.cab, spec.with_cab) {
             (Some(c), _) => Some(resolve_model(cat, self.ctx.unit, c, true)?),
-            (None, true) => Some(cat.paired_cab(model).ok_or_else(|| format!("{} has no matching cab; name one with 'cab'", self.label(model)))?),
+            (None, true) => {
+                Some(cat.paired_cab(model).ok_or_else(|| format!("{} has no matching cab; name one with 'cab'", self.label(model)))?)
+            }
             (None, false) => None,
         };
         let line = if replacing {
             let old = target.model.map(|m| self.label(m)).unwrap_or_default();
-            format!("Replace {old} with {}{}", self.label(model), cab.map(|c| format!(" + {}", self.label(c))).unwrap_or_default())
+            format!(
+                "Replace {old} with {}{} (slot {})",
+                self.label(model),
+                cab.map(|c| format!(" + {}", self.label(c))).unwrap_or_default(),
+                target.global
+            )
         } else {
-            format!("Add {}{}", self.label(model), cab.map(|c| format!(" + {}", self.label(c))).unwrap_or_default())
+            format!(
+                "Add {}{} in slot {}",
+                self.label(model),
+                cab.map(|c| format!(" + {}", self.label(c))).unwrap_or_default(),
+                target.global
+            )
         };
         if replacing {
             self.plan.notes.push("The old effect's knob assignments (footswitch knobs, expression, snapshots) are lost.".into());
@@ -369,7 +385,11 @@ impl Builder<'_, '_> {
                 Some(n) => (true, n),
                 None => (false, key.as_str()),
             };
-            let m = if is_cab { s.paired.ok_or_else(|| format!("{} has no cab, so 'cab.{name}' can't be set", self.label(model)))? } else { model };
+            let m = if is_cab {
+                s.paired.ok_or_else(|| format!("{} has no cab, so 'cab.{name}' can't be set", self.label(model)))?
+            } else {
+                model
+            };
             self.set_knob(&s, m, is_cab, name, *v, None)?;
         }
         self.extras(spec, &s, model)?;
@@ -390,7 +410,10 @@ impl Builder<'_, '_> {
             }
         }
         for (snap, key, v) in &spec.snapshot_params {
-            let idx = snap.checked_sub(1).filter(|i| *i < self.sim.snapshot_names().len()).ok_or_else(|| format!("snapshot {snap} does not exist"))?;
+            let idx = snap
+                .checked_sub(1)
+                .filter(|i| *i < self.sim.snapshot_names().len())
+                .ok_or_else(|| format!("snapshot {snap} does not exist"))?;
             self.set_knob(s, model, false, key, *v, Some(idx))?;
         }
         Ok(())
@@ -441,7 +464,10 @@ impl Builder<'_, '_> {
             }
             Op::Bypass { slot, enabled } => {
                 let (s, m) = self.block(*slot)?;
-                self.push(Change::Enable { path: s.path, position: s.position, on: *enabled }, format!("{}: {}", self.label(m), if *enabled { "on" } else { "off" }))?;
+                self.push(
+                    Change::Enable { path: s.path, position: s.position, on: *enabled },
+                    format!("{}: {}", self.label(m), if *enabled { "on" } else { "off" }),
+                )?;
             }
             Op::Move { slot, to } => {
                 let (a, m) = self.block(*slot)?;
@@ -454,7 +480,10 @@ impl Builder<'_, '_> {
             }
             Op::Footswitch { slot, fs } => self.footswitch(*slot, *fs)?,
             Op::RenameSnapshot { snapshot, name } => {
-                let idx = snapshot.checked_sub(1).filter(|i| *i < self.sim.snapshot_names().len()).ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
+                let idx = snapshot
+                    .checked_sub(1)
+                    .filter(|i| *i < self.sim.snapshot_names().len())
+                    .ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
                 let clean: String = name.chars().filter(|c| (' '..='~').contains(c)).take(10).collect();
                 if clean.trim().is_empty() {
                     return Err("a snapshot name needs plain letters or digits (up to 10)".into());
@@ -463,7 +492,10 @@ impl Builder<'_, '_> {
             }
             Op::SnapshotOn { snapshot, slot, enabled } => {
                 let (s, m) = self.block(*slot)?;
-                let idx = snapshot.checked_sub(1).filter(|i| *i < self.sim.snapshot_names().len()).ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
+                let idx = snapshot
+                    .checked_sub(1)
+                    .filter(|i| *i < self.sim.snapshot_names().len())
+                    .ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
                 self.push(
                     Change::SnapOn { snapshot: idx, path: s.path, position: s.position, on: *enabled },
                     format!("{}: {} in snapshot {snapshot}", self.label(m), if *enabled { "on" } else { "off" }),
@@ -471,7 +503,10 @@ impl Builder<'_, '_> {
             }
             Op::SnapshotSet { snapshot, slot, param, value, cab } => {
                 let (s, m) = self.block(*slot)?;
-                let idx = snapshot.checked_sub(1).filter(|i| *i < self.sim.snapshot_names().len()).ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
+                let idx = snapshot
+                    .checked_sub(1)
+                    .filter(|i| *i < self.sim.snapshot_names().len())
+                    .ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
                 let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
                 self.set_knob(&s, target, *cab, param, *value, Some(idx))?;
             }
@@ -508,7 +543,9 @@ impl Builder<'_, '_> {
                 return Err(format!("path {} would use about {pct:.0}% of its DSP; remove or swap for a lighter effect", path + 1));
             }
             if pct >= 95.0 {
-                self.plan.notes.push(format!("Path {} would use about {pct:.0}% of its DSP (an estimate); it may not fit on the pedal.", path + 1));
+                self.plan
+                    .notes
+                    .push(format!("Path {} would use about {pct:.0}% of its DSP (an estimate); it may not fit on the pedal.", path + 1));
             }
             let polys = on_path.iter().filter(|s| s.model.is_some_and(|m| cat.is_poly(m))).count();
             if polys > 1 {
@@ -527,7 +564,14 @@ fn clean_value(p: &Param, v: f64, key: &str) -> Result<f64, String> {
     }
     let eps = (p.max - p.min).abs() * 1e-9 + 1e-12;
     if v < p.min - eps || v > p.max + eps {
-        return Err(format!("{} must be between {} and {} (shown {} to {}), not {v}", p.name, p.min, p.max, shown(p, p.min), shown(p, p.max)));
+        return Err(format!(
+            "{} must be between {} and {} (shown {} to {}), not {v}",
+            p.name,
+            p.min,
+            p.max,
+            shown(p, p.min),
+            shown(p, p.max)
+        ));
     }
     let v = v.clamp(p.min, p.max);
     Ok(if p.value_type == 0 || p.value_type == 2 { v.round() } else { v })
@@ -535,7 +579,12 @@ fn clean_value(p: &Param, v: f64, key: &str) -> Result<f64, String> {
 
 /// Check an edit against the preset and the unit. Nothing is changed; `Err` carries a reason for the LLM.
 pub fn plan(summary: &str, ops: &[Op], sources: &[Source], preset: &DevicePreset, ctx: &Ctx) -> Result<Plan, String> {
-    let mut b = Builder { ctx, sim: preset.clone(), plan: Plan { summary: summary.to_owned(), sources: sources.to_vec(), ..Plan::default() }, inverse: Vec::new() };
+    let mut b = Builder {
+        ctx,
+        sim: preset.clone(),
+        plan: Plan { summary: summary.to_owned(), sources: sources.to_vec(), ..Plan::default() },
+        inverse: Vec::new(),
+    };
     for (i, op) in ops.iter().enumerate() {
         b.op(op).map_err(|e| format!("step {} of {}: {e}. Nothing was changed.", i + 1, ops.len()))?;
     }
@@ -544,7 +593,15 @@ pub fn plan(summary: &str, ops: &[Op], sources: &[Source], preset: &DevicePreset
 
 /// A whole new preset: `template` (the loaded or an open preset, for its unit and structure) with its effects cleared
 /// and the given ones placed in order.
-pub fn draft(name: &str, summary: &str, blocks: &[BlockSpec], snapshot_names: &[String], sources: &[Source], template: &DevicePreset, ctx: &Ctx) -> Result<(DevicePreset, Plan), String> {
+pub fn draft(
+    name: &str,
+    summary: &str,
+    blocks: &[BlockSpec],
+    snapshot_names: &[String],
+    sources: &[Source],
+    template: &DevicePreset,
+    ctx: &Ctx,
+) -> Result<(DevicePreset, Plan), String> {
     let mut base = template.clone();
     for s in base.slots() {
         if s.kind == Kind::Block {
@@ -653,7 +710,14 @@ mod tests {
     }
 
     fn add(model: &str, params: &[(&str, f64)]) -> Op {
-        Op::Add { spec: BlockSpec { model: model.into(), params: params.iter().map(|(k, v)| ((*k).into(), *v)).collect(), ..BlockSpec::default() }, slot: None }
+        Op::Add {
+            spec: BlockSpec {
+                model: model.into(),
+                params: params.iter().map(|(k, v)| ((*k).into(), *v)).collect(),
+                ..BlockSpec::default()
+            },
+            slot: None,
+        }
     }
 
     #[test]
@@ -702,7 +766,14 @@ mod tests {
     fn adding_into_an_occupied_slot_is_refused() {
         let c = cat();
         let p = preset(&c, 1);
-        let e = plan("", &[Op::Add { spec: BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() }, slot: Some(0) }], &[], &p, &ctx(&c, false)).unwrap_err();
+        let e = plan(
+            "",
+            &[Op::Add { spec: BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() }, slot: Some(0) }],
+            &[],
+            &p,
+            &ctx(&c, false),
+        )
+        .unwrap_err();
         assert!(e.contains("not empty"), "{e}");
     }
 
@@ -711,7 +782,11 @@ mod tests {
         let c = cat();
         let mut p = preset(&c, 3);
         let before = p.encode();
-        let ops = [add("Test Delay", &[("Mix", 0.4)]), Op::Set { slot: 0, param: "Drive".into(), value: 0.2, cab: false }, Op::Bypass { slot: 0, enabled: false }];
+        let ops = [
+            add("Test Delay", &[("Mix", 0.4)]),
+            Op::Set { slot: 0, param: "Drive".into(), value: 0.2, cab: false },
+            Op::Bypass { slot: 0, enabled: false },
+        ];
         let plan = plan("", &ops, &[], &p, &ctx(&c, false)).unwrap();
         apply(&plan, &mut p, &ctx(&c, false)).unwrap();
         assert_ne!(p.encode(), before);

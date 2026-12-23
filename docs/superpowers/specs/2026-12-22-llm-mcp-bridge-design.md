@@ -1,6 +1,6 @@
 # LLM bridge (MCP) design
 
-Status: draft for the owner's approval. Nothing is built.
+Status: approved by the owner on 2026-12-23 and built (see docs/LLM_BRIDGE.md for what shipped, including six additions: whole edits with one undo, snapshots/footswitches/moves, a rig profile, before/after flipping, a tone guide and sources with confidence). One difference from this draft: drafts start from a pedal preset that is open, not from nothing.
 
 ## Intent
 

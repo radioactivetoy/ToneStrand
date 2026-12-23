@@ -18,7 +18,9 @@ pub fn summarize(call: &Call) -> String {
         Call::GetToneGuide { topic } => format!("get_tone_guide {}", topic.as_deref().map(short).unwrap_or_default()),
         Call::SearchEffects { query, .. } => format!("search_effects \"{}\"", short(query)),
         Call::DescribeEffect { model } => format!("describe_effect \"{}\"", short(model)),
-        Call::Edit { summary, ops, sources } => format!("edit_preset {} steps, {} sources \"{}\"", ops.len(), sources.len(), short(summary)),
+        Call::Edit { summary, ops, sources } => {
+            format!("edit_preset {} steps, {} sources \"{}\"", ops.len(), sources.len(), short(summary))
+        }
         Call::CreateDraft { name, blocks, .. } => format!("create_draft \"{}\" ({} effects)", short(name), blocks.len()),
     }
 }

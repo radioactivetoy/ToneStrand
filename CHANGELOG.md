@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **AI assistant (MCP).** An AI app such as Claude can look up effects (real gear, descriptions, knobs and ranges), build whole presets and edit the preset you are working on, through `tonestrand --mcp` and the open window. Off until switched on in Settings > Assistant. Changes go to a draft copy or, if you choose, live to the pedal's edit buffer; it can never save to a slot. Raising a level, gain, mix or feedback past a safe limit always asks you; "Ask me before each change" is on by default; every edit can be flipped between before and after, undone, or stopped. See docs/LLM_BRIDGE.md. Not tried on a pedal yet.
+
 ## 1.0.1 - 2026-12-23
 
 A maintenance release: fixes from the December review, a hardened TONE3000 browser, and the first release signed with the Android keys kept in a protected GitHub environment.

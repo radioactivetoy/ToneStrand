@@ -808,14 +808,16 @@ impl DevicePreset {
     }
 
     /// A made-up document whose first path (key 0) holds `slots`, with every section the offset table needs (it can be sent).
-    #[cfg(test)]
-    pub(crate) fn path_for_tests(slots: Vec<Value>) -> DevicePreset {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn path_for_tests(slots: Vec<Value>) -> DevicePreset {
         DevicePreset::paths_for_tests(vec![slots])
     }
 
     /// The same with one path per entry of `paths` (keys 0, 1, ...).
-    #[cfg(test)]
-    pub(crate) fn paths_for_tests(paths: Vec<Vec<Value>>) -> DevicePreset {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn paths_for_tests(paths: Vec<Vec<Value>>) -> DevicePreset {
         let pairs = TABLE_ORDER
             .iter()
             .map(|k| {
