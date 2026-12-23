@@ -87,6 +87,8 @@ pub struct Settings {
     pub trusted_hosts: BTreeMap<String, Vec<String>>,
     /// The publishable TONE3000 client ID to use instead of the one ToneStrand ships with (empty: the shipped one).
     pub tone3000_client_id: String,
+    /// The AI assistant (MCP) feature: off until the person turns it on.
+    pub llm: crate::llmbridge::settings::LlmSettings,
 }
 
 impl Default for Settings {
@@ -133,6 +135,7 @@ impl Default for Settings {
             editor_layout: 0,
             trusted_hosts: BTreeMap::new(),
             tone3000_client_id: String::new(),
+            llm: Default::default(),
         }
     }
 }

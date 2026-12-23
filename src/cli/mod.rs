@@ -4,7 +4,8 @@
 use crate::{boxes, catalog, devpreset, session, wire};
 
 /// The command-line tools (everything else opens the window).
-pub const CLI_FLAGS: [&str; 26] = [
+pub const CLI_FLAGS: [&str; 27] = [
+    "--mcp",
     "--export-catalog",
     "--export-focus",
     "--to-hlx",
@@ -64,6 +65,7 @@ mod checks;
 mod command_center;
 mod connect;
 mod convert;
+mod mcp;
 mod write;
 
 use checks::{
@@ -192,6 +194,7 @@ Lab tools (WRITE to the pedal; use a spare preset and keep a backup):
   --cc-raw <box address> <slot 0-12> <id> [arg1 .. arg6]  one Command Center slot of the loaded preset (edit buffer only)
   --cc-live <box address> type <slot> <id> [args] | value <snapshot> <slot> <args> | momentary <slot> <0|1>  an edit the way the app makes it (the pedal's own requests; edit buffer only)
   --cc-snap <box address> <snapshot 1-based> <slot 0-12> [arg1 .. arg6]  one command's values in one snapshot (edit buffer only)
+  --mcp                             the MCP server for an AI assistant (an LLM app starts it; ToneStrand must be open with Settings > Assistant on)
   --cc-reload <box address>         reload the loaded preset from flash, dropping edit-buffer changes
   --op-raw <box address> <op> <key=value>...  one raw request to the pedal, printing the reply (lab: to find out how the pedal wants something asked)
   --send-hlx <box address> <slot like 42B> <file.hlx> <backup folder>  a .hlx to a slot, after saving the slot's document
@@ -203,6 +206,7 @@ type Tool = fn(&[String], usize);
 
 /// The command-line tools, in the order they are looked for: the first flag found in the arguments runs.
 const TOOLS: &[(&str, Tool)] = &[
+    ("--mcp", mcp::mcp_tool),
     ("--export-catalog", export_catalog_tool),
     ("--export-focus", export_focus_tool),
     ("--box-proxy", |a, i| box_proxy_tool(&a[i + 1..])),
@@ -237,7 +241,10 @@ pub fn run(args: &[String]) -> bool {
     if !wants_help && !args.iter().any(|a| CLI_FLAGS.contains(&a.as_str())) {
         return false;
     }
-    attach_console();
+    // `--mcp` talks on standard input and output as they are: no console is attached.
+    if !args.iter().any(|a| a == "--mcp") {
+        attach_console();
+    }
     if wants_help {
         print!("{HELP}");
         return true;

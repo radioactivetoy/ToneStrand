@@ -1,0 +1,110 @@
+# The AI assistant (MCP)
+
+ToneStrand can work with an AI app such as Claude through MCP: the AI looks up effects, builds presets and edits the
+preset you are working on, and you stay in charge. It is **off until you switch it on** (Settings > Assistant).
+
+![Settings > Assistant](images/assistant-settings.png)
+
+## Using it
+
+1. Settings > Assistant: switch it on, pick **Make drafts** (changes go to a copy in a new tab and never to the pedal)
+   or **Edit live** (changes go to the pedal's loaded preset, its edit buffer; never saved to a slot).
+2. Copy the snippet into your AI app's MCP settings. It runs `tonestrand --mcp`, which passes calls to the open window
+   over a local connection (this computer only).
+3. Optional: fill in **Your rig**: your guitars (name, pickups, tuning; mark the one you are playing now), what you play
+   through and your taste, and tick "Tell the assistant about my rig". The assistant builds for the guitar you are
+   playing and can say when another of your guitars would suit a song better. You can switch the guitar from the strip
+   while it works. The same preset sounds very different through headphones and a guitar amp.
+4. Ask: "add an ambient math-rock reverb", "make a David Gilmour Comfortably Numb preset", "add pick attack".
+
+The AI does its own research on the web (gear, songs, articles, forums). ToneStrand never goes online for it.
+
+## What it can do
+
+| Tool | Does |
+|---|---|
+| `get_rig`, `get_tone_guide` | Your rig (if shared); block order, typical settings, fixes for "muddy" or "harsh", pick attack, ambient and math-rock textures. |
+| `search_effects`, `describe_effect` | The unit's effects by name, real gear (from the effects list), category or purpose; description, notable players, DSP cost, every knob with its range, default and choices. |
+| `get_loaded_preset` | The preset being edited: slots, effects, knobs, footswitches, snapshots, DSP per path, limits, and `signal_flow_per_path`: the order of the blocks and, on a split path, which blocks are before the split, on the upper and lower lane and after the merge (so it can tell whether an amp on the parallel lane reaches a cab). An edit that places, removes or moves a block on a split path repeats this in its notes. Names and numbers only: no file paths or notes. |
+| `edit_preset` | One whole change: add, replace, remove, set a knob, bypass, move (swap), footswitch, rename a snapshot; in drafts also per-snapshot on/off and knob values. All steps are checked together; if one is wrong nothing is applied. Optional `sources` say which settings come from an article or forum and which are guesses. |
+| `add_block`, `replace_block`, `remove_block`, `set_param`, `set_bypass` | Shortcuts for a one-step edit. |
+| `create_draft` | A whole new preset in a new tab (footswitches, snapshot names, per-snapshot settings). |
+
+There is no tool for raw pedal access, files, saving to a slot, deleting presets, IR or NAM blocks, sends and returns, the
+looper, or TONE3000 (and so none for its sign-in).
+
+## Safety
+
+- **Your presets.** In drafts mode the first edit copies the open preset to a new tab; your own preset is never changed.
+  Live edits go to the edit buffer only. The assistant cannot save to a slot; you do that in the app, which makes the
+  usual backup first.
+- **Your ears and gear.** Lowering is free. Raising a level-like knob (level, master, volume, gain, drive, mix, feedback,
+  output, boost) past 80% of its range, or by more than 30% of its range at once, needs your click, **even with "Ask me
+  before each change" off**. These caps are placeholders from the knob ranges, not measured on a pedal. Every effect and
+  value is checked against the effects list and the unit (ranges, block count, DSP, one Poly effect per path) before
+  anything is sent, and the result must be a valid pedal document (`encode_checked`).
+- **Your approval.** With "Ask me before each change" on (the default) every change shows a card of what will happen and
+  waits; the first live edit of a session also asks to allow live editing. A card left unanswered for 2.5 minutes is
+  declined. Cards are re-checked against the preset when you click: if it changed meanwhile nothing is applied.
+- **Undo.** Every applied edit is kept with the changes that undo it. The strip at the bottom right shows the assistant is
+  on and has **Hear before / Hear after** (flip the newest edit, since the assistant cannot hear), **Undo all** and
+  **Stop** (switches it off at once; waiting asks are declined).
+- **Credentials and privacy.** The connection listens on 127.0.0.1 only and needs a random key kept in a file in your
+  own config folder (`llm-bridge.json`, removed when the assistant is switched off or ToneStrand closes). The tool
+  list is closed; anything else is refused before the app sees it. The assistant sees names, numbers and knob values,
+  and your rig only if you share it. What it reads goes to its provider: use a local model if that matters. Text in
+  presets and effect notes is data, never an instruction: only your click approves anything.
+- **Log.** Every call is written to `assistant-log.txt` in your config folder and listed in Settings > Assistant.
+
+## Known gaps
+
+- Drafts start from a pedal preset (the loaded one, or an open pedal preset or backup). With no pedal preset open the
+  assistant is told to open one; `.hlx` files are not edited by it yet.
+- Per-snapshot on/off and knob values work in drafts only; on the live preset they are refused. Live snapshot and
+  footswitch editing beyond rename and footswitch assignment is not done.
+- The effect names are the pedal's (and the real gear from the effects list); `search_effects` ranks by words, it is not
+  a fuzzy search.
+- Nothing here has been tried on a pedal. Live edits use the same commands as the editor; the caps need checking on
+  hardware before they are trusted. Say what you tried when you report a problem.
+- Code: `core/src/llmbridge/` (rules, engine, channel), `src/cli/mcp.rs` (`--mcp`), `src/window/llm.rs` and
+  `llm_settings.rs` (app side). Design: `docs/superpowers/specs/2026-12-22-llm-mcp-bridge-design.md`.
+
+## Tempo and what a draft copies
+
+A draft starts from the open preset's layout, so it used to inherit that preset's tempo. Now `get_loaded_preset` shows `tempo_bpm`, `create_draft` takes `tempo_bpm` (20 to 250; without it the draft starts at 120), and the reply lists what was still copied from the open preset (Command Center commands, snapshot names not renamed, input impedance and pad settings).
+
+An open draft's tempo can be changed with the `tempo` step of `edit_preset` (drafts only: the pedal has no live tempo command in ToneStrand, so on the live preset it is refused).
+
+## Still not possible
+
+- **A draft with nothing to start from.** With no pedal preset open, `create_draft` starts from a read-only copy of a saved pedal preset (newest backup, then the library) and says which one in its notes; the file is never changed. With none saved either it asks you to open a pedal preset.
+- **Per-snapshot changes on the live preset.** There is no live command for them; they work in drafts.
+
+## "Add to ..." buttons (Settings > Assistant)
+
+One click writes ToneStrand's MCP entry into an installed AI app's own config file. Each button acts only on a click, copies the old file aside first (`<file>.tonestrand-backup-<time>`), keeps everything already in the file, adds or refreshes only the `tonestrand` entry, and leaves a file it cannot parse untouched (it says why). Restart the app afterwards.
+
+| App | File | Notes |
+| --- | --- | --- |
+| Claude Desktop | `claude_desktop_config.json` in the `Claude` config folder; for the Microsoft Store build `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\` | `mcpServers`. Both copies are set up when both exist. |
+| Google Antigravity | `~/.gemini/config/mcp_config.json` | `mcpServers` |
+| OpenAI Codex, and the ChatGPT desktop app | `~/.codex/config.toml` | `[mcp_servers.tonestrand]`. OpenAI's docs say the Codex CLI, IDE extension and ChatGPT desktop app share this file. Comments and other entries are kept. |
+
+The button is greyed out when the app's folder is not found. Other apps can use the copyable snippet below the buttons. Locations come from each vendor's documentation as of December 2026; they have moved before, so a button that finds nothing means "not found where the docs say", not "not installed".
+
+## Optional extras (off by default)
+
+Both are switches in Settings > Assistant.
+
+- **Read my saved presets.** `list_saved_presets` and `read_saved_preset` let the assistant learn from the player's own sounds ("a lead like my Pneuma one"). They read the pedal presets saved in the library and backups, return the same names and values as `get_loaded_preset`, never file paths, and change nothing. Switched off, they answer that the player has not allowed it.
+- **Remember my taste.** `remember_taste` keeps one short note (up to 200 characters, 20 notes, oldest dropped) in the player's settings, where each note can be edited or removed. `get_rig` returns the notes next time. The notes are the player's data and are described to the assistant as such.
+
+TONE3000 captures for the assistant are not part of this: see the notes in the pull request.
+
+## TONE3000 captures (off by default)
+
+Switch: "My pedal runs NAM captures: let the assistant look for them on TONE3000" (Settings > Assistant). It is a switch of its own, not the HXtra one: HXtra's firmware adds snapshots 4-6, while captures run on the NAM Lite block of the separate NAM firmware HXtra is forked from.
+
+- `search_captures` searches TONE3000 with the player's own sign-in (Settings > Libraries), which the assistant never sees. It returns title, gear, makes, tags, creator, license, downloads and the tone3000.com link; the creators' description is cut to 200 characters and marked as data.
+- `suggest_capture` opens ToneStrand's TONE3000 page with a search for that title. The player picks the capture and presses Download; nothing is downloaded or written to the pedal for the assistant, and placing a capture in a preset stays with the player.
+- Without the switch or the sign-in both tools answer with what to ask the player.

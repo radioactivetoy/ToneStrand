@@ -15,6 +15,7 @@ pub mod hlx;
 pub mod hxtra;
 pub mod irs;
 pub mod irusage;
+pub mod llmbridge;
 pub mod msgpack;
 pub mod nam;
 pub mod proto;

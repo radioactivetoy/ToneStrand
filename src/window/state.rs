@@ -195,6 +195,8 @@ pub struct App {
     pub(super) update: update::UpdateState,
     /// The TONE3000 sign-in and capture browser.
     pub(super) t3k: t3k::T3k,
+    /// The AI assistant (MCP): its listener, waiting asks and applied edits.
+    pub(super) llm: llm::Llm,
     /// Android: the whole-pedal backups to choose from, when that list is open.
     pub(super) restore_all_folders: Option<Vec<PathBuf>>,
     /// Android: the app's private library folder (None on the desktop).

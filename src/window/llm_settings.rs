@@ -1,0 +1,216 @@
+//! Settings > Assistant: switching the AI assistant (MCP) on, how it may work, and what it knows about your rig.
+
+use super::*;
+use tonestrand_core::llmbridge::settings::{Guitar, MAX_GUITARS};
+use tonestrand_core::llmbridge::{channel, connect, Mode};
+
+const PLAYS_THROUGH: [&str; 6] = [
+    "Headphones",
+    "Studio monitors",
+    "FRFR or PA speaker",
+    "Guitar amp, power amp in",
+    "Guitar amp, front input",
+    "Audio interface to a computer",
+];
+
+impl App {
+    pub(super) fn assistant_settings(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+        theme::card(ui, |ui| {
+            theme::section(ui, "AI assistant");
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.enabled, "Let an AI assistant work with ToneStrand").changed();
+                theme::help(
+                    ui,
+                    "Turns on a local connection (this computer only) that an AI app such as Claude can use through MCP to look up effects, build presets and change the preset you are editing. It is off until you switch it on, and you can stop it any time.",
+                );
+            });
+            if let Some(e) = &self.llm.error {
+                ui.label(RichText::new(format!("Could not start: {e}")).color(bad()));
+            } else if self.llm.server.is_some() {
+                ui.label(RichText::new("On. Waiting for your AI app to connect.").color(good()));
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new("How it works").color(muted()));
+            ui.radio_value(
+                &mut self.settings.llm.mode,
+                Mode::Drafts,
+                "Make drafts: changes go to a copy in a new tab and never to the pedal",
+            );
+            ui.radio_value(
+                &mut self.settings.llm.mode,
+                Mode::Live,
+                "Edit live: changes go to the preset loaded on the pedal (not saved to a slot)",
+            );
+            changed |= ui.ctx().input(|i| i.pointer.any_released()) && self.settings.llm.enabled;
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.approve_each, "Ask me before each change").changed();
+                theme::help(
+                    ui,
+                    "With this on, every change shows what it will do and waits for your click. With it off, small changes apply at once, and you can still undo or flip between before and after. Saving to a slot, and raising a level, gain, mix or feedback past a safe limit, always ask.",
+                );
+            });
+            ui.label(RichText::new("Saving to a pedal slot, and loud changes, always ask you.").small().color(muted()));
+        });
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            theme::section(ui, "Optional extras (off until you switch them on)");
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.read_saved, "Let the assistant read my saved presets").changed();
+                theme::help(ui, "So you can ask for \"a lead like my Pneuma one\". It sees the effects, settings and snapshots of presets saved in your library and backups. It cannot change or delete them, and file locations are not shared.");
+            });
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.remember_taste, "Let the assistant remember my taste").changed();
+                theme::help(ui, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
+            });
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.captures, "My pedal runs NAM captures: let the assistant look for them on TONE3000").changed();
+                theme::help(ui, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
+            });
+            if self.settings.llm.remember_taste || !self.settings.llm.taste_notes.is_empty() {
+                let mut remove = None;
+                for (i, n) in self.settings.llm.taste_notes.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        changed |= ui.add(egui::TextEdit::singleline(n).desired_width(480.0)).changed();
+                        if ui.button("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    self.settings.llm.taste_notes.remove(i);
+                    changed = true;
+                }
+                if self.settings.llm.taste_notes.is_empty() {
+                    ui.label(RichText::new("No notes yet.").small().color(muted()));
+                }
+            }
+        });
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            theme::section(ui, "Connect your AI app");
+            ui.label("Add ToneStrand to an AI app that is installed on this computer. Only the app's list of MCP servers changes: your other entries stay, and the old file is copied beside it first. Restart the app afterwards.");
+            let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tonestrand".into());
+            let env = connect::Env::current();
+            for app in connect::App::ALL {
+                let files = env.as_ref().map(|e| connect::files(app, e)).unwrap_or_default();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!files.is_empty(), egui::Button::new(format!("Add to {}", app.label()))).clicked() {
+                        let msg: Vec<String> = files
+                            .iter()
+                            .map(|f| match connect::setup(app, f, &exe, std::time::SystemTime::now()) {
+                                Ok(connect::Outcome::Added) => "added".to_owned(),
+                                Ok(connect::Outcome::Updated) => "updated to this program".to_owned(),
+                                Ok(connect::Outcome::AlreadySet) => "already set up".to_owned(),
+                                Ok(connect::Outcome::Refused(why)) => format!("left untouched: {why}"),
+                                Err(e) => format!("failed: {e}"),
+                            })
+                            .collect();
+                        self.llm.connect_notes.retain(|(a, _)| a != app.label());
+                        self.llm.connect_notes.push((app.label().to_owned(), msg.join("; ")));
+                    }
+                    let note = self.llm.connect_notes.iter().find(|(a, _)| a == app.label()).map(|(_, m)| m.clone());
+                    let text = note.unwrap_or_else(|| {
+                        if files.is_empty() {
+                            "not found on this computer".to_owned()
+                        } else {
+                            files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", ")
+                        }
+                    });
+                    ui.label(RichText::new(text).small().color(muted()));
+                });
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Any other AI app that can run a local MCP server: add one that runs this program with --mcp:")
+                    .small()
+                    .color(muted()),
+            );
+            let snippet =
+                serde_json::to_string_pretty(&serde_json::json!({"mcpServers": {"tonestrand": {"command": exe, "args": ["--mcp"]}}}))
+                    .unwrap_or_default();
+            ui.add(
+                egui::TextEdit::multiline(&mut snippet.as_str())
+                    .desired_rows(7)
+                    .desired_width(f32::INFINITY)
+                    .font(egui::TextStyle::Monospace),
+            );
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text(snippet);
+            }
+            ui.label(
+                RichText::new("The AI looks up gear, songs and articles with its own web search; ToneStrand never goes online for it.")
+                    .small()
+                    .color(muted()),
+            );
+        });
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            theme::section(ui, "Your rig");
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.share_rig, "Tell the assistant about my rig").changed();
+                theme::help(ui, "The same preset sounds very different through headphones and through a guitar amp. Nothing here is shared unless this is on, and it goes only to the AI app you connected.");
+            });
+            self.settings.llm.rig.tidy();
+            let share = self.settings.llm.share_rig;
+            let rig = &mut self.settings.llm.rig;
+            ui.add_enabled_ui(share, |ui| {
+                ui.label(RichText::new("Your guitars").color(muted()));
+                let mut remove = None;
+                for (i, g) in rig.guitars.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        changed |= ui.radio_value(&mut rig.current, i, "").on_hover_text("The guitar you are playing now").changed();
+                        changed |= ui.add(egui::TextEdit::singleline(&mut g.name).hint_text("Guitar, e.g. Stratocaster").desired_width(170.0)).changed();
+                        changed |= ui.add(egui::TextEdit::singleline(&mut g.pickups).hint_text("Pickups, e.g. single coils").desired_width(170.0)).changed();
+                        changed |= ui.add(egui::TextEdit::singleline(&mut g.tuning).hint_text("Tuning").desired_width(90.0)).changed();
+                        if ui.button("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                if let Some(i) = remove {
+                    rig.guitars.remove(i);
+                    changed = true;
+                }
+                ui.horizontal(|ui| {
+                    if rig.guitars.len() < MAX_GUITARS && ui.button("Add a guitar").clicked() {
+                        rig.guitars.push(Guitar::default());
+                        changed = true;
+                    }
+                    theme::help(ui, "The selected guitar is the one you are playing now. The assistant builds sounds for it, and can say when another of your guitars would suit a song better. You can change it from the assistant strip while it works.");
+                });
+                ui.add_space(4.0);
+                egui::Grid::new("rig-grid").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                    ui.label("Plays through");
+                    egui::ComboBox::from_id_salt("rig-through").selected_text(if rig.plays_through.is_empty() { "Choose" } else { rig.plays_through.as_str() }).show_ui(ui, |ui| {
+                        for p in PLAYS_THROUGH {
+                            changed |= ui.selectable_value(&mut rig.plays_through, p.to_owned(), p).changed();
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Style and taste");
+                    changed |= ui.add(egui::TextEdit::singleline(&mut rig.style_and_taste).hint_text("e.g. clean and bright, not too much gain").desired_width(420.0)).changed();
+                    ui.end_row();
+                });
+            });
+        });
+        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            theme::section(ui, "What it did");
+            let lines: Vec<String> = self.llm_audit_lines();
+            if lines.is_empty() {
+                ui.label(RichText::new("Nothing yet.").color(muted()));
+            }
+            for l in lines.iter().rev().take(12) {
+                ui.label(RichText::new(l).small().monospace());
+            }
+            if let Some(d) = channel::config_dir() {
+                ui.label(RichText::new(format!("The full log: {}", d.join("assistant-log.txt").display())).small().color(muted()));
+            }
+        });
+        if changed {
+            self.settings.save();
+        }
+    }
+}
