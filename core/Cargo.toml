@@ -14,7 +14,7 @@ mdns-sd = "0.13"
 nusb = "0.1"
 ureq = { version = "2", default-features = false, features = ["json"] }
 getrandom = "0.2"
-dirs = "5"
+dirs = "7"
 flate2 = "1.1"
 
 # HTTPS for the TONE3000 client. Windows uses its own TLS (Schannel), so no C compiler is needed to build (rustls'
