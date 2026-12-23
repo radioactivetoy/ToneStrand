@@ -68,6 +68,10 @@ impl App {
                 changed |= ui.checkbox(&mut self.settings.llm.captures, "My pedal runs NAM captures: let the assistant look for them on TONE3000").changed();
                 theme::help(ui, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
             });
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.listen, "Let the assistant listen to my pedal (measurements only)").changed();
+                theme::help(ui, "Over USB. The assistant can ask ToneStrand to record you playing, or to play a quiet test sweep through the pedal, and gets back numbers: loudness and frequency curve. It never gets the recording, and every listening waits for your click. The test sweep comes out of whatever the pedal is connected to.");
+            });
             if self.settings.llm.remember_taste || !self.settings.llm.taste_notes.is_empty() {
                 let mut remove = None;
                 for (i, n) in self.settings.llm.taste_notes.iter_mut().enumerate() {

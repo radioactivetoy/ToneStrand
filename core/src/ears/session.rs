@@ -46,6 +46,19 @@ pub enum Heard {
     Signal { response: ResponseReport, heard: EarsReport },
 }
 
+impl Heard {
+    /// The measurements as the assistant receives them (numbers only, never audio).
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            Heard::Played(r) => json!({"how": "played", "heard": r,
+                "next": "These are measurements of what the player played. LUFS compares between calls; the curve is relative to its loudest band. Say what you see and what you would change; the player judges how it sounds."}),
+            Heard::Signal { response, heard } => json!({"how": "test_signal", "response": response, "heard": heard,
+                "next": "'response' is what the preset does to a flat test sweep (gain per third-octave band, level change). 'heard' is the loudness of what came back. Change one thing, measure again, and compare. The player judges how it sounds."}),
+        }
+    }
+}
+
 pub const MAX_SECONDS: f64 = 15.0;
 
 /// Records the player for `seconds` (clamped to 2..=15).
@@ -143,7 +156,7 @@ mod tests {
         let log = r.log.clone();
         let e = listen_signal(&mut Io { fail: true, gain: 1.0 }, &mut r, None).unwrap_err();
         assert!(e.contains("sound card"));
-        assert!(log.borrow().iter().any(|s| *s == "restore"));
+        assert!(log.borrow().contains(&"restore"));
     }
 
     #[test]
@@ -152,7 +165,7 @@ mod tests {
         let log = r.log.clone();
         let e = listen_signal(&mut Io { fail: false, gain: 1.0 }, &mut r, None).unwrap_err();
         assert!(e.contains("not answering"));
-        assert!(log.borrow().iter().any(|s| *s == "restore"));
+        assert!(log.borrow().contains(&"restore"));
     }
 
     #[test]

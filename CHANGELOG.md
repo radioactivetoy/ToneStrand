@@ -8,6 +8,8 @@
 - **Assistant extras, both off until you switch them on.** It can read your saved presets (read only, to learn from your own sounds) and keep short, editable notes about your taste.
 - **Assistant can look for NAM captures on TONE3000** (off until you switch it on, needs your TONE3000 sign-in). It can only search and open the search for you; you pick and download.
 
+- **Assistant ears (off until you switch it on).** It can ask ToneStrand to record you playing, or to play a quiet test sweep through the pedal, over USB, and gets back loudness and a frequency curve as numbers (never the audio). Every listening waits for your click. Windows and macOS builds; Linux needs `--features linux-audio`. Not tried on a pedal yet. See docs/EARS.md.
+
 ## 1.0.1 - 2026-12-23
 
 A maintenance release: fixes from the December review, a hardened TONE3000 browser, and the first release signed with the Android keys kept in a protected GitHub environment.

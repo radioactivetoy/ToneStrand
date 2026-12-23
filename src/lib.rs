@@ -1,3 +1,5 @@
+#[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
+pub mod audio;
 pub mod boxproxy;
 pub mod chain;
 pub mod cli;

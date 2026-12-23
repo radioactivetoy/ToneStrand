@@ -47,8 +47,17 @@ struct Pending {
     since: Instant,
 }
 
+/// A request to listen to the pedal, waiting for the person's click.
+struct ListenAsk {
+    test_signal: bool,
+    seconds: u32,
+    reply: Sender<Reply>,
+    since: Instant,
+}
+
 #[derive(Default)]
 pub(super) struct Llm {
+    listen_ask: Option<ListenAsk>,
     pub(super) server: Option<Server>,
     pending: Vec<Pending>,
     batches: Vec<Batch>,
@@ -62,6 +71,30 @@ pub(super) struct Llm {
     pub(super) connect_notes: Vec<(String, String)>,
     /// To wake the window when a background answer is ready.
     ctx: Option<egui::Context>,
+}
+
+/// Records from the pedal (or plays the sweep through it) and returns the measurements.
+#[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
+fn listen_now(test_signal: bool, seconds: u32) -> Result<serde_json::Value, String> {
+    use tonestrand_core::ears::session::{listen_played, listen_signal, InputRoute};
+    /// The player sets the Input block themselves for now: nothing is switched, so nothing needs putting back.
+    struct ByHand;
+    impl InputRoute for ByHand {
+        fn to_usb(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn restore(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    let mut io = crate::audio::find()?;
+    let heard = if test_signal { listen_signal(&mut io, &mut ByHand, None)? } else { listen_played(&mut io, seconds as f64)? };
+    Ok(heard.to_json())
+}
+
+#[cfg(not(any(windows, target_os = "macos", feature = "linux-audio")))]
+fn listen_now(_: bool, _: u32) -> Result<serde_json::Value, String> {
+    Err("this build of ToneStrand cannot listen to the pedal's audio".into())
 }
 
 fn audit_path() -> Option<std::path::PathBuf> {
@@ -105,6 +138,11 @@ impl App {
                 i += 1;
             }
         }
+        if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
+            if let Some(a) = self.llm.listen_ask.take() {
+                let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was played or recorded."));
+            }
+        }
         if self.llm.server.is_some() {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -114,6 +152,9 @@ impl App {
     pub(super) fn llm_stop(&mut self) {
         for p in self.llm.pending.drain(..) {
             let _ = p.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was changed."));
+        }
+        if let Some(a) = self.llm.listen_ask.take() {
+            let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was played or recorded."));
         }
         self.llm.server = None;
         self.llm.live_ok = false;
@@ -139,6 +180,7 @@ impl App {
                 }
                 Err(e) => Reply::err(e),
             }),
+            Call::Listen { test_signal, seconds } => self.llm_listen_ask(*test_signal, *seconds, &reply),
             Call::SearchCaptures { query, gear, limit } => {
                 if let Err(r) = self.llm_captures_allowed() {
                     Some(r)
@@ -240,6 +282,44 @@ impl App {
         }
         out.truncate(200);
         out
+    }
+
+    /// The assistant asks to listen: only if the player allowed it, then it waits for their click on the card.
+    fn llm_listen_ask(&mut self, test_signal: bool, seconds: u32, reply: &Sender<Reply>) -> Option<Reply> {
+        if !self.settings.llm.listen {
+            return Some(Reply::err(
+                "the player has not allowed listening (Settings > Assistant). Ask them to switch it on, or ask them how it sounds.",
+            ));
+        }
+        if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
+            return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
+        }
+        if self.llm.listen_ask.is_some() {
+            return Some(Reply::err("a listening request is already waiting for the player"));
+        }
+        self.llm.listen_ask = Some(ListenAsk { test_signal, seconds, reply: reply.clone(), since: Instant::now() });
+        None
+    }
+
+    /// The player's answer to the listening card.
+    pub(super) fn llm_listen_decide(&mut self, accept: bool) {
+        let Some(a) = self.llm.listen_ask.take() else { return };
+        if !accept {
+            let _ =
+                a.reply.send(Reply::err("declined: the player chose not to let ToneStrand listen now. Nothing was played or recorded."));
+            return;
+        }
+        let ctx = self.llm.ctx.clone();
+        std::thread::spawn(move || {
+            let out = listen_now(a.test_signal, a.seconds);
+            let _ = a.reply.send(match out {
+                Ok(v) => Reply::ok(v.to_string()),
+                Err(e) => Reply::err(e),
+            });
+            if let Some(c) = ctx {
+                c.request_repaint();
+            }
+        });
     }
 
     fn llm_captures_allowed(&self) -> Result<(), Reply> {
@@ -565,6 +645,37 @@ impl App {
     pub(super) fn llm_windows(&mut self, ctx: &egui::Context) {
         if self.llm.server.is_none() && self.llm.batches.is_empty() {
             return;
+        }
+        if let Some(a) = &self.llm.listen_ask {
+            let mut choice = None;
+            let signal = a.test_signal;
+            egui::Window::new("The assistant wants to listen to your pedal")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    if signal {
+                        ui.label("ToneStrand will play a quiet test sweep through your pedal for about 6 seconds and measure what comes back.");
+                        ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped. Turn the volume down first if you like.").color(orange()));
+                        ui.label(RichText::new("The preset's Input block must be set to the pedal's USB return for this to measure anything; ToneStrand does not change it for you yet.").color(muted()));
+                    } else {
+                        ui.label(format!("ToneStrand will record {} seconds from your pedal while you play, and measure it.", a.seconds));
+                    }
+                    ui.label(RichText::new("The assistant gets numbers (loudness and frequency curve), never the recording. Nothing is saved.").color(muted()));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, if signal { "Play the sweep" } else { "Start recording" }).clicked() {
+                            choice = Some(true);
+                        }
+                        if ui.button("Decline").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.llm_listen_decide(c);
+            }
         }
         if let Some(p) = self.llm.pending.first() {
             let mut choice = None;
@@ -966,6 +1077,27 @@ mod tests {
         let r = ask(&mut a, Call::SearchCaptures { query: "plexi".into(), gear: None, limit: 5 });
         assert!(r.is_error && r.text.contains("not signed in"), "{r:?}");
         assert!(!a.t3k.page_open, "nothing opens without a sign-in");
+    }
+
+    #[test]
+    fn listening_is_off_by_default_and_waits_for_the_click() {
+        let mut a = app();
+        let r = ask(&mut a, Call::Listen { test_signal: false, seconds: 5 });
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert!(a.llm.listen_ask.is_none());
+        a.settings.llm.listen = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: Call::Listen { test_signal: true, seconds: 5 }, reply: tx });
+        if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
+            assert!(rx.try_recv().is_err(), "nothing plays or records before the click");
+            assert!(a.llm.listen_ask.is_some());
+            a.llm_listen_decide(false);
+            let r = rx.try_recv().unwrap();
+            assert!(r.is_error && r.text.contains("declined"), "{r:?}");
+        } else {
+            assert!(rx.try_recv().unwrap().is_error);
+        }
+        assert!(a.llm.listen_ask.is_none());
     }
 
     #[test]

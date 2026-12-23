@@ -15,6 +15,9 @@ pub fn summarize(call: &Call) -> String {
     match call {
         Call::GetLoadedPreset => "get_loaded_preset".into(),
         Call::GetRig => "get_rig".into(),
+        Call::Listen { test_signal, seconds } => {
+            format!("listen_to_pedal {} {seconds}s", if *test_signal { "test_signal" } else { "played" })
+        }
         Call::SearchCaptures { query, .. } => format!("search_captures \"{}\"", short(query)),
         Call::SuggestCapture { title } => format!("suggest_capture \"{}\"", short(title)),
         Call::ListSavedPresets => "list_saved_presets".into(),

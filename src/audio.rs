@@ -1,0 +1,154 @@
+//! The pedal's USB audio, for the assistant's "ears": record from it, or play the test signal into it and record.
+//!
+//! Only built where `cpal` is: Windows and macOS always, Linux with `--features linux-audio` (needs libasound2-dev).
+//! The pedal shows up to the computer as an ordinary audio device next to the editing connection ToneStrand already
+//! uses, so nothing here touches the editing link. Nothing was tried on a real pedal when this was written.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
+use tonestrand_core::ears::session::{AudioIo, Recording};
+
+/// Names the pedals show up under in the sound settings (lower case).
+const NAMES: [&str; 4] = ["helix", "hx ", "line 6", "pod go"];
+/// Which output channels (from 0) take the test signal: USB 3/4, the re-amp return, when the pedal has four or more.
+/// UNVERIFIED for each unit; the USB listing of the pedal decides.
+const PLAY_CHANNELS: [usize; 2] = [2, 3];
+/// Which input channels (from 0) are the pedal's main output: USB 1/2.
+const HEAR_CHANNELS: [usize; 2] = [0, 1];
+
+pub struct PedalAudio {
+    input: Device,
+    output: Option<Device>,
+    rate: u32,
+    pub name: String,
+}
+
+fn is_pedal(d: &Device) -> Option<String> {
+    let n = d.name().ok()?;
+    let low = n.to_lowercase();
+    NAMES.iter().any(|k| low.contains(k)).then_some(n)
+}
+
+/// Finds the pedal among the sound devices, or says what was found instead.
+pub fn find() -> Result<PedalAudio, String> {
+    let host = cpal::default_host();
+    let inputs: Vec<Device> = host.input_devices().map_err(|e| format!("could not list sound devices: {e}"))?.collect();
+    let seen: Vec<String> = inputs.iter().filter_map(|d| d.name().ok()).collect();
+    let Some((input, name)) = inputs.into_iter().find_map(|d| is_pedal(&d).map(|n| (d, n))) else {
+        return Err(format!(
+            "no pedal found among the computer's sound inputs (seen: {}). Is the pedal plugged in over USB and its driver installed?",
+            if seen.is_empty() { "none".to_owned() } else { seen.join(", ") }
+        ));
+    };
+    let rate = input.default_input_config().map_err(|e| format!("the pedal's audio input: {e}"))?.sample_rate().0;
+    let output = host.output_devices().ok().and_then(|mut o| o.find(|d| is_pedal(d).is_some()));
+    Ok(PedalAudio { input, output, rate, name })
+}
+
+/// Runs `build` for the stream's sample type.
+macro_rules! by_format {
+    ($fmt:expr, $f:ident, $($arg:expr),*) => {
+        match $fmt {
+            SampleFormat::F32 => $f::<f32>($($arg),*),
+            SampleFormat::I16 => $f::<i16>($($arg),*),
+            SampleFormat::I32 => $f::<i32>($($arg),*),
+            SampleFormat::U16 => $f::<u16>($($arg),*),
+            other => Err(format!("the pedal's audio uses a sample format ToneStrand does not read ({other:?})")),
+        }
+    };
+}
+
+fn input_stream<T: SizedSample + 'static>(dev: &Device, cfg: &StreamConfig, sink: Arc<Mutex<Vec<f32>>>) -> Result<Stream, String>
+where
+    f32: FromSample<T>,
+{
+    let ch = cfg.channels as usize;
+    dev.build_input_stream(
+        cfg,
+        move |data: &[T], _| {
+            let mut s = sink.lock().unwrap();
+            for frame in data.chunks(ch) {
+                let picked: Vec<f32> = HEAR_CHANNELS.iter().filter_map(|&c| frame.get(c)).map(|v| f32::from_sample(*v)).collect();
+                s.push(picked.iter().sum::<f32>() / picked.len().max(1) as f32);
+            }
+        },
+        |e| eprintln!("pedal audio input: {e}"),
+        None,
+    )
+    .map_err(|e| format!("could not open the pedal's audio input: {e}"))
+}
+
+fn output_stream<T: SizedSample + FromSample<f32> + 'static>(
+    dev: &Device,
+    cfg: &StreamConfig,
+    signal: Arc<Vec<f32>>,
+) -> Result<Stream, String> {
+    let ch = cfg.channels as usize;
+    let mut at = 0usize;
+    let targets: Vec<usize> = if ch >= 4 { PLAY_CHANNELS.to_vec() } else { vec![0, 1] };
+    dev.build_output_stream(
+        cfg,
+        move |data: &mut [T], _| {
+            for frame in data.chunks_mut(ch) {
+                let v = signal.get(at).copied().unwrap_or(0.0);
+                at += 1;
+                for (c, out) in frame.iter_mut().enumerate() {
+                    *out = T::from_sample(if targets.contains(&c) { v } else { 0.0 });
+                }
+            }
+        },
+        |e| eprintln!("pedal audio output: {e}"),
+        None,
+    )
+    .map_err(|e| format!("could not open the pedal's audio output: {e}"))
+}
+
+impl PedalAudio {
+    fn capture(&self, seconds: f64, play: Option<&[f32]>) -> Result<Recording, String> {
+        let icfg = self.input.default_input_config().map_err(|e| e.to_string())?;
+        let sink = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let cfg: StreamConfig = icfg.clone().into();
+        let istream = by_format!(icfg.sample_format(), input_stream, &self.input, &cfg, sink.clone())?;
+        istream.play().map_err(|e| format!("could not start recording: {e}"))?;
+        let _ostream = match play {
+            Some(signal) => {
+                let out = self.output.as_ref().ok_or("the pedal has no audio output on this computer")?;
+                let range = out
+                    .supported_output_configs()
+                    .map_err(|e| e.to_string())?
+                    .find(|r| r.min_sample_rate().0 <= self.rate && self.rate <= r.max_sample_rate().0)
+                    .ok_or("the pedal's audio output does not run at the same rate as its input")?
+                    .with_sample_rate(cpal::SampleRate(self.rate));
+                let ocfg: StreamConfig = range.clone().into();
+                let s = by_format!(range.sample_format(), output_stream, out, &ocfg, Arc::new(signal.to_vec()))?;
+                s.play().map_err(|e| format!("could not start playing: {e}"))?;
+                Some(s)
+            }
+            None => None,
+        };
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs_f64(seconds) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(_ostream);
+        drop(istream);
+        let samples = std::mem::take(&mut *sink.lock().unwrap());
+        Ok(Recording { samples, sample_rate: self.rate })
+    }
+}
+
+impl AudioIo for PedalAudio {
+    fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+    fn record(&mut self, seconds: f64) -> Result<Recording, String> {
+        self.capture(seconds, None)
+    }
+    fn play_and_record(&mut self, signal: &[f32]) -> Result<Recording, String> {
+        let secs = signal.len() as f64 / self.rate as f64 + 0.5;
+        self.capture(secs, Some(signal))
+    }
+}

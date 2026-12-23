@@ -43,7 +43,7 @@ pub fn with_padding(signal: &[f32], sample_rate: u32, seconds: f64) -> Vec<f32> 
     let pad = (seconds * sample_rate as f64) as usize;
     let mut v = vec![0.0; pad];
     v.extend_from_slice(signal);
-    v.extend(std::iter::repeat(0.0).take(pad));
+    v.resize(v.len() + pad, 0.0);
     v
 }
 
