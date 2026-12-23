@@ -72,3 +72,10 @@ looper, or TONE3000 (and so none for its sign-in).
 ## Tempo and what a draft copies
 
 A draft starts from the open preset's layout, so it used to inherit that preset's tempo. Now `get_loaded_preset` shows `tempo_bpm`, `create_draft` takes `tempo_bpm` (20 to 250; without it the draft starts at 120), and the reply lists what was still copied from the open preset (Command Center commands, snapshot names not renamed, input impedance and pad settings).
+
+An open draft's tempo can be changed with the `tempo` step of `edit_preset` (drafts only: the pedal has no live tempo command in ToneStrand, so on the live preset it is refused).
+
+## Still not possible
+
+- **A draft with no pedal preset open.** A new preset needs a pedal-format document to start from, and ToneStrand has none of its own to bundle. Open or load any pedal preset first (a `.hlx` alone is not enough).
+- **Per-snapshot changes on the live preset.** There is no live command for them; they work in drafts.

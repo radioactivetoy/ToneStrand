@@ -34,6 +34,7 @@ pub enum Change {
     Swap { path: i64, a: usize, b: usize },
     Footswitch { path: i64, position: usize, fs: Option<usize> },
     SnapName { index: usize, name: String },
+    Tempo { bpm: f64 },
     SnapOn { snapshot: usize, path: i64, position: usize, on: bool },
     SnapParam { snapshot: usize, path: i64, position: usize, cab: bool, index: usize, to: f64 },
 }
@@ -211,6 +212,14 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             }
             Ok(vec![Change::SnapName { index: *index, name: old }])
         }
+        Change::Tempo { bpm } => {
+            if ctx.live {
+                return Err("the tempo can only be changed in a draft".into());
+            }
+            let old = preset.tempo().unwrap_or(DEFAULT_TEMPO);
+            preset.set_tempo(*bpm);
+            Ok(vec![Change::Tempo { bpm: old }])
+        }
         Change::SnapOn { snapshot, path, position, on } => {
             if ctx.live {
                 return Err("per-snapshot on/off can only be set in a draft".into());
@@ -296,7 +305,7 @@ impl Builder<'_, '_> {
     fn push(&mut self, c: Change, line: String) -> Result<(), String> {
         let sim_ctx = Ctx { cat: self.ctx.cat, unit: self.ctx.unit, live: false };
         // Per-snapshot changes are refused only on the live preset, which the sim is not.
-        if self.ctx.live && matches!(c, Change::SnapOn { .. } | Change::SnapParam { .. }) {
+        if self.ctx.live && matches!(c, Change::SnapOn { .. } | Change::SnapParam { .. } | Change::Tempo { .. }) {
             return Err("per-snapshot on/off and knob values can only be set in a draft (ask for a draft, or turn live editing off)".into());
         }
         let inv = apply_change(&mut self.sim, &sim_ctx, &c, &mut Vec::new())?;
@@ -479,6 +488,10 @@ impl Builder<'_, '_> {
                 self.push(Change::Swap { path: a.path, a: a.position, b: b.position }, format!("Swap {} with {other}", self.label(m)))?;
             }
             Op::Footswitch { slot, fs } => self.footswitch(*slot, *fs)?,
+            Op::Tempo { bpm } => {
+                let bpm = bpm.clamp(20.0, 250.0);
+                self.push(Change::Tempo { bpm }, format!("Tempo {bpm:.0} BPM"))?;
+            }
             Op::RenameSnapshot { snapshot, name } => {
                 let idx = snapshot
                     .checked_sub(1)
@@ -962,6 +975,23 @@ mod tests {
         let ops = [add("Test Delay", &[]), add("Test Delay", &[]), add("Test Delay", &[])];
         let e = plan("", &ops, &[], &p, &ctx(&c, false)).unwrap_err();
         assert!(e.contains("DSP"), "{e}");
+    }
+
+    #[test]
+    fn the_tempo_can_be_changed_in_a_draft_and_undone_but_not_live() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let plan_d = plan("", &[Op::Tempo { bpm: 84.0 }], &[], &p, &ctx(&c, false)).unwrap();
+        let mut q = p.clone();
+        apply(&plan_d, &mut q, &ctx(&c, false)).unwrap();
+        if p.tempo().is_some() {
+            assert_eq!(q.tempo(), Some(84.0));
+            let mut back = q.clone();
+            run(&plan_d.inverse, &mut back, &ctx(&c, false)).unwrap();
+            assert_eq!(back.tempo(), p.tempo());
+        }
+        let e = plan("", &[Op::Tempo { bpm: 84.0 }], &[], &p, &ctx(&c, true)).unwrap_err();
+        assert!(e.contains("draft"), "{e}");
     }
 
     #[test]

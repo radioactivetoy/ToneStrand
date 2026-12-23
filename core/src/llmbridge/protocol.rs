@@ -50,6 +50,7 @@ pub enum Op {
     Move { slot: usize, to: usize },
     Footswitch { slot: usize, fs: Option<usize> },
     RenameSnapshot { snapshot: usize, name: String },
+    Tempo { bpm: f64 },
     SnapshotOn { snapshot: usize, slot: usize, enabled: bool },
     SnapshotSet { snapshot: usize, slot: usize, param: String, value: f64, cab: bool },
 }
@@ -241,6 +242,9 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
         },
         "move" => Op::Move { slot: slot()?, to: need_uint(v, "to", "the slot to swap with")? },
         "footswitch" => Op::Footswitch { slot: slot()?, fs: uint(v, "footswitch") },
+        "tempo" => Op::Tempo {
+            bpm: v.get("bpm").and_then(Value::as_f64).filter(|b| b.is_finite()).ok_or_else(|| ProtocolError::Bad("'bpm' (20 to 250) is required".into()))?,
+        },
         "rename_snapshot" => Op::RenameSnapshot { snapshot: need_uint(v, "snapshot", "from 1")?, name: need_s(v, "name")? },
         "snapshot_on" => Op::SnapshotOn {
             snapshot: need_uint(v, "snapshot", "from 1")?,
@@ -259,7 +263,7 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
         },
         other => {
             return Err(ProtocolError::Bad(format!(
-            "unknown op '{other}'; use add, replace, remove, set, bypass, move, footswitch, rename_snapshot, snapshot_on or snapshot_set"
+            "unknown op '{other}'; use add, replace, remove, set, bypass, move, footswitch, rename_snapshot, tempo, snapshot_on or snapshot_set"
         )))
         }
     })
@@ -399,8 +403,8 @@ pub fn tool_schemas() -> Value {
     let mut item = block_props();
     item["model"]["description"] = json!("Effect name from search_effects. In a draft, blocks go in this order.");
     let mut step = block_props();
-    step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "snapshot_on", "snapshot_set"],
-        "description": "add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to (swaps two slots on a path). footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
+    step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "tempo", "snapshot_on", "snapshot_set"],
+        "description": "add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to (swaps two slots on a path). footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
     for (k, v) in [
         ("slot", json!({"type": "integer"})),
         ("to", json!({"type": "integer"})),
