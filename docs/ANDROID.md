@@ -146,7 +146,9 @@ none, so the repository secrets sign the release** (the move is not finished, se
 putting a keystore in the environment, check it is the release key: `keytool -list -v -keystore <file>` must show the
 SHA256 fingerprint that starts `01:AC:06:8F` and ends `FE:ED:B3`. The four secrets:
 `ANDROID_KEYSTORE_BASE64` (the keystore file, base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD`. In Windows PowerShell, in a folder outside the repository: (the first line, `-genkeypair`, **only ever the first time**: it makes a new key,
+`ANDROID_KEY_PASSWORD`. To test the Environment's secrets without a release, push a tag named like `v0-keycheck`: the
+"Android signing check" workflow runs with the Environment, checks the four secrets against each other and the
+certificate against the fingerprint above, and release.yml ignores such tags (delete the tag afterwards). In Windows PowerShell, in a folder outside the repository: (the first line, `-genkeypair`, **only ever the first time**: it makes a new key,
 and an APK signed with another key cannot update an installed app)
 
     & "$env:LOCALAPPDATA\Android\jdk17\bin\keytool.exe" -genkeypair -v -keystore tonestrand-release.keystore -alias tonestrand -keyalg RSA -keysize 4096 -validity 10000

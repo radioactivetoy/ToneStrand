@@ -54,7 +54,19 @@ pub(super) fn block_panel(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &mut
         let pad = focus_pad::pad_size(full, ui.ctx().screen_rect().height(), touch);
         let pad_w = pad.x;
         let h = if focus_on { focus_pad::panel_height(pad, touch) } else { super::BODY_H };
+        // A cab with a mic: the pad stands in for the photo (as the Focus pad does), when there is room for a photo column.
+        let mic_left = side && !focus_on && s.kind == Kind::Block && super::mic_pad::has_pad(cat, s.model);
         let mut content = |ui: &mut egui::Ui, left: bool| {
+            if left && mic_left {
+                super::mic_pad::mic_pad(
+                    ui,
+                    DeviceEdit { preset: &mut *ed.preset, live, cmds: &mut *ed.cmds, cat, dirty: &mut *ed.dirty, doc_id: ed.doc_id },
+                    &s,
+                    false,
+                    Some(super::mic_pad::tile_size(super::SIDE_W, h)),
+                );
+                return;
+            }
             if left {
                 if let (Some(sy), Some(model)) = (sym.as_deref(), focus_model) {
                     let id = focus_pad::pad_id(ed.doc_id, &s, sy, ed.preset.current_snapshot());
@@ -67,12 +79,13 @@ pub(super) fn block_panel(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &mut
                 footswitch_row(ui, ed, &s);
                 ui.add_space(4.0);
             }
-            if !focus_on {
+            if !focus_on && !mic_left {
                 super::mic_pad::mic_pad(
                     ui,
                     DeviceEdit { preset: &mut *ed.preset, live, cmds: &mut *ed.cmds, cat, dirty: &mut *ed.dirty, doc_id: ed.doc_id },
                     &s,
                     false,
+                    None,
                 );
             }
             let focus_knobs = match (focus_on, sym.as_deref(), focus_model) {
@@ -92,6 +105,8 @@ pub(super) fn block_panel(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &mut
         };
         if focus_on {
             super::body_section_pad(ui, pad_w, full, h, &mut content);
+        } else if mic_left {
+            super::body_section_pad(ui, super::SIDE_W, full, h, &mut content);
         } else {
             super::body_section(ui, side, full, h, sym.as_deref(), |ui| content(ui, false));
         }
@@ -295,7 +310,19 @@ fn cab_section(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView, sel: usize,
         ui.add_space(6.0);
         ui.separator();
         ui.add_space(6.0);
-        super::body_section(ui, side, full, super::BODY_H, cab_sym, |ui| {
+        let mic_left = side && super::mic_pad::has_pad(cat, Some(cab));
+        let h = super::BODY_H;
+        let mut section = |ui: &mut egui::Ui, left: bool| {
+            if left {
+                super::mic_pad::mic_pad(
+                    ui,
+                    DeviceEdit { preset: &mut *preset, live, cmds: &mut *cmds, cat, dirty: &mut *dirty, doc_id },
+                    s,
+                    true,
+                    Some(super::mic_pad::tile_size(super::SIDE_W, h)),
+                );
+                return;
+            }
             let (name, _, col) = describe(cat, cab);
             let dual = s.model.zip(cat).is_some_and(|(m, c)| c.symbol(m).is_some_and(|x| x.starts_with("HD2_Cab")));
             let mut pick = None;
@@ -313,13 +340,21 @@ fn cab_section(ui: &mut egui::Ui, ed: &mut DeviceEdit, s: &SlotView, sel: usize,
                 }
             }
             ui.add_space(4.0);
-            super::mic_pad::mic_pad(
-                ui,
-                DeviceEdit { preset: &mut *preset, live, cmds: &mut *cmds, cat, dirty: &mut *dirty, doc_id },
-                s,
-                true,
-            );
+            if !mic_left {
+                super::mic_pad::mic_pad(
+                    ui,
+                    DeviceEdit { preset: &mut *preset, live, cmds: &mut *cmds, cat, dirty: &mut *dirty, doc_id },
+                    s,
+                    true,
+                    None,
+                );
+            }
             knob_grid(ui, DeviceEdit { preset: &mut *preset, live, cmds: &mut *cmds, cat, dirty: &mut *dirty, doc_id }, s, sel, true, None);
-        });
+        };
+        if mic_left {
+            super::body_section_pad(ui, super::SIDE_W, full, h, &mut section);
+        } else {
+            super::body_section(ui, side, full, h, cab_sym, |ui| section(ui, false));
+        }
     }
 }

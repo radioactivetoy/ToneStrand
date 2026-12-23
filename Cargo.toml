@@ -1,6 +1,6 @@
 [package]
 name = "tonestrand"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "ToneStrand: preset editor for Helix-family pedals, over USB or through a ToneStrand Box"
 license = "GPL-3.0-or-later"
@@ -43,6 +43,9 @@ tonestrand-core = { path = "core", features = ["test-support"] }
 
 [profile.release]
 opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
 
 [profile.dev]
 opt-level = 1

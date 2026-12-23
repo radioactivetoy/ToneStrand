@@ -472,7 +472,7 @@ impl<'h> Client<'h> {
         let mut url = m.model_url.clone();
         let mut renewed = false;
         for _ in 0..4 {
-            if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1") {
+            if !url.starts_with("https://") && !is_loopback_http(&url) {
                 return Err(Error::Bad("the file address is not https".into()));
             }
             self.pace();
@@ -495,18 +495,47 @@ impl<'h> Client<'h> {
     }
 }
 
+/// The host (and port, when given) of an address, lower case. Anything before an `@` is a login, not the host, so
+/// `https://api.example@evil.example/` is `evil.example`.
 fn host_of(url: &str) -> String {
-    url.split("://").nth(1).unwrap_or("").split(['/', '?']).next().unwrap_or("").to_ascii_lowercase()
+    let authority = url.split("://").nth(1).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
+    // The port a scheme implies is the same address as no port.
+    let scheme = url.split("://").next().unwrap_or("").to_ascii_lowercase();
+    match (scheme.as_str(), host.strip_suffix(":443"), host.strip_suffix(":80")) {
+        ("https", Some(h), _) | ("http", _, Some(h)) => h.to_owned(),
+        _ => host,
+    }
 }
 
-/// A redirect target that may be relative.
+/// A plain-http address whose host is exactly the loopback address (the tests' local server). A host that only
+/// begins with those digits, like `127.0.0.1.evil.example`, is not.
+fn is_loopback_http(url: &str) -> bool {
+    if !url.to_ascii_lowercase().starts_with("http://") {
+        return false;
+    }
+    let host = host_of(url);
+    let name = host.split(':').next().unwrap_or("");
+    name == "127.0.0.1" && host.split(':').nth(1).is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A redirect target that may be relative: a full address, `//host/path`, `/path` or `path` (beside the page it
+/// came from).
 fn resolve(from: &str, loc: &str) -> String {
+    let scheme = from.split("://").next().unwrap_or("https");
+    let rest = from.split("://").nth(1).unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if loc.contains("://") {
         loc.to_owned()
+    } else if let Some(r) = loc.strip_prefix("//") {
+        format!("{scheme}://{r}")
     } else if loc.starts_with('/') {
-        format!("{}://{}{}", from.split("://").next().unwrap_or("https"), host_of(from), loc)
+        format!("{scheme}://{authority}{loc}")
     } else {
-        loc.to_owned()
+        let path = rest[authority.len()..].split(['?', '#']).next().unwrap_or("");
+        let dir = &path[..path.rfind('/').map_or(0, |i| i + 1)];
+        let dir = if dir.is_empty() { "/" } else { dir };
+        format!("{scheme}://{authority}{dir}{loc}")
     }
 }
 
@@ -755,6 +784,26 @@ mod tests {
     fn relative_redirects_resolve() {
         assert_eq!(resolve("https://a.b/x/y", "/z"), "https://a.b/z");
         assert_eq!(resolve("https://a.b/x", "https://c.d/e"), "https://c.d/e");
+        assert_eq!(resolve("https://a.b/x/y", "//c.d/e"), "https://c.d/e");
+        assert_eq!(resolve("https://u@a.b:8/x/y?q=1", "z"), "https://u@a.b:8/x/z");
+        assert_eq!(resolve("https://a.b", "z"), "https://a.b/z");
+        assert_eq!(resolve("https://a.b/x/y/", "z?k=2"), "https://a.b/x/y/z?k=2");
         assert_eq!(host_of("https://A.b:8/x?q"), "a.b:8");
+        assert_eq!(host_of("https://x@evil.example/p"), "evil.example");
+        assert_eq!(host_of("https://a.b#frag@c.d"), "a.b");
+        assert_eq!(host_of("https://a.b:443/x"), "a.b");
+        assert_eq!(host_of("http://a.b:80/x"), "a.b");
+        assert_eq!(host_of("https://a.b:80/x"), "a.b:80");
+    }
+
+    #[test]
+    fn only_the_real_loopback_address_may_use_http() {
+        assert!(is_loopback_http("http://127.0.0.1/x"));
+        assert!(is_loopback_http("http://127.0.0.1:5000/x?q"));
+        assert!(!is_loopback_http("http://127.0.0.1.evil.example/x"));
+        assert!(!is_loopback_http("http://127.0.0.1@evil.example/x"));
+        assert!(!is_loopback_http("http://127.0.0.1:x/x"));
+        assert!(!is_loopback_http("https://127.0.0.1/x"));
+        assert!(!is_loopback_http("http://evil.example/x"));
     }
 }

@@ -27,6 +27,9 @@ struct BlockLayout<'a> {
     body_h: f32,
     paired: bool,
     cab_sym: Option<&'a str>,
+    /// The mic pad stands in for the effect's photo / the cab's photo.
+    mic_main: bool,
+    mic_cab: bool,
 }
 
 /// The selected block's panel: title row, photo (or Focus pad), footswitch, knobs, and the cab's knobs.
@@ -90,11 +93,14 @@ pub(super) fn block_panel(
         });
         let x0 = ui.cursor().left();
         let mut line_y: Option<f32> = None;
-        let layout = BlockLayout { focus, pad_id, pad, left_w, body_h, paired, cab_sym: cab_sym.as_deref() };
+        let mic_main = side && focus.is_none() && super::super::mic_pad::hlx_has_pad(info.as_ref());
+        let mic_cab =
+            side && cab_sym.as_deref().is_some_and(|m| super::super::mic_pad::hlx_has_pad(cat.and_then(|c| c.info_for_hlx(m, false))));
+        let layout = BlockLayout { focus, pad_id, pad, left_w, body_h, paired, cab_sym: cab_sym.as_deref(), mic_main, mic_cab };
         ui.horizontal_top(|ui| {
             ui.set_min_height(total_h);
             if side || focus.is_some() {
-                ui.vertical(|ui| side_column(ui, json, &b, dirty, &layout));
+                ui.vertical(|ui| side_column(ui, json, &b, dirty, &layout, view));
                 ui.add_space(10.0);
                 let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, total_h), egui::Sense::hover());
                 ui.painter().rect_filled(r, CornerRadius::ZERO, line());
@@ -107,8 +113,8 @@ pub(super) fn block_panel(
                 let col_top = ui.cursor().top();
                 footswitch_row(ui, json, &b, fam, &name, dirty);
                 ui.add_space(8.0);
-                if layout.focus.is_none() {
-                    super::super::mic_pad::hlx_mic_pad(ui, json, &b, &b.model, info.as_ref(), dirty);
+                if layout.focus.is_none() && !layout.mic_main {
+                    super::super::mic_pad::hlx_mic_pad(ui, json, &b, &b.model, info.as_ref(), dirty, None);
                 }
                 knob_grid(ui, json, &b, info.as_ref(), &layout, dirty);
                 line_y = cab_controls(ui, json, &b, view, &layout, col_top, dirty);
@@ -185,8 +191,9 @@ fn block_title_row(
 }
 
 /// The left column: the effect's photo, or the Focus pad, and under it the paired cab's photo.
-fn side_column(ui: &mut egui::Ui, json: &mut serde_json::Value, b: &hlx::HlxBlock, dirty: &mut bool, layout: &BlockLayout) {
-    let BlockLayout { focus, pad_id, pad, left_w, body_h, paired, cab_sym } = *layout;
+fn side_column(ui: &mut egui::Ui, json: &mut serde_json::Value, b: &hlx::HlxBlock, dirty: &mut bool, layout: &BlockLayout, view: View) {
+    let BlockLayout { focus, pad_id, pad, left_w, body_h, paired, cab_sym, mic_main, mic_cab } = *layout;
+    let cat = view.cat;
     ui.set_width(left_w);
     if let (Some((symbol, model, params)), Some(id)) = (focus, pad_id) {
         let mut target = HlxTarget { json: &mut *json, block: b, params };
@@ -206,13 +213,35 @@ fn side_column(ui: &mut egui::Ui, json: &mut serde_json::Value, b: &hlx::HlxBloc
         }
     } else {
         ui.spacing_mut().item_spacing.y = 0.0;
-        crate::modelinfo::photo_tile(ui, Some(&b.model), SIDE_W, body_h);
+        if mic_main {
+            let is_stereo = hlx::block(json, b).and_then(|o| o.get("@stereo")).and_then(|v| v.as_bool()).unwrap_or(false);
+            let info = cat.and_then(|c| c.info_for_hlx(&b.model, is_stereo));
+            super::super::mic_pad::hlx_mic_pad(ui, json, b, &b.model, info, dirty, Some(super::super::mic_pad::tile_size(SIDE_W, body_h)));
+        } else {
+            crate::modelinfo::photo_tile(ui, Some(&b.model), SIDE_W, body_h);
+        }
         if paired {
             ui.add_space(13.0);
         }
     }
     if paired {
-        crate::modelinfo::photo_tile(ui, cab_sym, SIDE_W, super::BODY_H);
+        let cab_key = hlx::block(json, b).and_then(|o| o.get("@cab")).and_then(|v| v.as_str()).map(str::to_owned);
+        match (mic_cab, cab_key, cab_sym) {
+            (true, Some(key), Some(model)) => {
+                let cab_block = hlx::HlxBlock {
+                    dsp: b.dsp.clone(),
+                    key,
+                    model: String::new(),
+                    path: b.path,
+                    position: b.position,
+                    enabled: Some(true),
+                };
+                let info = cat.and_then(|c| c.info_for_hlx(model, false));
+                let size = super::super::mic_pad::tile_size(SIDE_W, super::BODY_H);
+                super::super::mic_pad::hlx_mic_pad(ui, json, &cab_block, model, info, dirty, Some(size));
+            }
+            _ => crate::modelinfo::photo_tile(ui, cab_sym, SIDE_W, super::BODY_H),
+        }
     }
 }
 
@@ -445,7 +474,9 @@ fn cab_controls(
                     }
                 }
                 ui.add_space(4.0);
-                super::super::mic_pad::hlx_mic_pad(ui, json, &cab_block, &cab_model, cab_info.as_ref(), dirty);
+                if !layout.mic_cab {
+                    super::super::mic_pad::hlx_mic_pad(ui, json, &cab_block, &cab_model, cab_info.as_ref(), dirty, None);
+                }
                 let mut cab_moved: Option<(String, serde_json::Value)> = None;
                 ui.push_id(&cab_block.key, |ui| {
                     let per_row = shared::knobs_per_row(ui.available_width());

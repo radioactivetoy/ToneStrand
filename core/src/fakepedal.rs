@@ -968,3 +968,42 @@ fn relinking_an_ir_slot_backs_up_writes_and_leaves_other_presets_alone() {
     assert_eq!(kept(&dir), vec![linked], "the preset is kept as it was before the write");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A pedal that says it is on the new preset at once but sends the old preset's document until `stale` has passed
+/// since the switch (the lead in docs/REVIEW-2026-12.md: the number changes before the preset). Not seen on a real
+/// pedal; this is the worst case the code should survive.
+fn slow_switching_pedal(stale: Duration) -> (Session, Vec<u8>) {
+    let (old, new) = (tagged_document("OLD"), tagged_document("NEW"));
+    let state = Arc::new(Mutex::new((4i64, std::time::Instant::now())));
+    let (o, n) = (old.clone(), new.clone());
+    let (s, _) = open(move |opcode, args| match opcode {
+        op::SELECT_PRESET => {
+            *state.lock().unwrap() = (args.get(key::PRESET_INDEX).and_then(Value::as_i64).unwrap_or(0), std::time::Instant::now());
+            Reply::Ok(Value::Nil)
+        }
+        op::PRESET_INFO => Reply::Ok(Value::map(vec![
+            (key::SETLIST, Value::int(0)),
+            (key::PRESET_INDEX, Value::int(state.lock().unwrap().0)),
+            (key::NAME, Value::str("Clean Tone\0")),
+        ])),
+        op::READ_PRESET => {
+            let st = state.lock().unwrap();
+            Reply::Ok(Value::Bin(if st.0 == 5 && st.1.elapsed() < stale { o.clone() } else { n.clone() }, 0xc4))
+        }
+        _ => friendly(opcode, args),
+    });
+    (s, new)
+}
+
+#[test]
+fn loading_a_preset_reads_the_new_document_not_the_one_before_the_switch_finished() {
+    use crate::device::Cmd;
+    let (mut s, new) = slow_switching_pedal(Duration::from_millis(25));
+    let events = run_one(&mut s, Cmd::Select(0, 5));
+    let docs: Vec<&Vec<u8>> = events
+        .iter()
+        .filter_map(|e| if let Event::Document { live: true, index: 5, blob: Some(b), .. } = e { Some(b) } else { None })
+        .collect();
+    assert_eq!(docs.len(), 1);
+    assert!(docs[0] == &new, "the live tab got the previous preset's document");
+}

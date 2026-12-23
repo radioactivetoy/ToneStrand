@@ -2,7 +2,34 @@
 
 use eframe::egui;
 
+/// Keep a note of a crash beside the settings (`crash.log`), so a report can say what happened after the window is
+/// gone. It holds the panic message, the place in the code and the version; the file is started over past 64 KB.
+fn install_panic_log() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(dir) = dirs::config_dir().map(|d| d.join("ToneStrand")) {
+            let path = dir.join("crash.log");
+            let big = std::fs::metadata(&path).map(|m| m.len() > 64 * 1024).unwrap_or(false);
+            let _ = std::fs::create_dir_all(&dir);
+            let mut open = std::fs::OpenOptions::new();
+            open.create(true);
+            if big {
+                open.write(true).truncate(true);
+            } else {
+                open.append(true);
+            }
+            if let Ok(mut f) = open.open(&path) {
+                use std::io::Write;
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let _ = writeln!(f, "[{secs}] ToneStrand {}: {info}", env!("CARGO_PKG_VERSION"));
+            }
+        }
+        previous(info);
+    }));
+}
+
 fn main() -> eframe::Result<()> {
+    install_panic_log();
     let args: Vec<String> = std::env::args().collect();
     if tonestrand::cli::run(&args) {
         return Ok(());

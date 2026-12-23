@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.1 - 2026-12-23
+
+A maintenance release: fixes from the December review, a hardened TONE3000 browser, and the first release signed with the Android keys kept in a protected GitHub environment.
+
+### Fixed
+
+- **TONE3000:** clicking into the client ID field and away no longer signs you out; only a real edit does. Redirects are followed correctly, default ports are handled, and a download's weights fingerprint is checked.
+- Loading a preset survives a pedal that changes its number before it sends the document.
+- The local-address check is exact (a host that only starts with "localhost" is no longer trusted), and a crash leaves a log.
+- The mic pad now sits over the cab's photo, as in Focus mode (narrow windows keep the old pad beside the knobs).
+
+### Security
+
+- Dependency audit: `serde_json` and `url` updated (RUSTSEC-2026-0592, 0649, 0650, 0659); the `quick-xml` advisories are accepted with reasons written down.
+- The release build is tighter (release profile), and the Rust toolchain is pinned to 1.97.0 in CI and releases.
+- Android release signing keys are read from a protected `android-signing` environment that only `v*` tags can use.
+
 ## 1.0.0 - 2026-12-19
 
 The first full release: ToneStrand leaves beta. It is still built and checked on an HX Stomp; the other units are supported from their documented layouts.

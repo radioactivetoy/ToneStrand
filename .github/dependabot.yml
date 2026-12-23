@@ -1,0 +1,21 @@
+# Weekly update pull requests for Rust crates and for the actions the workflows use.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    # These need windows-sys 0.61, whose import libraries need dlltool and a C toolchain; the maintainer's
+    # windows-gnu PC has none. Remove an entry once that PC can build it.
+    ignore:
+      - dependency-name: rfd
+        versions: [">=0.16"]
+      - dependency-name: dirs
+        versions: [">=6"]
+      - dependency-name: mdns-sd
+        versions: [">=0.14"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

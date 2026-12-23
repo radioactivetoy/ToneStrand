@@ -5,11 +5,15 @@ on:
   pull_request:
   push:
     branches: [main]
+  # "Run workflow" on a branch in the Actions tab runs every job, the macOS one included.
+  workflow_dispatch:
 
 # The jobs only read the code and upload build artifacts; the token needs no more.
 permissions:
   contents: read
 
+# Rust is pinned in every `dtolnay/rust-toolchain` step (toolchain: 1.97.0), so a new release can't turn clippy red
+# unannounced. Dependabot does not move it: bump all of them together, and fix any new clippy findings in that change.
 jobs:
   check:
     runs-on: windows-latest
@@ -17,6 +21,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.97.0
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       # Tests that need HX Edit's files skip themselves when it isn't installed (as here). The built-in effects list
@@ -30,8 +35,9 @@ jobs:
       - name: Build
         run: cargo build --workspace --all-targets
 
-  # The app has been run mostly on Windows. This only checks that it builds (and its tests pass) on macOS, where HX Edit exists (the built-in effects list is tested there too), so a change that breaks macOS is seen early. It runs when a pull request is opened or main changes.
+  # The app has been run mostly on Windows. This only checks that it builds (and its tests pass) on macOS, where HX Edit exists (the built-in effects list is tested there too), so a change that breaks macOS is seen early. It runs when main changes, and when started by hand (Actions > CI > Run workflow); not on pull requests, because GitHub's macOS runners are often short and the queued job is cancelled (17 of 30 runs on 2026-12-23).
   portable:
+    if: github.event_name != 'pull_request'
     # Informational until it has been seen to pass: a failure here does not fail the run.
     continue-on-error: true
     runs-on: ${{ matrix.os }}
@@ -42,6 +48,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.0
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --workspace --all-targets
@@ -57,6 +65,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.0
       - uses: Swatinem/rust-cache@v2
       - name: Tests
         run: cargo test --workspace
@@ -84,6 +94,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.97.0
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:

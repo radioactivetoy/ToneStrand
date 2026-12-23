@@ -55,7 +55,14 @@ pub fn file_name(tone: &Tone, model: &Model, several: bool) -> String {
 /// Write the model into `dir` without replacing anything. `bytes` must be a JSON object (a `.nam` file is one).
 pub fn save_model(dir: &Path, tone: &Tone, model: &Model, several: bool, bytes: &[u8]) -> Result<PathBuf, String> {
     match serde_json::from_slice::<serde_json::Value>(bytes) {
-        Ok(v) if v.is_object() => {}
+        Ok(v) if v.is_object() => {
+            // The file carries the same fingerprint of its weights that the API lists for the model
+            // (`nam-content-v1:` and 64 hex digits). Older files have none; then there is nothing to compare.
+            let inside = v.pointer("/metadata/weights_hash").and_then(|h| h.as_str()).unwrap_or("");
+            if !inside.is_empty() && !model.content_hash.is_empty() && inside != model.content_hash {
+                return Err("the file is not the model TONE3000 listed (its fingerprint differs), so nothing was saved".into());
+            }
+        }
         _ => return Err("what TONE3000 sent is not a NAM capture, so nothing was saved".into()),
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("can't make {} ({e})", dir.display()))?;
@@ -122,6 +129,23 @@ mod tests {
             (note["creator"].as_str(), note["license"].as_str(), note["content_hash"].as_str()),
             (Some("Jo"), Some("cc-by"), Some("h"))
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_a_file_whose_fingerprint_is_not_the_listed_one() {
+        let dir = std::env::temp_dir().join(format!("t3k-save-hash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let listed = format!("nam-content-v1:{}", "a".repeat(64));
+        let m = Model { content_hash: listed.clone(), ..Default::default() };
+        let other = format!(r#"{{"metadata":{{"weights_hash":"nam-content-v1:{}"}}}}"#, "b".repeat(64));
+        assert!(save_model(&dir, &tone(), &m, false, other.as_bytes()).unwrap_err().contains("fingerprint"));
+        assert!(!dir.exists(), "nothing is written");
+        let same = format!(r#"{{"metadata":{{"weights_hash":"{listed}"}}}}"#);
+        assert!(save_model(&dir, &tone(), &m, false, same.as_bytes()).is_ok());
+        // An older file with no fingerprint, or a model with no listed one, is not refused.
+        assert!(save_model(&dir, &tone(), &m, false, br#"{"version":"0.5"}"#).is_ok());
+        assert!(save_model(&dir, &tone(), &Model::default(), false, other.as_bytes()).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

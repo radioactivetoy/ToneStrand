@@ -60,14 +60,15 @@ pub(super) fn point_of(position_value: f64, distance_value: f64, position: Axis,
 
 /// The pad itself: draws it with the puck at `at` (0 to 1 from the left and the top) and returns where the pointer put it
 /// this frame, if it did, and whether that ends the gesture (a release or a tap).
-fn pad_widget(ui: &mut egui::Ui, at: (f64, f64), symbol: Option<&str>) -> (Option<(f64, f64)>, bool) {
+/// `tile` is the room of the photo column the pad stands in for: then the pad fills it.
+fn pad_widget(ui: &mut egui::Ui, at: (f64, f64), symbol: Option<&str>, tile: Option<Vec2>) -> (Option<(f64, f64)>, bool) {
     let photo = symbol.and_then(|s| crate::modelinfo::photo(ui.ctx(), s));
-    let size = match (theme::touch(), photo.is_some()) {
+    let size = tile.unwrap_or(match (theme::touch(), photo.is_some()) {
         (true, true) => Vec2::new(340.0, 240.0),
         (true, false) => Vec2::new(240.0, 170.0),
         (false, true) => Vec2::new(260.0, 180.0),
         (false, false) => Vec2::new(180.0, 130.0),
-    };
+    });
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
     let inner = rect.shrink(8.0);
     let puck = egui::pos2(inner.left() + at.0 as f32 * inner.width(), inner.top() + at.1 as f32 * inner.height());
@@ -100,6 +101,29 @@ fn pad_widget(ui: &mut egui::Ui, at: (f64, f64), symbol: Option<&str>) -> (Optio
     (hit, resp.drag_stopped() || resp.clicked())
 }
 
+/// The room for the pad in a photo column of this size (a line under it holds its label).
+pub(super) fn tile_size(w: f32, h: f32) -> Vec2 {
+    Vec2::new(w, (h - 24.0).max(60.0))
+}
+
+/// Under a pad that stands in for the photo: its name and a "?" with what the two directions do.
+fn tile_label(ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Mic placement").small().color(muted()));
+        theme::help(ui, "Drag the dot to place the mic. Across is its Position, down is its Distance (close at the top).");
+    });
+}
+
+/// Whether a catalog model has a mic's two knobs (so the pad can stand in for its photo).
+pub(super) fn has_pad(cat: Option<&Catalog>, model: Option<i64>) -> bool {
+    cat.zip(model).is_some_and(|(c, m)| axes(c, m).is_some())
+}
+
+/// Whether a file's block model has a mic's two knobs.
+pub(super) fn hlx_has_pad(info: Option<&crate::catalog::ModelInfo>) -> bool {
+    info.and_then(hlx_axes).is_some()
+}
+
 /// The pad's labels, beside it.
 fn pad_labels(ui: &mut egui::Ui) {
     ui.vertical(|ui| {
@@ -118,14 +142,15 @@ pub(super) fn hlx_mic_pad(
     symbol: &str,
     info: Option<&crate::catalog::ModelInfo>,
     dirty: &mut bool,
+    tile: Option<Vec2>,
 ) {
     let Some((px, py)) = info.and_then(hlx_axes) else { return };
     let (kx, ky) = (info.map(|i| i.params[px.index].id.clone()), info.map(|i| i.params[py.index].id.clone()));
     let (Some(kx), Some(ky)) = (kx, ky) else { return };
     let read = |json: &serde_json::Value, k: &str| crate::hlx::block(json, block).and_then(|o| o.get(k)).and_then(|v| v.as_f64());
     let (Some(vx), Some(vy)) = (read(json, &kx), read(json, &ky)) else { return };
-    ui.horizontal(|ui| {
-        let (hit, _) = pad_widget(ui, point_of(vx, vy, px, py), Some(symbol));
+    let mut body = |ui: &mut egui::Ui| {
+        let (hit, _) = pad_widget(ui, point_of(vx, vy, px, py), Some(symbol), tile);
         if let Some((x, y)) = hit {
             let (nx, ny) = values_at(x, y, px, py);
             for (k, old, nv) in [(&kx, vx, nx), (&ky, vy, ny)] {
@@ -139,14 +164,24 @@ pub(super) fn hlx_mic_pad(
                 }
             }
         }
-        pad_labels(ui);
-    });
-    ui.add_space(4.0);
+    };
+    if tile.is_some() {
+        ui.vertical(|ui| {
+            body(ui);
+            tile_label(ui);
+        });
+    } else {
+        ui.horizontal(|ui| {
+            body(ui);
+            pad_labels(ui);
+        });
+        ui.add_space(4.0);
+    }
 }
 
 /// Draw the pad for the cab (`cab`: the second one of an amp's block or a dual cab) of block `s`. Does nothing for a
 /// model without a mic's two knobs.
-pub(super) fn mic_pad(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, cab: bool) {
+pub(super) fn mic_pad(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, cab: bool, tile: Option<Vec2>) {
     let DeviceEdit { preset, live, cmds, cat, dirty, .. } = ed;
     let model = if cab { s.paired } else { s.model };
     let Some((cat, model)) = cat.zip(model) else { return };
@@ -157,8 +192,8 @@ pub(super) fn mic_pad(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, cab: bool
         preset.slot_at(s.global).map(|x| x.values).unwrap_or_else(|| s.values.clone())
     };
     let (Some(vx), Some(vy)) = (values.get(px.index).and_then(Value::as_f64), values.get(py.index).and_then(Value::as_f64)) else { return };
-    ui.horizontal(|ui| {
-        let (hit, commit) = pad_widget(ui, point_of(vx, vy, px, py), cat.symbol(model));
+    let mut body = |ui: &mut egui::Ui| {
+        let (hit, commit) = pad_widget(ui, point_of(vx, vy, px, py), cat.symbol(model), tile);
         let mut moved = false;
         if let Some((x, y)) = hit {
             let (nx, ny) = values_at(x, y, px, py);
@@ -187,9 +222,19 @@ pub(super) fn mic_pad(ui: &mut egui::Ui, ed: DeviceEdit, s: &SlotView, cab: bool
                 }
             }
         }
-        pad_labels(ui);
-    });
-    ui.add_space(4.0);
+    };
+    if tile.is_some() {
+        ui.vertical(|ui| {
+            body(ui);
+            tile_label(ui);
+        });
+    } else {
+        ui.horizontal(|ui| {
+            body(ui);
+            pad_labels(ui);
+        });
+        ui.add_space(4.0);
+    }
 }
 
 #[cfg(test)]
