@@ -25,7 +25,7 @@ The AI does its own research on the web (gear, songs, articles, forums). ToneStr
 |---|---|
 | `get_rig`, `get_tone_guide` | Your rig (if shared); block order, typical settings, fixes for "muddy" or "harsh", pick attack, ambient and math-rock textures. |
 | `search_effects`, `describe_effect` | The unit's effects by name, real gear (from the effects list), category or purpose; description, notable players, DSP cost, every knob with its range, default and choices. |
-| `get_loaded_preset` | The preset being edited: slots, effects, knobs, footswitches, snapshots, DSP per path, limits. Names and numbers only: no file paths or notes. |
+| `get_loaded_preset` | The preset being edited: slots, effects, knobs, footswitches, snapshots, DSP per path, limits, and `signal_flow_per_path`: the order of the blocks and, on a split path, which blocks are before the split, on the upper and lower lane and after the merge (so it can tell whether an amp on the parallel lane reaches a cab). An edit that places, removes or moves a block on a split path repeats this in its notes. Names and numbers only: no file paths or notes. |
 | `edit_preset` | One whole change: add, replace, remove, set a knob, bypass, move (swap), footswitch, rename a snapshot; in drafts also per-snapshot on/off and knob values. All steps are checked together; if one is wrong nothing is applied. Optional `sources` say which settings come from an article or forum and which are guesses. |
 | `add_block`, `replace_block`, `remove_block`, `set_param`, `set_bypass` | Shortcuts for a one-step edit. |
 | `create_draft` | A whole new preset in a new tab (footswitches, snapshot names, per-snapshot settings). |

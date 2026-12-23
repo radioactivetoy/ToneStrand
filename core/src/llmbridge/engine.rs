@@ -514,16 +514,25 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
-    /// The first empty slot of path 0 after the last effect (else the first empty one).
+    /// The first empty slot of path 0's main lane after the last effect (else the first empty one). The lower lane (the
+    /// slots after the split) is only used when a slot there is named.
     fn first_free(&self) -> Result<SlotView, String> {
         let slots: Vec<SlotView> = self.sim.slots().into_iter().filter(|s| s.path == 0).collect();
-        let last = slots.iter().filter(|s| s.kind == Kind::Block).map(|s| s.position).max();
-        slots
+        let input = slots.iter().find(|s| s.kind == Kind::Input).map(|s| s.position);
+        let output = slots.iter().find(|s| s.kind == Kind::Output).map(|s| s.position);
+        let main: Vec<&SlotView> = slots
             .iter()
+            .filter(|s| match (input, output) {
+                (Some(a), Some(b)) => s.position > a && s.position < b,
+                _ => true,
+            })
+            .collect();
+        let last = main.iter().filter(|s| s.kind == Kind::Block).map(|s| s.position).max();
+        main.iter()
             .find(|s| s.kind == Kind::Empty && last.is_none_or(|l| s.position > l))
-            .or_else(|| slots.iter().find(|s| s.kind == Kind::Empty))
-            .cloned()
-            .ok_or_else(|| "no empty slot is left; remove or replace an effect first".to_owned())
+            .or_else(|| main.iter().find(|s| s.kind == Kind::Empty))
+            .map(|s| (*s).clone())
+            .ok_or_else(|| "no empty slot is left on the main lane; remove or replace an effect first".to_owned())
     }
 
     /// Checks on the whole preset after every step: the unit's limits and the document itself.
@@ -550,6 +559,19 @@ impl Builder<'_, '_> {
             let polys = on_path.iter().filter(|s| s.model.is_some_and(|m| cat.is_poly(m))).count();
             if polys > 1 {
                 return Err(format!("path {} would have {polys} Poly effects; a path runs at most one", path + 1));
+            }
+        }
+        // An edit that places, removes or moves a block on a split path says where the lanes part and rejoin after it,
+        // so the LLM can tell which blocks process which lane (a cab only before the merge does not reach the other lane).
+        let touches_layout =
+            self.plan.changes.iter().any(|c| matches!(c, Change::Place { .. } | Change::Clear { .. } | Change::Swap { .. }));
+        if touches_layout {
+            for path in 0..fam.paths as i64 {
+                if let Some((summary, j)) = routing(&self.sim, cat, path) {
+                    if j["split"] == true {
+                        self.plan.notes.push(format!("After this change, {summary}"));
+                    }
+                }
             }
         }
         self.sim.encode_checked().map_err(|e| format!("the result could not be made into a valid preset: {e}"))?;
@@ -620,6 +642,92 @@ pub fn draft(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Where the paths split and rejoin.
+
+/// How a path's signal flows, for the LLM: the order of the blocks and, when the path is split, which blocks are before
+/// the split, on the upper and lower lane, and after the merge. `None` for a path with no slots.
+///
+/// A path's slots are stored as: input, the main lane's slots, the split, the lower lane's slots, the merge, output.
+/// The split and the merge each "attach" before one main-lane slot: that is where the lanes part and rejoin.
+pub fn routing(preset: &DevicePreset, cat: &Catalog, path: i64) -> Option<(String, Json)> {
+    let slots: Vec<SlotView> = preset.slots().into_iter().filter(|s| s.path == path).collect();
+    if slots.is_empty() {
+        return None;
+    }
+    let name = |s: &SlotView| -> Option<String> {
+        let m = s.model.filter(|_| s.kind == Kind::Block)?;
+        let mut n = format!("{} (slot {})", cat.model_name(m), s.global);
+        if let Some(c) = s.paired {
+            n = format!("{} + {} (slot {})", cat.model_name(m), cat.model_name(c), s.global);
+        }
+        if s.enabled == Some(false) {
+            n.push_str(" [off]");
+        }
+        Some(n)
+    };
+    let pos_of = |k: Kind| slots.iter().find(|s| s.kind == k).map(|s| s.position);
+    let (input, output, split, join) = (pos_of(Kind::Input), pos_of(Kind::Output), pos_of(Kind::Split), pos_of(Kind::Join));
+    let parallel = matches!((split, join), (Some(a), Some(b)) if a < b) && preset.split_active(path);
+    let lower: Vec<&SlotView> = match (split, join) {
+        (Some(a), Some(b)) if parallel => slots.iter().filter(|s| s.position > a && s.position < b).collect(),
+        _ => Vec::new(),
+    };
+    let main: Vec<&SlotView> = slots
+        .iter()
+        .filter(|s| {
+            let inside = match (input, output) {
+                (Some(a), Some(b)) => s.position > a && s.position < b,
+                _ => true,
+            };
+            inside && matches!(s.kind, Kind::Block | Kind::Empty) && !lower.iter().any(|l| l.position == s.position)
+        })
+        .collect();
+    let names = |list: &[&SlotView]| -> Vec<String> { list.iter().filter_map(|s| name(s)).collect() };
+    if !parallel {
+        let chain = names(&main);
+        let summary = format!("Path {}: Input → {}Output", path + 1, chain.iter().map(|n| format!("{n} → ")).collect::<String>());
+        return Some((summary.clone(), json!({"path": path + 1, "split": false, "blocks_in_order": chain, "summary": summary})));
+    }
+    let split_at = split.and_then(|p| preset.attach(path, p)).unwrap_or(0);
+    let merges = preset.lanes_merge(path);
+    let join_at = join.and_then(|p| preset.attach(path, p)).filter(|_| merges).unwrap_or(i64::MAX);
+    let at = |s: &&SlotView| s.position as i64;
+    let before: Vec<&SlotView> = main.iter().filter(|s| at(s) < split_at).copied().collect();
+    let upper: Vec<&SlotView> = main.iter().filter(|s| at(s) >= split_at && at(s) < join_at).copied().collect();
+    let after: Vec<&SlotView> = main.iter().filter(|s| at(s) >= join_at).copied().collect();
+    let kind = split
+        .and_then(|p| slots.iter().find(|s| s.position == p))
+        .and_then(|s| s.model)
+        .map(|m| cat.model_name(m))
+        .unwrap_or_else(|| "Split".into());
+    let join_txt = |v: &[String]| if v.is_empty() { "(nothing)".to_owned() } else { v.join(" → ") };
+    let (b, u, l, a) = (names(&before), names(&upper), names(&lower), names(&after));
+    let summary = if merges {
+        format!(
+            "Path {}: Input → {}SPLIT [{kind}] → upper lane: {} | lower lane: {} → MERGE → {}Output. Blocks AFTER the merge process both lanes; blocks on a lane process only that lane.",
+            path + 1,
+            b.iter().map(|n| format!("{n} → ")).collect::<String>(),
+            join_txt(&u),
+            join_txt(&l),
+            a.iter().map(|n| format!("{n} → ")).collect::<String>(),
+        )
+    } else {
+        format!(
+            "Path {}: Input → {}SPLIT [{kind}] → upper lane: {} → Output | lower lane: {} → its own separate output (the lanes do NOT merge, so nothing on one lane is processed by blocks on the other).",
+            path + 1,
+            b.iter().map(|n| format!("{n} → ")).collect::<String>(),
+            join_txt(&u),
+            join_txt(&l),
+        )
+    };
+    Some((
+        summary.clone(),
+        json!({"path": path + 1, "split": true, "split_type": kind, "lanes_merge": merges,
+            "before_the_split": b, "upper_lane": u, "lower_lane": l, "after_the_merge": a, "summary": summary}),
+    ))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Reading.
 
 /// The preset as the LLM sees it: names, knob values and ranges, never paths or notes.
@@ -671,14 +779,15 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
             (k, _) => slots.push(json!({"slot": s.global, "path": s.path + 1, "kind": k.label()})),
         }
     }
+    let paths: Vec<Json> = (0..fam.paths as i64).filter_map(|p| routing(preset, cat, p).map(|(_, j)| j)).collect();
     let snaps: Vec<Json> = preset.snapshot_names().iter().enumerate().map(|(i, n)| json!({"snapshot": i + 1, "name": n})).collect();
     let used = preset.slots().iter().filter(|s| s.kind == Kind::Block && s.model.is_some()).count();
     json!({
         "preset_name": name, "unit": unit_name, "editing_the_pedal_live": live,
-        "slots": slots, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1,
+        "slots": slots, "signal_flow_per_path": paths, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1,
         "effects_used": used, "effects_max": fam.max_blocks, "footswitches": fam.fs_count,
         "dsp_percent_per_path_estimate": dsp.iter().map(|c| (c / DSP_BUDGET * 1000.0).round() / 10.0).collect::<Vec<f64>>(),
-        "notes": "Slot numbers are used by edit_preset. Values are in each knob's own range (min to max). Snapshots count from 1.",
+        "notes": "signal_flow_per_path shows, for each path, the order of the blocks and where a split parts the lanes and the merge rejoins them: a block only processes the lanes it sits on or after the merge. Slot numbers are used by edit_preset. Values are in each knob's own range (min to max). Snapshots count from 1.",
     })
 }
 
@@ -874,5 +983,105 @@ mod tests {
         let c = cat();
         let e = resolve_model(&c, STOMP, "Test IR", false).unwrap_err();
         assert!(e.contains("no effect named"), "{e}");
+    }
+
+    /// One path as the pedal keeps it: input, four main places, output, split, two lower places, merge. The split sits
+    /// before main place 2 and the merge before main place 4 (so place 4 is after the merge).
+    fn split_preset(c: &Catalog, merge_attach: i64) -> DevicePreset {
+        let amp = c.number_of_symbol("TS_TestAmp").unwrap();
+        let cab = c.number_of_symbol("TS_TestCab").unwrap();
+        let values = || Value::map(vec![(2, Value::int(0)), (3, Value::int(0)), (4, Value::Array(Vec::new(), crate::msgpack::AUTO))]);
+        let io = |kind: i64, route_key: i64| {
+            Value::map(vec![(19, Value::int(kind)), (20, Value::map(vec![(route_key, Value::int(1)), (7, values())]))])
+        };
+        let empty = || Value::map(vec![(19, Value::int(8)), (20, Value::Nil)]);
+        let marker = |merge: bool, attach: i64| {
+            let lane_b = Value::map(vec![(if merge { 6 } else { 5 }, Value::int(0)), (7, values())]);
+            let record = Value::map(vec![
+                (8, Value::int(if merge { 151 } else { 257 })),
+                (13, Value::int(attach)),
+                (10, Value::Bool(true)),
+                (7, values()),
+            ]);
+            let body =
+                Value::map(vec![(if merge { 16 } else { 14 }, lane_b), (if merge { 17 } else { 15 }, record), (18, Value::Bool(true))]);
+            Value::map(vec![(19, Value::int(if merge { 3 } else { 2 })), (20, body)])
+        };
+        let slots = vec![
+            io(0, 5),
+            block_slot(c, amp, None, true, true), // position 1: before the split
+            block_slot(c, amp, None, true, true), // position 2: upper lane
+            empty(),
+            block_slot(c, cab, None, true, true), // position 4: after the merge
+            io(1, 6),
+            marker(false, 2),
+            block_slot(c, amp, None, true, true), // position 7: lower lane
+            empty(),
+            marker(true, merge_attach),
+        ];
+        DevicePreset::path_for_tests(slots)
+    }
+
+    #[test]
+    fn the_routing_says_which_blocks_are_before_the_split_on_each_lane_and_after_the_merge() {
+        let c = cat();
+        let p = split_preset(&c, 4);
+        let (summary, j) = routing(&p, &c, 0).unwrap();
+        assert_eq!(j["split"], true, "{summary}");
+        assert_eq!(j["lanes_merge"], true);
+        assert_eq!(j["before_the_split"].as_array().unwrap().len(), 1);
+        assert_eq!(j["upper_lane"].as_array().unwrap().len(), 1);
+        assert_eq!(j["lower_lane"].as_array().unwrap().len(), 1);
+        let after = j["after_the_merge"].as_array().unwrap();
+        assert_eq!(after.len(), 1);
+        assert!(after[0].as_str().unwrap().starts_with("Test Cab"), "the cab is after the merge: {summary}");
+        assert!(summary.contains("MERGE") && summary.contains("lower lane"));
+    }
+
+    #[test]
+    fn a_merge_after_the_cab_leaves_the_cab_before_the_merge() {
+        let c = cat();
+        // The merge sits past the last main place: the cab at place 4 is then on the upper lane only.
+        let p = split_preset(&c, 5);
+        let (_, j) = routing(&p, &c, 0).unwrap();
+        assert!(j["after_the_merge"].as_array().unwrap().is_empty());
+        let upper: Vec<&str> = j["upper_lane"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
+        assert!(upper.iter().any(|n| n.starts_with("Test Cab")), "{upper:?}");
+    }
+
+    #[test]
+    fn the_preset_the_llm_reads_includes_the_routing() {
+        let c = cat();
+        let p = split_preset(&c, 4);
+        let j = preset_json(&p, &ctx(&c, false), "Mine", false);
+        assert_eq!(j["signal_flow_per_path"][0]["split"], true);
+        assert!(j["notes"].as_str().unwrap().contains("signal_flow_per_path"));
+    }
+
+    #[test]
+    fn an_edit_on_a_split_path_reports_where_the_lanes_part_and_rejoin() {
+        let c = cat();
+        let p = split_preset(&c, 4);
+        let ops = [Op::Replace { slot: 2, spec: BlockSpec { model: "Test Amp".into(), ..BlockSpec::default() } }];
+        let plan = plan("", &ops, &[], &p, &ctx(&c, false)).unwrap();
+        assert!(plan.notes.iter().any(|n| n.starts_with("After this change, Path 1") && n.contains("MERGE")), "{:?}", plan.notes);
+    }
+
+    #[test]
+    fn a_new_block_goes_on_the_main_lane_not_the_lower_lane() {
+        let c = cat();
+        let p = split_preset(&c, 4);
+        // The only empty main place is position 3; the empty lower-lane place (position 8) is never chosen on its own.
+        let plan = plan("", &[add("Test Amp", &[])], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(plan.lines[0].ends_with("in slot 3"), "{:?}", plan.lines);
+    }
+
+    #[test]
+    fn a_path_with_no_split_reads_as_a_plain_chain() {
+        let c = cat();
+        let p = preset(&c, 2);
+        let (summary, j) = routing(&p, &c, 0).unwrap();
+        assert_eq!(j["split"], false);
+        assert!(summary.starts_with("Path 1: Input → Test Amp"), "{summary}");
     }
 }
