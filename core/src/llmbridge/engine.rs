@@ -1,0 +1,803 @@
+//! Checking and applying an LLM's edit.
+//!
+//! `plan` reads an `Edit` (a list of steps) against a copy of the preset, step by step, and either refuses it with a
+//! plain reason (nothing is changed) or returns a `Plan`: the concrete `Change`s, a diff in words, the reasons the
+//! person's click is needed, and the inverse changes that undo it. `apply` runs the changes on the real preset and
+//! returns the commands the pedal needs when the preset is live. The app always re-plans just before applying.
+
+use serde_json::{json, Value as Json};
+
+use crate::catalog::{format_value, Catalog, Param, DSP_BUDGET};
+use crate::device::Cmd;
+use crate::devpreset::{block_slot, DevicePreset, Kind, SlotView};
+use crate::msgpack::Value;
+use crate::snapshots::family_of_device;
+
+use super::knowledge::{param_json, resolve_model};
+use super::limits::{judge, Verdict};
+use super::protocol::{BlockSpec, Op, Source};
+
+pub struct Ctx<'a> {
+    pub cat: &'a Catalog,
+    /// The unit number (see `snapshots::UNITS`).
+    pub unit: i64,
+    /// The preset is the pedal's loaded preset: changes also go to the pedal.
+    pub live: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Place { path: i64, position: usize, model: i64, cab: Option<i64>, replacing: bool },
+    Clear { path: i64, position: usize },
+    Param { path: i64, position: usize, cab: bool, index: usize, to: f64 },
+    Enable { path: i64, position: usize, on: bool },
+    Swap { path: i64, a: usize, b: usize },
+    Footswitch { path: i64, position: usize, fs: Option<usize> },
+    SnapName { index: usize, name: String },
+    SnapOn { snapshot: usize, path: i64, position: usize, on: bool },
+    SnapParam { snapshot: usize, path: i64, position: usize, cab: bool, index: usize, to: f64 },
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    pub summary: String,
+    pub changes: Vec<Change>,
+    /// The diff in words, one line per change.
+    pub lines: Vec<String>,
+    /// Why the person's click is needed (empty: nothing in this edit has to be approved).
+    pub approvals: Vec<String>,
+    /// Things worth saying that are not errors (DSP close to full, assignments lost...).
+    pub notes: Vec<String>,
+    pub sources: Vec<Source>,
+    /// Changes that undo this plan, in the order to apply them.
+    pub inverse: Vec<Change>,
+}
+
+fn wire(path: i64, position: usize) -> i64 {
+    20 * path + position as i64
+}
+
+fn to_value(old: &Value, num: f64) -> Value {
+    match old {
+        Value::Bool(_) => Value::Bool(num != 0.0),
+        Value::Int(..) => Value::int(num.round() as i64),
+        Value::F64(_) => Value::F64(num),
+        _ => Value::F32(num as f32),
+    }
+}
+
+fn slot_of(preset: &DevicePreset, path: i64, position: usize) -> Option<SlotView> {
+    preset.slots().into_iter().find(|s| s.path == path && s.position == position)
+}
+
+fn values_of(preset: &DevicePreset, s: &SlotView, cab: bool) -> Vec<Value> {
+    if cab {
+        preset.paired_values(s.path, s.position)
+    } else {
+        s.values.clone()
+    }
+}
+
+fn param_meta(cat: &Catalog, model: i64, index: usize) -> Option<Param> {
+    let id = cat.wire_params(model).get(index)?.clone();
+    cat.info(model)?.params.iter().find(|p| p.id == id).cloned()
+}
+
+/// The knob of `model` called `key` (its name or id, any case): its index in the pedal's order and its description.
+fn find_param(cat: &Catalog, model: i64, key: &str) -> Result<(usize, Param), String> {
+    let want = key.trim().to_lowercase();
+    let ids = cat.wire_params(model);
+    let infos = cat.info(model).map(|i| i.params.clone()).unwrap_or_default();
+    for (i, id) in ids.iter().enumerate() {
+        if let Some(p) = infos.iter().find(|p| &p.id == id) {
+            if p.name.to_lowercase() == want || p.id.to_lowercase() == want {
+                return Ok((i, p.clone()));
+            }
+        }
+    }
+    let names: Vec<String> = ids.iter().filter_map(|id| infos.iter().find(|p| &p.id == id).map(|p| p.name.clone())).collect();
+    Err(format!("{} has no knob '{key}'; its knobs are: {}", cat.model_name(model), names.join(", ")))
+}
+
+fn shown(p: &Param, v: f64) -> String {
+    format_value(Some(p), v)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Applying one change.
+
+/// Run one change on the preset. Returns the changes that undo it (read before it is applied) and, for a live preset,
+/// pushes the pedal's commands.
+pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds: &mut Vec<Cmd>) -> Result<Vec<Change>, String> {
+    let cat = ctx.cat;
+    match change {
+        Change::Place { path, position, model, cab, replacing } => {
+            let old = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            let w = wire(*path, *position);
+            let mut inverse = Vec::new();
+            match (old.kind, old.model) {
+                (Kind::Block, Some(m)) => {
+                    inverse.push(Change::Place { path: *path, position: *position, model: m, cab: old.paired, replacing: true });
+                    inverse.extend(restore_values(preset, &old));
+                }
+                _ => inverse.push(Change::Clear { path: *path, position: *position }),
+            }
+            if ctx.live {
+                let old_looper = old.model.is_some_and(|m| cat.kind_code(m) == 22);
+                let new_looper = cat.kind_code(*model) == 22;
+                let same_pairing = old.paired.is_some() == cab.is_some();
+                cmds.push(if *replacing && same_pairing && !old_looper && !new_looper {
+                    Cmd::SetModel { block: w, model: *model, paired: *cab }
+                } else if *replacing {
+                    Cmd::ReplaceBlock { block: w, slot: block_slot(cat, *model, *cab, true, false) }
+                } else {
+                    Cmd::AddBlock { block: w, body: block_slot(cat, *model, *cab, true, false) }
+                });
+            }
+            if *replacing && old.model.is_some_and(|m| m != *model) {
+                preset.drop_knob_controllers(w);
+            }
+            preset.place_model(cat, *path, *position, *model, *cab);
+            Ok(inverse)
+        }
+        Change::Clear { path, position } => {
+            let old = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            let mut inverse = Vec::new();
+            if let (Kind::Block, Some(m)) = (old.kind, old.model) {
+                inverse.push(Change::Place { path: *path, position: *position, model: m, cab: old.paired, replacing: false });
+                inverse.extend(restore_values(preset, &old));
+            }
+            if ctx.live {
+                cmds.push(Cmd::ClearBlock { block: wire(*path, *position) });
+            }
+            preset.clear_slot(*path, *position);
+            Ok(inverse)
+        }
+        Change::Param { path, position, cab, index, to } => {
+            let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            let vals = values_of(preset, &s, *cab);
+            let old = vals.get(*index).ok_or("that knob does not exist")?.clone();
+            let new = to_value(&old, *to);
+            if *cab {
+                preset.set_paired_value(*path, *position, *index, new.clone());
+            } else {
+                preset.set_value(*path, *position, *index, new.clone());
+            }
+            if ctx.live {
+                cmds.push(Cmd::SetParam { block: wire(*path, *position), path: i64::from(*cab), index: *index as i64, value: new });
+            }
+            Ok(old.as_f64().map(|v| Change::Param { path: *path, position: *position, cab: *cab, index: *index, to: v }).into_iter().collect())
+        }
+        Change::Enable { path, position, on } => {
+            let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            preset.set_enabled(*path, *position, *on);
+            if ctx.live {
+                cmds.push(Cmd::SetEnabled { block: wire(*path, *position), enabled: *on });
+            }
+            Ok(vec![Change::Enable { path: *path, position: *position, on: s.enabled.unwrap_or(true) }])
+        }
+        Change::Swap { path, a, b } => {
+            if ctx.live {
+                cmds.push(Cmd::MoveBlock { from: wire(*path, *a), to: wire(*path, *b) });
+            }
+            preset.swap_slots(*path, *a, *b);
+            Ok(vec![Change::Swap { path: *path, a: *a, b: *b }])
+        }
+        Change::Footswitch { path, position, fs } => {
+            let w = wire(*path, *position);
+            let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            let old = preset.block_footswitch(w);
+            let label = s.model.map(|m| cat.model_name(m)).unwrap_or_default();
+            preset.set_block_footswitch(w, *fs, &label, s.enabled.unwrap_or(true));
+            if ctx.live {
+                if let Some(o) = old {
+                    cmds.push(Cmd::UnassignFootswitch { block: w, fs: o as i64 });
+                }
+                if let Some(n) = fs {
+                    cmds.push(Cmd::AssignFootswitch { block: w, fs: *n as i64 });
+                }
+            }
+            Ok(vec![Change::Footswitch { path: *path, position: *position, fs: old }])
+        }
+        Change::SnapName { index, name } => {
+            let old = preset.snapshot_names().get(*index).cloned().unwrap_or_default();
+            preset.set_snapshot_name(*index, name);
+            if ctx.live {
+                cmds.push(Cmd::RenameSnapshot { index: *index as i64, name: name.clone() });
+            }
+            Ok(vec![Change::SnapName { index: *index, name: old }])
+        }
+        Change::SnapOn { snapshot, path, position, on } => {
+            if ctx.live {
+                return Err("per-snapshot on/off can only be set in a draft".into());
+            }
+            preset.set_snapshot_enabled(*snapshot, wire(*path, *position).max(0) as usize, *on);
+            Ok(Vec::new())
+        }
+        Change::SnapParam { snapshot, path, position, cab, index, to } => {
+            if ctx.live {
+                return Err("per-snapshot knob values can only be set in a draft".into());
+            }
+            let w = wire(*path, *position);
+            let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            let keep = preset.current_snapshot();
+            if !preset.show_snapshot(*snapshot) {
+                return Err(format!("snapshot {} does not exist", snapshot + 1));
+            }
+            let old = values_of(preset, &s, *cab).get(*index).cloned().ok_or("that knob does not exist")?;
+            let v = to_value(&old, *to);
+            let (min, max) = (old.clone(), old.clone());
+            preset.put_on_snapshots(w, *index, min, max);
+            if *cab {
+                preset.set_paired_value(*path, *position, *index, v);
+            } else {
+                preset.set_value(*path, *position, *index, v);
+            }
+            preset.show_snapshot(keep);
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// Changes that put a slot's knob values (and on/off) back as they are now.
+fn restore_values(preset: &DevicePreset, old: &SlotView) -> Vec<Change> {
+    let mut out = Vec::new();
+    for (i, v) in old.values.iter().enumerate() {
+        if let Some(n) = v.as_f64() {
+            out.push(Change::Param { path: old.path, position: old.position, cab: false, index: i, to: n });
+        }
+    }
+    for (i, v) in preset.paired_values(old.path, old.position).iter().enumerate() {
+        if let Some(n) = v.as_f64() {
+            out.push(Change::Param { path: old.path, position: old.position, cab: true, index: i, to: n });
+        }
+    }
+    if old.enabled == Some(false) {
+        out.push(Change::Enable { path: old.path, position: old.position, on: false });
+    }
+    out
+}
+
+/// Run a plan's changes on the real preset (the app re-plans first). Returns the pedal commands (for a live preset) and
+/// the changes that undo it.
+pub fn apply(plan: &Plan, preset: &mut DevicePreset, ctx: &Ctx) -> Result<(Vec<Cmd>, Vec<Change>), String> {
+    let mut cmds = Vec::new();
+    let mut inverse: Vec<Vec<Change>> = Vec::new();
+    for c in &plan.changes {
+        inverse.push(apply_change(preset, ctx, c, &mut cmds)?);
+    }
+    Ok((cmds, inverse.into_iter().rev().flatten().collect()))
+}
+
+/// Run a list of changes (an undo, or putting an edit back) and return the commands.
+pub fn run(changes: &[Change], preset: &mut DevicePreset, ctx: &Ctx) -> Result<Vec<Cmd>, String> {
+    let mut cmds = Vec::new();
+    for c in changes {
+        apply_change(preset, ctx, c, &mut cmds)?;
+    }
+    Ok(cmds)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Planning.
+
+struct Builder<'a, 'b> {
+    ctx: &'a Ctx<'b>,
+    sim: DevicePreset,
+    plan: Plan,
+    inverse: Vec<Vec<Change>>,
+}
+
+impl Builder<'_, '_> {
+    fn push(&mut self, c: Change, line: String) -> Result<(), String> {
+        let sim_ctx = Ctx { cat: self.ctx.cat, unit: self.ctx.unit, live: false };
+        // Per-snapshot changes are refused only on the live preset, which the sim is not.
+        if self.ctx.live && matches!(c, Change::SnapOn { .. } | Change::SnapParam { .. }) {
+            return Err("per-snapshot on/off and knob values can only be set in a draft (ask for a draft, or turn live editing off)".into());
+        }
+        let inv = apply_change(&mut self.sim, &sim_ctx, &c, &mut Vec::new())?;
+        self.inverse.push(inv);
+        self.plan.changes.push(c);
+        if !line.is_empty() {
+            self.plan.lines.push(line);
+        }
+        Ok(())
+    }
+
+    fn slot(&self, global: usize) -> Result<SlotView, String> {
+        self.sim.slot_at(global).ok_or_else(|| format!("there is no slot {global}; use the slot numbers from get_loaded_preset"))
+    }
+
+    fn block(&self, global: usize) -> Result<(SlotView, i64), String> {
+        let s = self.slot(global)?;
+        match (s.kind, s.model) {
+            (Kind::Block, Some(m)) => Ok((s, m)),
+            _ => Err(format!("slot {global} holds no effect")),
+        }
+    }
+
+    fn label(&self, model: i64) -> String {
+        self.ctx.cat.model_name(model)
+    }
+
+    /// One knob change, judged: the approval reason (if any) is recorded.
+    fn set_knob(&mut self, s: &SlotView, model: i64, cab: bool, key: &str, to: f64, snapshot: Option<usize>) -> Result<(), String> {
+        let (index, meta) = find_param(self.ctx.cat, model, key)?;
+        let to = clean_value(&meta, to, key)?;
+        let vals = values_of(&self.sim, s, cab);
+        let old = vals.get(index).and_then(Value::as_f64).ok_or_else(|| format!("{} knob '{key}' can't be set", self.label(model)))?;
+        if let Verdict::NeedsApproval(why) = judge(&meta, old, to) {
+            self.plan.approvals.push(format!("{}: {why}", self.label(model)));
+        }
+        let line = format!(
+            "{}{}: {} {} → {}",
+            self.label(model),
+            snapshot.map(|n| format!(" (snapshot {})", n + 1)).unwrap_or_default(),
+            meta.name,
+            shown(&meta, old),
+            shown(&meta, to)
+        );
+        let c = match snapshot {
+            Some(n) => Change::SnapParam { snapshot: n, path: s.path, position: s.position, cab, index, to },
+            None => Change::Param { path: s.path, position: s.position, cab, index, to },
+        };
+        self.push(c, line)
+    }
+
+    /// A block's effect, cab, knobs and extras, into `slot` (an empty slot for an add, the old effect's for a replace).
+    fn put(&mut self, spec: &BlockSpec, target: SlotView, replacing: bool) -> Result<usize, String> {
+        let cat = self.ctx.cat;
+        let model = resolve_model(cat, self.ctx.unit, &spec.model, false)?;
+        let cab = match (&spec.cab, spec.with_cab) {
+            (Some(c), _) => Some(resolve_model(cat, self.ctx.unit, c, true)?),
+            (None, true) => Some(cat.paired_cab(model).ok_or_else(|| format!("{} has no matching cab; name one with 'cab'", self.label(model)))?),
+            (None, false) => None,
+        };
+        let line = if replacing {
+            let old = target.model.map(|m| self.label(m)).unwrap_or_default();
+            format!("Replace {old} with {}{}", self.label(model), cab.map(|c| format!(" + {}", self.label(c))).unwrap_or_default())
+        } else {
+            format!("Add {}{}", self.label(model), cab.map(|c| format!(" + {}", self.label(c))).unwrap_or_default())
+        };
+        if replacing {
+            self.plan.notes.push("The old effect's knob assignments (footswitch knobs, expression, snapshots) are lost.".into());
+        }
+        self.push(Change::Place { path: target.path, position: target.position, model, cab, replacing }, line)?;
+        let s = self.slot(target.global)?;
+        for (key, v) in &spec.params {
+            let (is_cab, name) = match key.strip_prefix("cab.") {
+                Some(n) => (true, n),
+                None => (false, key.as_str()),
+            };
+            let m = if is_cab { s.paired.ok_or_else(|| format!("{} has no cab, so 'cab.{name}' can't be set", self.label(model)))? } else { model };
+            self.set_knob(&s, m, is_cab, name, *v, None)?;
+        }
+        self.extras(spec, &s, model)?;
+        Ok(target.global)
+    }
+
+    fn extras(&mut self, spec: &BlockSpec, s: &SlotView, model: i64) -> Result<(), String> {
+        if let Some(fs) = spec.footswitch {
+            self.footswitch(s.global, Some(fs))?;
+        }
+        if let Some(list) = &spec.snapshot_on {
+            let n = self.sim.snapshot_names().len();
+            for (i, on) in list.iter().enumerate().take(n) {
+                self.push(
+                    Change::SnapOn { snapshot: i, path: s.path, position: s.position, on: *on },
+                    format!("{}: {} in snapshot {}", self.label(model), if *on { "on" } else { "off" }, i + 1),
+                )?;
+            }
+        }
+        for (snap, key, v) in &spec.snapshot_params {
+            let idx = snap.checked_sub(1).filter(|i| *i < self.sim.snapshot_names().len()).ok_or_else(|| format!("snapshot {snap} does not exist"))?;
+            self.set_knob(s, model, false, key, *v, Some(idx))?;
+        }
+        Ok(())
+    }
+
+    fn footswitch(&mut self, global: usize, fs: Option<usize>) -> Result<(), String> {
+        let (s, model) = self.block(global)?;
+        let count = family_of_device(self.ctx.unit).fs_count.max(0) as usize;
+        if let Some(n) = fs {
+            if n == 0 || n > count {
+                return Err(format!("this unit has footswitches 1 to {count}, not {n}"));
+            }
+        }
+        let line = match fs {
+            Some(n) => format!("{}: footswitch {n} turns it on and off", self.label(model)),
+            None => format!("{}: no footswitch", self.label(model)),
+        };
+        self.push(Change::Footswitch { path: s.path, position: s.position, fs }, line)
+    }
+
+    fn op(&mut self, op: &Op) -> Result<(), String> {
+        match op {
+            Op::Add { spec, slot } => {
+                let target = match slot {
+                    Some(g) => {
+                        let s = self.slot(*g)?;
+                        if s.kind != Kind::Empty {
+                            return Err(format!("slot {g} is not empty; use 'replace' to change what is in it"));
+                        }
+                        s
+                    }
+                    None => self.first_free()?,
+                };
+                self.put(spec, target, false)?;
+            }
+            Op::Replace { slot, spec } => {
+                let (s, _) = self.block(*slot)?;
+                self.put(spec, s, true)?;
+            }
+            Op::Remove { slot } => {
+                let (s, m) = self.block(*slot)?;
+                self.push(Change::Clear { path: s.path, position: s.position }, format!("Remove {}", self.label(m)))?;
+            }
+            Op::Set { slot, param, value, cab } => {
+                let (s, m) = self.block(*slot)?;
+                let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
+                self.set_knob(&s, target, *cab, param, *value, None)?;
+            }
+            Op::Bypass { slot, enabled } => {
+                let (s, m) = self.block(*slot)?;
+                self.push(Change::Enable { path: s.path, position: s.position, on: *enabled }, format!("{}: {}", self.label(m), if *enabled { "on" } else { "off" }))?;
+            }
+            Op::Move { slot, to } => {
+                let (a, m) = self.block(*slot)?;
+                let b = self.slot(*to)?;
+                if a.path != b.path || !matches!(b.kind, Kind::Block | Kind::Empty) {
+                    return Err("a block can only swap places with another block or an empty slot on the same path".into());
+                }
+                let other = if b.kind == Kind::Block { b.model.map(|x| self.label(x)).unwrap_or_default() } else { "an empty slot".into() };
+                self.push(Change::Swap { path: a.path, a: a.position, b: b.position }, format!("Swap {} with {other}", self.label(m)))?;
+            }
+            Op::Footswitch { slot, fs } => self.footswitch(*slot, *fs)?,
+            Op::RenameSnapshot { snapshot, name } => {
+                let idx = snapshot.checked_sub(1).filter(|i| *i < self.sim.snapshot_names().len()).ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
+                let clean: String = name.chars().filter(|c| (' '..='~').contains(c)).take(10).collect();
+                if clean.trim().is_empty() {
+                    return Err("a snapshot name needs plain letters or digits (up to 10)".into());
+                }
+                self.push(Change::SnapName { index: idx, name: clean.clone() }, format!("Name snapshot {snapshot} \"{clean}\""))?;
+            }
+            Op::SnapshotOn { snapshot, slot, enabled } => {
+                let (s, m) = self.block(*slot)?;
+                let idx = snapshot.checked_sub(1).filter(|i| *i < self.sim.snapshot_names().len()).ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
+                self.push(
+                    Change::SnapOn { snapshot: idx, path: s.path, position: s.position, on: *enabled },
+                    format!("{}: {} in snapshot {snapshot}", self.label(m), if *enabled { "on" } else { "off" }),
+                )?;
+            }
+            Op::SnapshotSet { snapshot, slot, param, value, cab } => {
+                let (s, m) = self.block(*slot)?;
+                let idx = snapshot.checked_sub(1).filter(|i| *i < self.sim.snapshot_names().len()).ok_or_else(|| format!("snapshot {snapshot} does not exist"))?;
+                let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
+                self.set_knob(&s, target, *cab, param, *value, Some(idx))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The first empty slot of path 0 after the last effect (else the first empty one).
+    fn first_free(&self) -> Result<SlotView, String> {
+        let slots: Vec<SlotView> = self.sim.slots().into_iter().filter(|s| s.path == 0).collect();
+        let last = slots.iter().filter(|s| s.kind == Kind::Block).map(|s| s.position).max();
+        slots
+            .iter()
+            .find(|s| s.kind == Kind::Empty && last.is_none_or(|l| s.position > l))
+            .or_else(|| slots.iter().find(|s| s.kind == Kind::Empty))
+            .cloned()
+            .ok_or_else(|| "no empty slot is left; remove or replace an effect first".to_owned())
+    }
+
+    /// Checks on the whole preset after every step: the unit's limits and the document itself.
+    fn finish(mut self) -> Result<Plan, String> {
+        let cat = self.ctx.cat;
+        let fam = family_of_device(self.ctx.unit);
+        let slots = self.sim.slots();
+        let blocks = slots.iter().filter(|s| s.kind == Kind::Block && s.model.is_some()).count() as i64;
+        if blocks > fam.max_blocks {
+            return Err(format!("this unit holds at most {} effects and the result would have {blocks}", fam.max_blocks));
+        }
+        for path in 0..fam.paths as i64 {
+            let on_path: Vec<&SlotView> = slots.iter().filter(|s| s.path == path && s.kind == Kind::Block).collect();
+            let cost: f64 = on_path.iter().flat_map(|s| s.model.into_iter().chain(s.paired)).map(|m| cat.dsp_cost(m)).sum();
+            let pct = cost / DSP_BUDGET * 100.0;
+            if pct > 100.0 {
+                return Err(format!("path {} would use about {pct:.0}% of its DSP; remove or swap for a lighter effect", path + 1));
+            }
+            if pct >= 95.0 {
+                self.plan.notes.push(format!("Path {} would use about {pct:.0}% of its DSP (an estimate); it may not fit on the pedal.", path + 1));
+            }
+            let polys = on_path.iter().filter(|s| s.model.is_some_and(|m| cat.is_poly(m))).count();
+            if polys > 1 {
+                return Err(format!("path {} would have {polys} Poly effects; a path runs at most one", path + 1));
+            }
+        }
+        self.sim.encode_checked().map_err(|e| format!("the result could not be made into a valid preset: {e}"))?;
+        self.plan.inverse = self.inverse.into_iter().rev().flatten().collect();
+        Ok(self.plan)
+    }
+}
+
+fn clean_value(p: &Param, v: f64, key: &str) -> Result<f64, String> {
+    if !v.is_finite() {
+        return Err(format!("the value for '{key}' is not a number"));
+    }
+    let eps = (p.max - p.min).abs() * 1e-9 + 1e-12;
+    if v < p.min - eps || v > p.max + eps {
+        return Err(format!("{} must be between {} and {} (shown {} to {}), not {v}", p.name, p.min, p.max, shown(p, p.min), shown(p, p.max)));
+    }
+    let v = v.clamp(p.min, p.max);
+    Ok(if p.value_type == 0 || p.value_type == 2 { v.round() } else { v })
+}
+
+/// Check an edit against the preset and the unit. Nothing is changed; `Err` carries a reason for the LLM.
+pub fn plan(summary: &str, ops: &[Op], sources: &[Source], preset: &DevicePreset, ctx: &Ctx) -> Result<Plan, String> {
+    let mut b = Builder { ctx, sim: preset.clone(), plan: Plan { summary: summary.to_owned(), sources: sources.to_vec(), ..Plan::default() }, inverse: Vec::new() };
+    for (i, op) in ops.iter().enumerate() {
+        b.op(op).map_err(|e| format!("step {} of {}: {e}. Nothing was changed.", i + 1, ops.len()))?;
+    }
+    b.finish()
+}
+
+/// A whole new preset: `template` (the loaded or an open preset, for its unit and structure) with its effects cleared
+/// and the given ones placed in order.
+pub fn draft(name: &str, summary: &str, blocks: &[BlockSpec], snapshot_names: &[String], sources: &[Source], template: &DevicePreset, ctx: &Ctx) -> Result<(DevicePreset, Plan), String> {
+    let mut base = template.clone();
+    for s in base.slots() {
+        if s.kind == Kind::Block {
+            base.clear_slot(s.path, s.position);
+        }
+    }
+    let mut ops: Vec<Op> = blocks.iter().map(|spec| Op::Add { spec: spec.clone(), slot: None }).collect();
+    for (i, n) in snapshot_names.iter().enumerate().take(base.snapshot_names().len()) {
+        ops.push(Op::RenameSnapshot { snapshot: i + 1, name: n.clone() });
+    }
+    let sim_ctx = Ctx { cat: ctx.cat, unit: ctx.unit, live: false };
+    let plan = plan(summary, &ops, sources, &base, &sim_ctx).map_err(|e| format!("draft '{name}': {e}"))?;
+    let mut out = base;
+    apply(&plan, &mut out, &sim_ctx)?;
+    Ok((out, plan))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reading.
+
+/// The preset as the LLM sees it: names, knob values and ranges, never paths or notes.
+pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> Json {
+    let cat = ctx.cat;
+    let fam = family_of_device(ctx.unit);
+    let unit_name = crate::snapshots::UNITS.iter().find(|(n, _)| *n == ctx.unit).map_or("unit", |(_, n)| *n);
+    let knobs = |model: i64, vals: &[Value]| -> Vec<Json> {
+        cat.wire_params(model)
+            .iter()
+            .enumerate()
+            .filter_map(|(i, _)| {
+                let p = param_meta(cat, model, i)?;
+                let v = vals.get(i)?.as_f64()?;
+                let mut e = param_json(&p, i);
+                e["value"] = json!(v);
+                e["shown"] = json!(shown(&p, v));
+                // The ranges repeat in every knob: keep the list light by dropping the three example texts.
+                for k in ["shown_at_min", "shown_at_max", "shown_at_default", "id", "index", "kind"] {
+                    e.as_object_mut().map(|o| o.remove(k));
+                }
+                Some(e)
+            })
+            .collect()
+    };
+    let mut slots = Vec::new();
+    let mut dsp = vec![0.0; fam.paths.max(1)];
+    for s in preset.slots() {
+        match (s.kind, s.model) {
+            (Kind::Block, Some(m)) => {
+                let mut e = json!({"slot": s.global, "path": s.path + 1, "effect": cat.model_name(m), "category": cat.category_name(m),
+                    "on": s.enabled.unwrap_or(true), "knobs": knobs(m, &s.values)});
+                if let Some(r) = crate::realnames::real(&cat.model_name(m)) {
+                    e["real_gear"] = json!(r);
+                }
+                if let Some(fs) = preset.block_footswitch(s.wire_block()) {
+                    e["footswitch"] = json!(fs);
+                }
+                if let Some(c) = s.paired {
+                    e["cab"] = json!({"effect": cat.model_name(c), "knobs": knobs(c, &preset.paired_values(s.path, s.position))});
+                }
+                let cost = cat.dsp_cost(m) + s.paired.map_or(0.0, |c| cat.dsp_cost(c));
+                if let Some(d) = dsp.get_mut(s.path.max(0) as usize) {
+                    *d += cost;
+                }
+                slots.push(e);
+            }
+            (Kind::Empty, _) => slots.push(json!({"slot": s.global, "path": s.path + 1, "empty": true})),
+            (k, _) => slots.push(json!({"slot": s.global, "path": s.path + 1, "kind": k.label()})),
+        }
+    }
+    let snaps: Vec<Json> = preset.snapshot_names().iter().enumerate().map(|(i, n)| json!({"snapshot": i + 1, "name": n})).collect();
+    let used = preset.slots().iter().filter(|s| s.kind == Kind::Block && s.model.is_some()).count();
+    json!({
+        "preset_name": name, "unit": unit_name, "editing_the_pedal_live": live,
+        "slots": slots, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1,
+        "effects_used": used, "effects_max": fam.max_blocks, "footswitches": fam.fs_count,
+        "dsp_percent_per_path_estimate": dsp.iter().map(|c| (c / DSP_BUDGET * 1000.0).round() / 10.0).collect::<Vec<f64>>(),
+        "notes": "Slot numbers are used by edit_preset. Values are in each knob's own range (min to max). Snapshots count from 1.",
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::test_support::mini_hx_edit_dir;
+
+    const STOMP: i64 = 2162944; // the unit the mini catalog's Test Delay is limited to
+
+    fn cat() -> Catalog {
+        Catalog::load(&mini_hx_edit_dir()).unwrap()
+    }
+
+    /// An amp in slot 0 and empty slots after it.
+    fn preset(cat: &Catalog, empties: usize) -> DevicePreset {
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let mut slots = vec![block_slot(cat, amp, None, true, true)];
+        slots.extend((0..empties).map(|_| block_slot(cat, amp, None, true, true)));
+        let mut p = DevicePreset::path_for_tests(slots);
+        for i in 1..=empties {
+            p.clear_slot(0, i);
+        }
+        p
+    }
+
+    fn ctx(cat: &Catalog, live: bool) -> Ctx<'_> {
+        Ctx { cat, unit: STOMP, live }
+    }
+
+    fn add(model: &str, params: &[(&str, f64)]) -> Op {
+        Op::Add { spec: BlockSpec { model: model.into(), params: params.iter().map(|(k, v)| ((*k).into(), *v)).collect(), ..BlockSpec::default() }, slot: None }
+    }
+
+    #[test]
+    fn an_add_goes_to_the_first_free_slot_with_its_knobs_and_applies() {
+        let c = cat();
+        let mut p = preset(&c, 3);
+        let plan = plan("reverb", &[add("Test Delay", &[("Mix", 0.2)])], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(plan.lines[0].starts_with("Add Test Delay"), "{:?}", plan.lines);
+        assert!(plan.approvals.is_empty());
+        apply(&plan, &mut p, &ctx(&c, false)).unwrap();
+        let s = p.slot_at(1).unwrap();
+        assert_eq!(s.model, c.number_of_symbol("TS_TestDelayStereo"));
+        assert!((s.values[1].as_f64().unwrap() - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_raise_over_the_cap_needs_the_persons_approval_but_a_lowering_does_not() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let up = plan("", &[Op::Set { slot: 0, param: "Drive".into(), value: 0.95, cab: false }], &[], &p, &ctx(&c, false)).unwrap();
+        assert_eq!(up.approvals.len(), 1, "{:?}", up.approvals);
+        let down = plan("", &[Op::Set { slot: 0, param: "drive".into(), value: 0.1, cab: false }], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(down.approvals.is_empty());
+    }
+
+    #[test]
+    fn out_of_range_and_unknown_knobs_are_refused_with_the_reason() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let e = plan("", &[Op::Set { slot: 0, param: "Drive".into(), value: 7.0, cab: false }], &[], &p, &ctx(&c, false)).unwrap_err();
+        assert!(e.contains("between") && e.contains("Nothing was changed"), "{e}");
+        let e = plan("", &[Op::Set { slot: 0, param: "Warp".into(), value: 0.5, cab: false }], &[], &p, &ctx(&c, false)).unwrap_err();
+        assert!(e.contains("Drive"), "{e}");
+    }
+
+    #[test]
+    fn one_bad_step_refuses_the_whole_edit() {
+        let c = cat();
+        let p = preset(&c, 2);
+        let ops = [add("Test Delay", &[]), Op::Remove { slot: 9 }];
+        let e = plan("", &ops, &[], &p, &ctx(&c, false)).unwrap_err();
+        assert!(e.starts_with("step 2 of 2"), "{e}");
+    }
+
+    #[test]
+    fn adding_into_an_occupied_slot_is_refused() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let e = plan("", &[Op::Add { spec: BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() }, slot: Some(0) }], &[], &p, &ctx(&c, false)).unwrap_err();
+        assert!(e.contains("not empty"), "{e}");
+    }
+
+    #[test]
+    fn the_inverse_puts_the_preset_back_byte_for_byte() {
+        let c = cat();
+        let mut p = preset(&c, 3);
+        let before = p.encode();
+        let ops = [add("Test Delay", &[("Mix", 0.4)]), Op::Set { slot: 0, param: "Drive".into(), value: 0.2, cab: false }, Op::Bypass { slot: 0, enabled: false }];
+        let plan = plan("", &ops, &[], &p, &ctx(&c, false)).unwrap();
+        apply(&plan, &mut p, &ctx(&c, false)).unwrap();
+        assert_ne!(p.encode(), before);
+        run(&plan.inverse, &mut p, &ctx(&c, false)).unwrap();
+        assert_eq!(p.encode(), before);
+    }
+
+    #[test]
+    fn removing_a_block_can_be_undone() {
+        let c = cat();
+        let mut p = preset(&c, 1);
+        let before = p.encode();
+        let plan = plan("", &[Op::Remove { slot: 0 }], &[], &p, &ctx(&c, false)).unwrap();
+        apply(&plan, &mut p, &ctx(&c, false)).unwrap();
+        assert!(p.slot_at(0).unwrap().model.is_none());
+        run(&plan.inverse, &mut p, &ctx(&c, false)).unwrap();
+        assert_eq!(p.encode(), before);
+    }
+
+    #[test]
+    fn a_live_preset_gets_the_pedals_commands_in_order() {
+        let c = cat();
+        let mut p = preset(&c, 2);
+        let plan = plan("", &[add("Test Delay", &[("Mix", 0.3)])], &[], &p, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&plan, &mut p, &ctx(&c, true)).unwrap();
+        assert!(matches!(cmds[0], Cmd::AddBlock { block: 1, .. }));
+        assert!(matches!(cmds[1], Cmd::SetParam { block: 1, index: 1, .. }));
+        assert_eq!(cmds.len(), 2);
+    }
+
+    #[test]
+    fn the_planning_copy_never_touches_the_real_preset() {
+        let c = cat();
+        let p = preset(&c, 2);
+        let before = p.encode();
+        let _ = plan("", &[add("Test Delay", &[])], &[], &p, &ctx(&c, true)).unwrap();
+        assert_eq!(p.encode(), before);
+    }
+
+    #[test]
+    fn a_path_over_its_dsp_is_refused() {
+        let c = cat();
+        let p = preset(&c, 4);
+        let ops = [add("Test Delay", &[]), add("Test Delay", &[]), add("Test Delay", &[])];
+        let e = plan("", &ops, &[], &p, &ctx(&c, false)).unwrap_err();
+        assert!(e.contains("DSP"), "{e}");
+    }
+
+    #[test]
+    fn per_snapshot_changes_are_refused_on_the_live_preset() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let e = plan("", &[Op::SnapshotOn { snapshot: 1, slot: 0, enabled: false }], &[], &p, &ctx(&c, true)).unwrap_err();
+        assert!(e.contains("snapshot"), "{e}");
+    }
+
+    #[test]
+    fn a_draft_places_the_effects_in_order_and_clears_the_template() {
+        let c = cat();
+        let p = preset(&c, 3);
+        let blocks = [
+            BlockSpec { model: "Test Amp".into(), with_cab: true, ..BlockSpec::default() },
+            BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() },
+        ];
+        let (d, plan) = draft("Mine", "", &blocks, &[], &[], &p, &ctx(&c, false)).unwrap();
+        let s = d.slots();
+        assert_eq!(s[0].model, c.number_of_symbol("TS_TestAmp"));
+        assert!(s[0].paired.is_some(), "the amp comes with its cab");
+        assert_eq!(s[1].model, c.number_of_symbol("TS_TestDelayStereo"));
+        assert!(plan.lines.len() >= 2);
+        assert!(d.encode_checked().is_ok());
+    }
+
+    #[test]
+    fn the_preset_the_llm_reads_has_names_and_ranges_but_no_paths() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let j = preset_json(&p, &ctx(&c, false), "Mine", false).to_string();
+        assert!(j.contains("Test Amp") && j.contains("\"min\""));
+        assert!(!j.contains("tonestrand") && !j.contains(":\\\\") && !j.contains("/home"));
+    }
+
+    #[test]
+    fn effects_the_llm_may_not_place_are_not_offered() {
+        let c = cat();
+        let e = resolve_model(&c, STOMP, "Test IR", false).unwrap_err();
+        assert!(e.contains("no effect named"), "{e}");
+    }
+}

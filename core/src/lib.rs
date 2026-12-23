@@ -12,6 +12,7 @@ pub mod files;
 pub mod focus;
 pub mod hlx;
 pub mod hxtra;
+pub mod llmbridge;
 pub mod irs;
 pub mod irusage;
 pub mod msgpack;
