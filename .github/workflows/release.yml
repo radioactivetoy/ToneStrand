@@ -6,7 +6,7 @@ name: Release
 # the files are attached to the run (the Android job needs a tag).
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-keycheck"]
   workflow_dispatch:
 
 permissions:

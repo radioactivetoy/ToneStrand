@@ -1,16 +1,22 @@
-# Run by hand ("Run workflow"): tests the four Android signing secrets against each other and says what is wrong, without ever
+# Tests the four Android signing secrets of the "android-signing" Environment against each other, and the keystore's
+# certificate against the published release fingerprint, and says what is wrong, without ever
 # printing a secret (GitHub also hides their values in logs). It prints lengths, yes/no answers and the alias names found in the
 # keystore (names and fingerprints are not secret). See docs/ANDROID.md, "Releasing the Android app".
 name: Android signing check
 
+# GitHub opens that Environment only to "v*" tags, so the check runs when a tag named v<anything>-keycheck is pushed
+# (e.g. v0-keycheck; release.yml ignores these tags, so nothing is built or published). A run by hand ("Run workflow")
+# cannot read the Environment and would only see the older repository-level secrets, so it is not offered.
 on:
-  workflow_dispatch:
+  push:
+    tags: ["v*-keycheck"]
 
 permissions:
   contents: read
 
 jobs:
   check:
+    environment: android-signing
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-java@v6
@@ -64,6 +70,15 @@ jobs:
             echo "It has ${#KEY_ALIAS} characters; the real alias has $(echo "$ALIASES" | head -1 | tr -d '\n' | wc -c)."
             if [ "$KEY_ALIAS" = "$KEYSTORE_PASSWORD" ]; then echo "The alias secret is the SAME as the keystore password: the values were probably entered in the wrong order."; fi
             if [ "$KEY_ALIAS" = "$KEY_PASSWORD" ]; then echo "The alias secret is the SAME as the key password: the values were probably entered in the wrong order."; fi
+            exit 1
+          fi
+          EXPECTED="01:AC:06:8F:B1:75:12:D5:5D:86:69:56:0F:8F:B8:C8:5B:C9:90:14:95:A0:96:BF:43:2B:A9:FA:B4:FE:ED:B3"
+          ACTUAL=$(keytool -list -v -keystore "$F" -storepass:env KEYSTORE_PASSWORD -alias "$REAL" 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256: *//' | tr -d '[:space:]')
+          echo "certificate SHA256: $ACTUAL"
+          if [ "$ACTUAL" = "$EXPECTED" ]; then
+            echo "certificate matches the published release key: yes"
+          else
+            echo "RESULT: this keystore is NOT the release key (expected $EXPECTED). An APK signed with it cannot update installed apps."
             exit 1
           fi
           cd "$RUNNER_TEMP"
