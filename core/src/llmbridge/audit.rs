@@ -15,6 +15,8 @@ pub fn summarize(call: &Call) -> String {
     match call {
         Call::GetLoadedPreset => "get_loaded_preset".into(),
         Call::GetRig => "get_rig".into(),
+        Call::SearchCaptures { query, .. } => format!("search_captures \"{}\"", short(query)),
+        Call::SuggestCapture { title } => format!("suggest_capture \"{}\"", short(title)),
         Call::ListSavedPresets => "list_saved_presets".into(),
         Call::ReadSavedPreset { name } => format!("read_saved_preset \"{}\"", short(name)),
         Call::RememberTaste { note } => format!("remember_taste \"{}\"", short(note)),

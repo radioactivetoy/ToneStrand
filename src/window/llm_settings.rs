@@ -64,6 +64,10 @@ impl App {
                 changed |= ui.checkbox(&mut self.settings.llm.remember_taste, "Let the assistant remember my taste").changed();
                 theme::help(ui, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
             });
+            ui.horizontal(|ui| {
+                changed |= ui.checkbox(&mut self.settings.llm.captures, "My pedal runs NAM captures: let the assistant look for them on TONE3000").changed();
+                theme::help(ui, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
+            });
             if self.settings.llm.remember_taste || !self.settings.llm.taste_notes.is_empty() {
                 let mut remove = None;
                 for (i, n) in self.settings.llm.taste_notes.iter_mut().enumerate() {

@@ -75,6 +75,8 @@ pub struct LlmSettings {
     /// The assistant may save short notes about the person's taste ("too dark", "loves this one"), kept here to edit.
     pub remember_taste: bool,
     pub taste_notes: Vec<String>,
+    /// The pedal runs NAM captures, and the assistant may search TONE3000 for them (with the player's own sign-in, which it never sees).
+    pub captures: bool,
 }
 
 /// The most taste notes kept, and the longest one.
@@ -92,6 +94,7 @@ impl Default for LlmSettings {
             read_saved: false,
             remember_taste: false,
             taste_notes: Vec::new(),
+            captures: false,
         }
     }
 }
@@ -158,7 +161,7 @@ mod tests {
     #[test]
     fn off_and_asking_by_default_and_the_rig_is_private_until_shared() {
         let s = LlmSettings::default();
-        assert!(!s.enabled && s.approve_each && !s.share_rig);
+        assert!(!s.enabled && s.approve_each && !s.share_rig && !s.captures && !s.read_saved && !s.remember_taste);
         assert_eq!(s.mode, Mode::Drafts);
         let mut s = LlmSettings::default();
         s.rig.guitars.push(guitar("Strat", "single coils"));

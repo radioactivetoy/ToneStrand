@@ -60,6 +60,8 @@ pub(super) struct Llm {
     pub(super) error: Option<String>,
     /// What the last "Add to ..." click did, per app.
     pub(super) connect_notes: Vec<(String, String)>,
+    /// To wake the window when a background answer is ready.
+    ctx: Option<egui::Context>,
 }
 
 fn audit_path() -> Option<std::path::PathBuf> {
@@ -69,6 +71,7 @@ fn audit_path() -> Option<std::path::PathBuf> {
 impl App {
     /// Start or stop listening to match the setting; answer what the assistant has asked.
     pub(super) fn poll_llm(&mut self, ctx: &egui::Context) {
+        self.llm.ctx.get_or_insert_with(|| ctx.clone());
         let on = self.settings.llm.enabled;
         if on && self.llm.server.is_none() && self.llm.error.is_none() {
             match channel::config_dir().ok_or_else(|| "no settings folder".to_owned()).and_then(|d| Server::start(&d)) {
@@ -135,6 +138,27 @@ impl App {
                     Reply::ok(json!({"saved": true, "notes_kept": n, "next": "Saved in the player's settings, where they can edit or remove it."}).to_string())
                 }
                 Err(e) => Reply::err(e),
+            }),
+            Call::SearchCaptures { query, gear, limit } => {
+                if let Err(r) = self.llm_captures_allowed() {
+                    Some(r)
+                } else {
+                    let ctx = self.llm.ctx.clone();
+                    match self.t3k_assistant_search(ctx, query.clone(), gear.clone(), *limit, reply.clone()) {
+                        Ok(()) => None,
+                        Err(e) => Some(Reply::err(e)),
+                    }
+                }
+            }
+            Call::SuggestCapture { title } => Some(match self.llm_captures_allowed() {
+                Err(r) => r,
+                Ok(()) => match self.llm.ctx.clone() {
+                    Some(ctx) => match self.t3k_assistant_show(&ctx, title) {
+                        Ok(()) => Reply::ok(json!({"shown": title, "next": "TONE3000 is open in ToneStrand with that search. The player decides about the download."}).to_string()),
+                        Err(e) => Reply::err(e),
+                    },
+                    None => Reply::err("ToneStrand's window is not ready"),
+                },
             }),
             Call::ListSavedPresets => Some(self.llm_list_saved()),
             Call::ReadSavedPreset { name } => Some(self.llm_read_saved(name)),
@@ -216,6 +240,16 @@ impl App {
         }
         out.truncate(200);
         out
+    }
+
+    fn llm_captures_allowed(&self) -> Result<(), Reply> {
+        if self.settings.llm.captures {
+            Ok(())
+        } else {
+            Err(Reply::err(
+                "the player has not switched on TONE3000 capture search (Settings > Assistant). Describe the amp and its settings instead.",
+            ))
+        }
     }
 
     fn llm_saved_allowed(&self) -> Result<(), Reply> {
@@ -920,6 +954,18 @@ mod tests {
         assert!(!ask(&mut a, Call::RememberTaste { note: "too dark".into() }).is_error);
         assert_eq!(a.settings.llm.taste_notes, vec!["too dark".to_owned()]);
         assert!(ask(&mut a, Call::GetRig).text.contains("too dark"));
+    }
+
+    #[test]
+    fn capture_search_is_off_by_default_and_needs_the_sign_in() {
+        let mut a = app();
+        let r = ask(&mut a, Call::SearchCaptures { query: "plexi".into(), gear: None, limit: 5 });
+        assert!(r.is_error && r.text.contains("not switched on"), "{r:?}");
+        assert!(ask(&mut a, Call::SuggestCapture { title: "x".into() }).is_error);
+        a.settings.llm.captures = true;
+        let r = ask(&mut a, Call::SearchCaptures { query: "plexi".into(), gear: None, limit: 5 });
+        assert!(r.is_error && r.text.contains("not signed in"), "{r:?}");
+        assert!(!a.t3k.page_open, "nothing opens without a sign-in");
     }
 
     #[test]

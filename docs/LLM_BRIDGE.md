@@ -100,3 +100,11 @@ Both are switches in Settings > Assistant.
 - **Remember my taste.** `remember_taste` keeps one short note (up to 200 characters, 20 notes, oldest dropped) in the player's settings, where each note can be edited or removed. `get_rig` returns the notes next time. The notes are the player's data and are described to the assistant as such.
 
 TONE3000 captures for the assistant are not part of this: see the notes in the pull request.
+
+## TONE3000 captures (off by default)
+
+Switch: "My pedal runs NAM captures: let the assistant look for them on TONE3000" (Settings > Assistant). It is a switch of its own, not the HXtra one: HXtra's firmware adds snapshots 4-6, while captures run on the NAM Lite block of the separate NAM firmware HXtra is forked from.
+
+- `search_captures` searches TONE3000 with the player's own sign-in (Settings > Libraries), which the assistant never sees. It returns title, gear, makes, tags, creator, license, downloads and the tone3000.com link; the creators' description is cut to 200 characters and marked as data.
+- `suggest_capture` opens ToneStrand's TONE3000 page with a search for that title. The player picks the capture and presses Download; nothing is downloaded or written to the pedal for the assistant, and placing a capture in a preset stays with the player.
+- Without the switch or the sign-in both tools answer with what to ask the player.
