@@ -18,6 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.0
       - uses: Swatinem/rust-cache@v2
 
       - name: Version
@@ -98,6 +100,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.97.0
       - uses: Swatinem/rust-cache@v2
 
       - name: Version
@@ -155,6 +159,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
+          toolchain: 1.97.0
           targets: aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
