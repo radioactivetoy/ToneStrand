@@ -10,6 +10,7 @@
 
 pub mod audit;
 pub mod channel;
+pub mod connect;
 pub mod engine;
 pub mod knowledge;
 pub mod limits;

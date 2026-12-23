@@ -79,3 +79,15 @@ An open draft's tempo can be changed with the `tempo` step of `edit_preset` (dra
 
 - **A draft with nothing to start from.** With no pedal preset open, `create_draft` starts from a read-only copy of a saved pedal preset (newest backup, then the library) and says which one in its notes; the file is never changed. With none saved either it asks you to open a pedal preset.
 - **Per-snapshot changes on the live preset.** There is no live command for them; they work in drafts.
+
+## "Add to ..." buttons (Settings > Assistant)
+
+One click writes ToneStrand's MCP entry into an installed AI app's own config file. Each button acts only on a click, copies the old file aside first (`<file>.tonestrand-backup-<time>`), keeps everything already in the file, adds or refreshes only the `tonestrand` entry, and leaves a file it cannot parse untouched (it says why). Restart the app afterwards.
+
+| App | File | Notes |
+| --- | --- | --- |
+| Claude Desktop | `claude_desktop_config.json` in the `Claude` config folder; for the Microsoft Store build `%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\` | `mcpServers`. Both copies are set up when both exist. |
+| Google Antigravity | `~/.gemini/config/mcp_config.json` | `mcpServers` |
+| OpenAI Codex, and the ChatGPT desktop app | `~/.codex/config.toml` | `[mcp_servers.tonestrand]`. OpenAI's docs say the Codex CLI, IDE extension and ChatGPT desktop app share this file. Comments and other entries are kept. |
+
+The button is greyed out when the app's folder is not found. Other apps can use the copyable snippet below the buttons. Locations come from each vendor's documentation as of December 2026; they have moved before, so a button that finds nothing means "not found where the docs say", not "not installed".

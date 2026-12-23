@@ -58,6 +58,8 @@ pub(super) struct Llm {
     work_doc: Option<u64>,
     audit: Option<Audit>,
     pub(super) error: Option<String>,
+    /// What the last "Add to ..." click did, per app.
+    pub(super) connect_notes: Vec<(String, String)>,
 }
 
 fn audit_path() -> Option<std::path::PathBuf> {

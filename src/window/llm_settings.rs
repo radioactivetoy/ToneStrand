@@ -2,7 +2,7 @@
 
 use super::*;
 use tonestrand_core::llmbridge::settings::{Guitar, MAX_GUITARS};
-use tonestrand_core::llmbridge::{channel, Mode};
+use tonestrand_core::llmbridge::{channel, connect, Mode};
 
 const PLAYS_THROUGH: [&str; 6] = [
     "Headphones",
@@ -56,8 +56,43 @@ impl App {
         ui.add_space(10.0);
         theme::card(ui, |ui| {
             theme::section(ui, "Connect your AI app");
+            ui.label("Add ToneStrand to an AI app that is installed on this computer. Only the app's list of MCP servers changes: your other entries stay, and the old file is copied beside it first. Restart the app afterwards.");
             let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "tonestrand".into());
-            ui.label("In your AI app's MCP settings, add a server that runs this program with --mcp:");
+            let env = connect::Env::current();
+            for app in connect::App::ALL {
+                let files = env.as_ref().map(|e| connect::files(app, e)).unwrap_or_default();
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!files.is_empty(), egui::Button::new(format!("Add to {}", app.label()))).clicked() {
+                        let msg: Vec<String> = files
+                            .iter()
+                            .map(|f| match connect::setup(app, f, &exe, std::time::SystemTime::now()) {
+                                Ok(connect::Outcome::Added) => "added".to_owned(),
+                                Ok(connect::Outcome::Updated) => "updated to this program".to_owned(),
+                                Ok(connect::Outcome::AlreadySet) => "already set up".to_owned(),
+                                Ok(connect::Outcome::Refused(why)) => format!("left untouched: {why}"),
+                                Err(e) => format!("failed: {e}"),
+                            })
+                            .collect();
+                        self.llm.connect_notes.retain(|(a, _)| a != app.label());
+                        self.llm.connect_notes.push((app.label().to_owned(), msg.join("; ")));
+                    }
+                    let note = self.llm.connect_notes.iter().find(|(a, _)| a == app.label()).map(|(_, m)| m.clone());
+                    let text = note.unwrap_or_else(|| {
+                        if files.is_empty() {
+                            "not found on this computer".to_owned()
+                        } else {
+                            files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", ")
+                        }
+                    });
+                    ui.label(RichText::new(text).small().color(muted()));
+                });
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Any other AI app that can run a local MCP server: add one that runs this program with --mcp:")
+                    .small()
+                    .color(muted()),
+            );
             let snippet =
                 serde_json::to_string_pretty(&serde_json::json!({"mcpServers": {"tonestrand": {"command": exe, "args": ["--mcp"]}}}))
                     .unwrap_or_default();

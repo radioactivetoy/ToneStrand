@@ -16,6 +16,7 @@ ureq = { version = "2", default-features = false, features = ["json"] }
 getrandom = "0.2"
 dirs = "5"
 flate2 = "1.1"
+toml_edit = { version = "0.22", default-features = false, features = ["parse", "display"] }
 
 # HTTPS for the TONE3000 client. Windows uses its own TLS (Schannel), so no C compiler is needed to build (rustls'
 # `ring` has C code, which the self-contained windows-gnu toolchain cannot compile). Everywhere else: rustls.
