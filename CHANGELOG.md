@@ -2,7 +2,7 @@
 
 ## 1.0.1 - 2026-12-23
 
-A maintenance release: fixes from the December review, a hardened TONE3000 browser, newer libraries and the first release signed with the Android keys kept in a protected GitHub environment.
+A maintenance release: fixes from the December review, a hardened TONE3000 browser, and the first release signed with the Android keys kept in a protected GitHub environment.
 
 ### Fixed
 
@@ -16,10 +16,6 @@ A maintenance release: fixes from the December review, a hardened TONE3000 brows
 - Dependency audit: `serde_json` and `url` updated (RUSTSEC-2026-0592, 0649, 0650, 0659); the `quick-xml` advisories are accepted with reasons written down.
 - The release build is tighter (release profile), and the Rust toolchain is pinned to 1.97.0 in CI and releases.
 - Android release signing keys are read from a protected `android-signing` environment that only `v*` tags can use.
-
-### Changed
-
-- Updated libraries: `rfd` 0.18, `dirs` 7 and `mdns-sd` 0.23.
 
 ## 1.0.0 - 2026-12-19
 

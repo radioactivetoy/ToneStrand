@@ -21,13 +21,13 @@ tonestrand-core = { path = "core" }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-mdns-sd = "0.23"
+mdns-sd = "0.13"
 png = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-dirs = "7"
+dirs = "5"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-rfd = "0.18"
+rfd = "0.15"
 
 # Linux and the BSDs: eframe (winit) needs a window system chosen at build time; both are loaded when the program runs,
 # so one binary works on X11 and on Wayland and needs no development packages to build.

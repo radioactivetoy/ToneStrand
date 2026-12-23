@@ -10,11 +10,11 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
-mdns-sd = "0.23"
+mdns-sd = "0.13"
 nusb = "0.1"
 ureq = { version = "2", default-features = false, features = ["json"] }
 getrandom = "0.2"
-dirs = "7"
+dirs = "5"
 flate2 = "1.1"
 
 # HTTPS for the TONE3000 client. Windows uses its own TLS (Schannel), so no C compiler is needed to build (rustls'
