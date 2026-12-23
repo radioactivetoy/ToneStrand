@@ -136,8 +136,8 @@ impl App {
             }
             Call::GetLoadedPreset => Some(self.llm_read_preset()),
             Call::Edit { summary, ops, sources } => self.llm_edit(summary, ops, sources, &reply),
-            Call::CreateDraft { name, summary, blocks, snapshot_names, sources } => {
-                Some(self.llm_draft(name, summary, blocks, snapshot_names, sources))
+            Call::CreateDraft { name, summary, blocks, snapshot_names, tempo_bpm, sources } => {
+                Some(self.llm_draft(name, summary, blocks, snapshot_names, *tempo_bpm, sources))
             }
         };
         if let Some(a) = answer {
@@ -308,7 +308,15 @@ impl App {
         self.active
     }
 
-    fn llm_draft(&mut self, name: &str, summary: &str, blocks: &[BlockSpec], snapshot_names: &[String], sources: &[Source]) -> Reply {
+    fn llm_draft(
+        &mut self,
+        name: &str,
+        summary: &str,
+        blocks: &[BlockSpec],
+        snapshot_names: &[String],
+        tempo_bpm: Option<f64>,
+        sources: &[Source],
+    ) -> Reply {
         let Some(cat) = self.catalog.clone() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
         let template = self
             .docs
@@ -319,7 +327,7 @@ impl App {
             return Reply::err("open a pedal preset in ToneStrand first (or connect the pedal): a new preset starts from its layout");
         };
         let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, false), live: false };
-        match engine::draft(name, summary, blocks, snapshot_names, sources, preset, &ctx) {
+        match engine::draft(name, summary, blocks, snapshot_names, tempo_bpm, sources, preset, &ctx) {
             Ok((d, plan)) => {
                 let i = self.push_llm_draft(d, name);
                 let doc_id = self.docs[i].id;
@@ -738,6 +746,7 @@ mod tests {
                 summary: String::new(),
                 blocks: vec![BlockSpec { model: "Plate".into(), ..BlockSpec::default() }],
                 snapshot_names: vec![],
+                tempo_bpm: None,
                 sources: vec![],
             },
         );

@@ -99,6 +99,8 @@ pub enum Call {
         summary: String,
         blocks: Vec<BlockSpec>,
         snapshot_names: Vec<String>,
+        /// The song's tempo; when absent the draft starts at a neutral 120 instead of the open preset's tempo.
+        tempo_bpm: Option<f64>,
         sources: Vec<Source>,
     },
 }
@@ -135,7 +137,9 @@ block order, fixes for 'muddy' or 'harsh'), then get_loaded_preset to see the cu
 knob's range. Use only effects and knobs these tools return; values are in the units describe_effect shows.
 4. Make ONE complete change with edit_preset (all steps are checked together, shown as one card, and undone with one \
 click), or build a whole preset with create_draft (a new tab; nothing reaches the pedal). Explain in plain words what \
-you changed and why, and which parts are sourced and which guessed.
+you changed and why, and which parts are sourced and which guessed. For a song, set tempo_bpm in create_draft \
+to its real tempo (get_loaded_preset shows the open preset's tempo_bpm, which is not the song's) and read the \
+'Copied from the open preset' note in the reply.
 Safety: the person's ears and gear come first. Start levels, mixes, gain and feedback modest and raise them in steps. A \
 raise past a cap, or any change when the person asked to approve each change, waits for their click in the app; a call \
 may return 'declined' or 'timed out': say so, do not retry the same change. You cannot save to a pedal slot, delete \
@@ -352,6 +356,7 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
                 summary: summary(),
                 blocks,
                 snapshot_names,
+                tempo_bpm: args.get("tempo_bpm").and_then(Value::as_f64).filter(|b| b.is_finite()).map(|b| b.clamp(20.0, 250.0)),
                 sources: sources(args)?,
             }
         }
@@ -420,7 +425,7 @@ pub fn tool_schemas() -> Value {
         tool("remove_block", "Shortcut for edit_preset with one 'remove' step.", json!({"slot": {"type": "integer"}}), &["slot"]),
         tool("set_param", "Shortcut for edit_preset with one 'set' step.", json!({"slot": {"type": "integer"}, "param": {"type": "string", "description": "Knob name or id from describe_effect."}, "value": {"type": ["number", "boolean"]}, "cab": {"type": "boolean", "description": "The knob is on the cab paired with the amp."}}), &["slot", "param", "value"]),
         tool("set_bypass", "Shortcut for edit_preset with one 'bypass' step.", json!({"slot": {"type": "integer"}, "enabled": {"type": "boolean"}}), &["slot", "enabled"]),
-        tool("create_draft", "Build a whole new preset from a list of effects (with footswitches and per-snapshot settings) and open it in a new tab. Nothing is sent to the pedal; the person reviews it and loads it.", json!({"name": {"type": "string", "description": "Up to 16 characters."}, "summary": {"type": "string"}, "blocks": {"type": "array", "items": {"type": "object", "properties": item, "required": ["model"]}}, "snapshot_names": {"type": "array", "items": {"type": "string"}, "description": "Up to 10 characters each."}, "sources": sources_schema()}), &["name", "blocks"]),
+        tool("create_draft", "Build a whole new preset from a list of effects (with footswitches and per-snapshot settings) and open it in a new tab. Nothing is sent to the pedal; the person reviews it and loads it.", json!({"name": {"type": "string", "description": "Up to 16 characters."}, "summary": {"type": "string"}, "blocks": {"type": "array", "items": {"type": "object", "properties": item, "required": ["model"]}}, "snapshot_names": {"type": "array", "items": {"type": "string"}, "description": "Up to 10 characters each."}, "tempo_bpm": {"type": "number", "description": "The song's tempo (20 to 250). Delays and tremolo that follow the tempo use it. Always set it when you know the song. Without it the draft starts at 120."}, "sources": sources_schema()}), &["name", "blocks"]),
     ])
 }
 

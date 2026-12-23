@@ -68,3 +68,7 @@ looper, or TONE3000 (and so none for its sign-in).
   hardware before they are trusted. Say what you tried when you report a problem.
 - Code: `core/src/llmbridge/` (rules, engine, channel), `src/cli/mcp.rs` (`--mcp`), `src/window/llm.rs` and
   `llm_settings.rs` (app side). Design: `docs/superpowers/specs/2026-12-22-llm-mcp-bridge-design.md`.
+
+## Tempo and what a draft copies
+
+A draft starts from the open preset's layout, so it used to inherit that preset's tempo. Now `get_loaded_preset` shows `tempo_bpm`, `create_draft` takes `tempo_bpm` (20 to 250; without it the draft starts at 120), and the reply lists what was still copied from the open preset (Command Center commands, snapshot names not renamed, input impedance and pad settings).

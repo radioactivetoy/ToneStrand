@@ -615,16 +615,24 @@ pub fn plan(summary: &str, ops: &[Op], sources: &[Source], preset: &DevicePreset
 
 /// A whole new preset: `template` (the loaded or an open preset, for its unit and structure) with its effects cleared
 /// and the given ones placed in order.
+/// The tempo a draft starts with when the call gives none.
+pub const DEFAULT_TEMPO: f64 = 120.0;
+
+#[allow(clippy::too_many_arguments)]
 pub fn draft(
     name: &str,
     summary: &str,
     blocks: &[BlockSpec],
     snapshot_names: &[String],
+    tempo_bpm: Option<f64>,
     sources: &[Source],
     template: &DevicePreset,
     ctx: &Ctx,
 ) -> Result<(DevicePreset, Plan), String> {
     let mut base = template.clone();
+    // The template's tempo is the open preset's, not the song's: replace it, so nothing is inherited unseen.
+    let tempo = tempo_bpm.unwrap_or(DEFAULT_TEMPO);
+    base.set_tempo(tempo);
     for s in base.slots() {
         if s.kind == Kind::Block {
             base.clear_slot(s.path, s.position);
@@ -638,6 +646,18 @@ pub fn draft(
     let plan = plan(summary, &ops, sources, &base, &sim_ctx).map_err(|e| format!("draft '{name}': {e}"))?;
     let mut out = base;
     apply(&plan, &mut out, &sim_ctx)?;
+    let mut plan = plan;
+    plan.lines.push(format!("Tempo {tempo:.0} BPM{}", if tempo_bpm.is_some() { "" } else { " (default: set tempo_bpm to the song's)" }));
+    // Everything the template still carries that the call did not set, so the assistant can tell the player.
+    let kept: Vec<String> = [
+        (out.command_count() > 0).then(|| format!("{} Command Center command(s)", out.command_count())),
+        (snapshot_names.len() < out.snapshot_names().len()).then(|| "the names of the snapshots not renamed".to_owned()),
+        Some("input impedance / pad settings".to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    plan.notes.push(format!("Copied from the open preset because the call did not set them: {}.", kept.join(", ")));
     Ok((out, plan))
 }
 
@@ -784,7 +804,7 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
     let used = preset.slots().iter().filter(|s| s.kind == Kind::Block && s.model.is_some()).count();
     json!({
         "preset_name": name, "unit": unit_name, "editing_the_pedal_live": live,
-        "slots": slots, "signal_flow_per_path": paths, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1,
+        "slots": slots, "signal_flow_per_path": paths, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1, "tempo_bpm": preset.tempo(),
         "effects_used": used, "effects_max": fam.max_blocks, "footswitches": fam.fs_count,
         "dsp_percent_per_path_estimate": dsp.iter().map(|c| (c / DSP_BUDGET * 1000.0).round() / 10.0).collect::<Vec<f64>>(),
         "notes": "signal_flow_per_path shows, for each path, the order of the blocks and where a split parts the lanes and the merge rejoins them: a block only processes the lanes it sits on or after the merge. Slot numbers are used by edit_preset. Values are in each knob's own range (min to max). Snapshots count from 1.",
@@ -960,13 +980,17 @@ mod tests {
             BlockSpec { model: "Test Amp".into(), with_cab: true, ..BlockSpec::default() },
             BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() },
         ];
-        let (d, plan) = draft("Mine", "", &blocks, &[], &[], &p, &ctx(&c, false)).unwrap();
+        let (d, plan) = draft("Mine", "", &blocks, &[], Some(84.0), &[], &p, &ctx(&c, false)).unwrap();
         let s = d.slots();
         assert_eq!(s[0].model, c.number_of_symbol("TS_TestAmp"));
         assert!(s[0].paired.is_some(), "the amp comes with its cab");
         assert_eq!(s[1].model, c.number_of_symbol("TS_TestDelayStereo"));
         assert!(plan.lines.len() >= 2);
         assert!(d.encode_checked().is_ok());
+        if let Some(t) = d.tempo() {
+            assert_eq!(t, 84.0, "the song's tempo, not the template's");
+        }
+        assert!(plan.notes.iter().any(|n| n.contains("Copied from the open preset")));
     }
 
     #[test]
