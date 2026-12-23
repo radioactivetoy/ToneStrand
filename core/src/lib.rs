@@ -6,6 +6,7 @@ pub mod cmdtool;
 pub mod compare;
 pub mod device;
 pub mod devpreset;
+pub mod ears;
 #[cfg(test)]
 mod fakepedal;
 pub mod files;
