@@ -308,6 +308,20 @@ impl App {
         self.active
     }
 
+    /// A pedal-format preset saved in the backups or the library, to start a draft from. Only read; at most a few files are tried.
+    fn llm_template_from_files(&self) -> Option<(DevicePreset, String)> {
+        let mut files: Vec<PathBuf> = self.backup_dirs().iter().flat_map(|d| backups::scan_backups(d)).map(|b| b.path).collect();
+        if let Ok(rd) = std::fs::read_dir(&self.library_dir) {
+            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset"))));
+        }
+        files.into_iter().take(12).find_map(|p| {
+            let bytes = crate::files::read_capped(&p, 4 << 20).ok()?;
+            let preset = DevicePreset::parse(&bytes).ok()?;
+            let name = p.file_stem()?.to_str()?.to_owned();
+            Some((preset, name))
+        })
+    }
+
     fn llm_draft(
         &mut self,
         name: &str,
@@ -318,17 +332,34 @@ impl App {
         sources: &[Source],
     ) -> Reply {
         let Some(cat) = self.catalog.clone() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
-        let template = self
+        let open = self
             .docs
             .get(self.active)
             .filter(|d| matches!(d.kind, DocKind::Device { .. }))
-            .or_else(|| self.docs.iter().find(|d| matches!(d.kind, DocKind::Device { .. })));
-        let Some(DocKind::Device { preset, .. }) = template.map(|d| &d.kind) else {
-            return Reply::err("open a pedal preset in ToneStrand first (or connect the pedal): a new preset starts from its layout");
+            .or_else(|| self.docs.iter().find(|d| matches!(d.kind, DocKind::Device { .. })))
+            .and_then(|d| match &d.kind {
+                DocKind::Device { preset, .. } => Some(preset.clone()),
+                _ => None,
+            });
+        // With no pedal preset open, a copy of one from the backups or the library is the starting layout.
+        let (base, from_file) = match open {
+            Some(p) => (p, None),
+            None => match self.llm_template_from_files() {
+                Some((p, file)) => (p, Some(file)),
+                None => {
+                    return Reply::err(
+                        "no pedal preset is open and none was found in ToneStrand's backups or library: open a pedal preset (or connect the pedal) first; a new preset starts from its layout",
+                    )
+                }
+            },
         };
+        let preset = &base;
         let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, false), live: false };
         match engine::draft(name, summary, blocks, snapshot_names, tempo_bpm, sources, preset, &ctx) {
-            Ok((d, plan)) => {
+            Ok((d, mut plan)) => {
+                if let Some(f) = &from_file {
+                    plan.notes.push(format!("No pedal preset was open, so the draft started from a copy of the saved preset \"{f}\" (the file itself is untouched)."));
+                }
                 let i = self.push_llm_draft(d, name);
                 let doc_id = self.docs[i].id;
                 let kind = Arc::new(self.docs[i].kind.clone());
@@ -752,6 +783,35 @@ mod tests {
         );
         assert!(r.is_error, "{r:?}");
         assert!(a.docs.is_empty() || a.llm.work_doc.is_none());
+    }
+
+    #[test]
+    fn with_no_preset_open_a_draft_starts_from_a_saved_one_and_leaves_the_file_alone() {
+        let mut a = app_with_preset();
+        let dir = std::env::temp_dir().join(format!("ts-llm-lib-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Saved.hxpreset");
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { unreachable!() };
+        std::fs::write(&file, preset.encode()).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        a.docs.clear();
+        a.library_dir = dir.clone();
+        let r = ask(
+            &mut a,
+            Call::CreateDraft {
+                name: "x".into(),
+                summary: String::new(),
+                blocks: vec![BlockSpec { model: "Test Amp".into(), ..BlockSpec::default() }],
+                snapshot_names: vec![],
+                tempo_bpm: Some(84.0),
+                sources: vec![],
+            },
+        );
+        assert!(!r.is_error, "{r:?}");
+        assert!(r.text.contains("Saved"), "{}", r.text);
+        assert_eq!(a.docs.len(), 1);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -77,5 +77,5 @@ An open draft's tempo can be changed with the `tempo` step of `edit_preset` (dra
 
 ## Still not possible
 
-- **A draft with no pedal preset open.** A new preset needs a pedal-format document to start from, and ToneStrand has none of its own to bundle. Open or load any pedal preset first (a `.hlx` alone is not enough).
+- **A draft with nothing to start from.** With no pedal preset open, `create_draft` starts from a read-only copy of a saved pedal preset (newest backup, then the library) and says which one in its notes; the file is never changed. With none saved either it asks you to open a pedal preset.
 - **Per-snapshot changes on the live preset.** There is no live command for them; they work in drafts.
