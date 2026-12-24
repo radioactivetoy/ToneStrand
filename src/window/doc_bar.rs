@@ -126,6 +126,7 @@ impl App {
         let unit_now = self.unit;
         let mut history: Option<bool> = None; // Some(true) undo, Some(false) redo
         let cat = self.catalog.clone();
+        let foreign_unit = self.llm.foreign.get(&self.docs[i].id).copied().filter(|u| *u != unit_now);
         let doc = &mut self.docs[i];
         let before = doc.before_edit();
 
@@ -311,7 +312,15 @@ impl App {
                     }
                 }
                 let label = chosen.map(|c| format!("Send to {}", slot_label(c))).unwrap_or_else(|| "Send to pedal...".into());
-                let hover = if !connected {
+                let foreign_text = foreign_unit.map(|u| {
+                    format!(
+                        "The assistant made this for the {}, not the unit ToneStrand is set to: it cannot be sent to this pedal",
+                        crate::units::unit_name(u)
+                    )
+                });
+                let hover = if let Some(t) = &foreign_text {
+                    t.as_str()
+                } else if !connected {
                     "Connect to a pedal first"
                 } else if chosen.is_none() {
                     "Pick a slot in the pedal list first"
@@ -319,7 +328,7 @@ impl App {
                     "Write this preset into the picked slot"
                 };
                 if ui
-                    .add_enabled(connected && chosen.is_some(), egui::Button::new(label))
+                    .add_enabled(connected && chosen.is_some() && foreign_unit.is_none(), egui::Button::new(label))
                     .on_hover_text(hover)
                     .on_disabled_hover_text(hover)
                     .clicked()
