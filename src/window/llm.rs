@@ -383,14 +383,14 @@ impl App {
     }
 
     /// A pedal-format preset saved in the backups or the library, to start a draft from. Only read; at most a few files are tried.
-    fn llm_template_from_files(&self) -> Option<(DevicePreset, String)> {
+    fn llm_template_from_files(&self, fits: &dyn Fn(&DevicePreset) -> bool) -> Option<(DevicePreset, String)> {
         let mut files: Vec<PathBuf> = self.backup_dirs().iter().flat_map(|d| backups::scan_backups(d)).map(|b| b.path).collect();
         if let Ok(rd) = std::fs::read_dir(&self.library_dir) {
             files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset"))));
         }
         files.into_iter().take(12).find_map(|p| {
             let bytes = crate::files::read_capped(&p, 4 << 20).ok()?;
-            let preset = DevicePreset::parse(&bytes).ok()?;
+            let preset = DevicePreset::parse(&bytes).ok().filter(|p| fits(p))?;
             let name = p.file_stem()?.to_str()?.to_owned();
             Some((preset, name))
         })
@@ -406,24 +406,34 @@ impl App {
         sources: &[Source],
     ) -> Reply {
         let Some(cat) = self.catalog.clone() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
-        let open = self
+        // A pedal document only fits the unit it was made for (the paths, slots and Command Center differ), so the
+        // starting layout must be one made for the unit ToneStrand is set to (the connected pedal's).
+        let unit = self.unit;
+        let fits = |p: &DevicePreset| p.unit_for(unit, false) == unit;
+        let device_docs: Vec<&DevicePreset> = self
             .docs
             .get(self.active)
-            .filter(|d| matches!(d.kind, DocKind::Device { .. }))
-            .or_else(|| self.docs.iter().find(|d| matches!(d.kind, DocKind::Device { .. })))
-            .and_then(|d| match &d.kind {
-                DocKind::Device { preset, .. } => Some(preset.clone()),
+            .into_iter()
+            .chain(self.docs.iter())
+            .filter_map(|d| match &d.kind {
+                DocKind::Device { preset, .. } => Some(preset),
                 _ => None,
-            });
-        // With no pedal preset open, a copy of one from the backups or the library is the starting layout.
+            })
+            .collect();
+        let open = device_docs.iter().find(|p| fits(p)).map(|p| (*p).clone());
+        let other_unit_open = open.is_none() && !device_docs.is_empty();
+        // With no fitting preset open, a copy of one from the backups or the library is the starting layout.
         let (base, from_file) = match open {
             Some(p) => (p, None),
-            None => match self.llm_template_from_files() {
+            None => match self.llm_template_from_files(&fits) {
                 Some((p, file)) => (p, Some(file)),
                 None => {
-                    return Reply::err(
-                        "no pedal preset is open and none was found in ToneStrand's backups or library: open a pedal preset (or connect the pedal) first; a new preset starts from its layout",
-                    )
+                    let unit_name = crate::units::unit_name(unit);
+                    return Reply::err(if other_unit_open {
+                        format!("the open pedal preset was made for another unit than the {unit_name} ToneStrand is set to, and a new preset must start from one made for the {unit_name}: open or load a {unit_name} preset (or connect the pedal) first")
+                    } else {
+                        format!("no {unit_name} preset is open and none was found in ToneStrand's backups or library: open a pedal preset (or connect the pedal) first; a new preset starts from its layout")
+                    });
                 }
             },
         };
@@ -450,7 +460,7 @@ impl App {
                     live: false,
                     applied: true,
                 });
-                Reply::ok(json!({"draft_opened": name, "changes": plan.lines, "notes": plan.notes,
+                Reply::ok(json!({"draft_opened": name, "made_for_unit": knowledge::unit_json(ctx.unit), "changes": plan.lines, "notes": plan.notes,
                     "next": "The draft is in a new tab; nothing was sent to the pedal. Tell the player what you built, which settings are sourced and which guessed, and ask how it sounds once they load it. Further edits with edit_preset apply to this draft."}).to_string())
             }
             Err(e) => Reply::err(e),

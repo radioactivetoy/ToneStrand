@@ -100,3 +100,6 @@ Both are switches in Settings > Assistant.
 - **Remember my taste.** `remember_taste` keeps one short note (up to 200 characters, 20 notes, oldest dropped) in the player's settings, where each note can be edited or removed. `get_rig` returns the notes next time. The notes are the player's data and are described to the assistant as such.
 
 TONE3000 captures for the assistant are not part of this: see the notes in the pull request.
+## Which unit a preset is for
+
+A pedal document only fits the unit it was made for (paths, slots, footswitches and Command Center differ), so `create_draft` starts only from a preset made for the unit ToneStrand is set to (the connected pedal's), taken from an open tab first, then from the backups and library. If the only presets found are for another unit it refuses and says so; it never starts a draft from a layout of another unit. The assistant is told the unit and its limits (`unit_limits` in `get_loaded_preset`, `for_unit` in every `search_effects` answer, `made_for_unit` in the `create_draft` reply). Not tested on real units other than through the mini test catalog.
