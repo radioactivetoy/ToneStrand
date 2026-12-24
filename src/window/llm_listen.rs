@@ -60,7 +60,6 @@ pub(super) struct Listening {
     /// A test sweep (the player does not play) or a recording of the player.
     pub(super) sweep: bool,
     pub(super) via_box: bool,
-    seconds: u32,
     /// The player's click is done; recording starts when the countdown ends (not for sweeps).
     countdown_until: Option<Instant>,
     /// Held while counting down, then started.
@@ -70,14 +69,13 @@ pub(super) struct Listening {
 }
 
 impl Listening {
-    pub(super) fn new(sweep: bool, via_box: bool, seconds: u32) -> Listening {
+    pub(super) fn new(sweep: bool, via_box: bool, _seconds: u32) -> Listening {
         Listening {
             latest: Arc::new(Mutex::new(None)),
             outcome: Arc::new(Mutex::new(None)),
             track: Arc::new(Mutex::new(PedalTrack::default())),
             sweep,
             via_box,
-            seconds,
             countdown_until: None,
             held: None,
             began: Instant::now(),
@@ -117,6 +115,34 @@ fn lines(l: &Listening, left_to_start: Option<f64>) -> (String, String, Option<f
             ("You can stop playing".into(), format!("Fetching the recording from the Box over Wi-Fi: {:.0}%", frac * 100.0), Some(frac))
         }
         Some(Update::Measuring) => (if l.sweep { "The sweeps are done" } else { "You can stop playing" }.into(), "Measuring…".into(), None),
+    }
+}
+
+impl Listening {
+    /// For pictures only (`TONESTRAND_LISTEN_DEMO=<stage>`): the panel in one of its states, with made-up progress.
+    pub(super) fn demo(stage: &str) -> Option<Listening> {
+        let mut l = Listening::new(stage.starts_with("sweep"), stage.ends_with("-box") || stage.contains("fetch"), 10);
+        let set = |l: &Listening, u: Update| *l.latest.lock().unwrap() = Some(u);
+        let end = |l: &Listening, r: Result<(), String>| *l.outcome.lock().unwrap() = Some(r);
+        match stage.trim_end_matches("-box") {
+            "countdown" => l.countdown_until = Some(Instant::now() + Duration::from_secs(600)),
+            "starting" => set(&l, Update::Starting),
+            "recording" => set(&l, Update::Recording { seconds: 10.0, left: 6.0, run: 0, runs: 0 }),
+            "sweep" => set(&l, Update::Recording { seconds: 7.0, left: 4.0, run: 1, runs: 2 }),
+            "fetching" => set(&l, Update::Fetching { done: 380_000, total: 960_000 }),
+            "measuring" => set(&l, Update::Measuring),
+            "done" => end(&l, Ok(())),
+            "error" => end(
+                &l,
+                Err(
+                    "a piece of the recording could not be fetched from the Box (the Box did not answer). Try again, closer to the router."
+                        .into(),
+                ),
+            ),
+            "cancelled" => end(&l, Err("Cancelled. Nothing was measured.".into())),
+            _ => return None,
+        }
+        Some(l)
     }
 }
 
@@ -232,31 +258,48 @@ impl App {
             Some(Err(e)) => ("It did not work".to_owned(), e.clone(), None),
             None => lines(l, counting),
         };
-        let _ = l.seconds;
         let failed = matches!(outcome, Some(Err(_)));
-        let mut cancel = false;
+        // Red while the player must play, green once they can stop, orange for a problem: seen from across the room.
+        let accent = match (&outcome, &head) {
+            (Some(Err(_)), _) => orange(),
+            (Some(Ok(())), _) => egui::Color32::from_rgb(60, 180, 150),
+            (None, h) if h.starts_with("Recording") => egui::Color32::from_rgb(225, 70, 60),
+            (None, h) if h.starts_with("Get ready") || h.starts_with("Playing") => egui::Color32::from_rgb(235, 165, 40),
+            _ => egui::Color32::from_rgb(60, 180, 150),
+        };
+        let _ = failed;
+        let (mut cancel, mut dismiss) = (false, false);
         egui::Window::new("Listening")
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
-            .anchor(egui::Align2::CENTER_TOP, [0.0, 56.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, -60.0])
+            .frame(egui::Frame::window(&ctx.style()).stroke(egui::Stroke::new(3.0_f32, accent)).inner_margin(18.0))
             .show(ctx, |ui| {
-                ui.set_min_width(380.0);
-                ui.set_max_width(520.0);
-                ui.label(RichText::new(head).size(22.0).strong().color(if failed { orange() } else { ui.visuals().strong_text_color() }));
-                ui.label(sub);
+                ui.set_width(460.0);
+                ui.label(RichText::new(head).size(30.0).strong().color(accent));
+                ui.add_space(4.0);
+                ui.label(RichText::new(sub).size(17.0));
                 if let Some(f) = frac {
-                    ui.add(egui::ProgressBar::new(f.clamp(0.0, 1.0)));
+                    ui.add_space(8.0);
+                    ui.add(egui::ProgressBar::new(f.clamp(0.0, 1.0)).desired_height(18.0).fill(accent));
                 }
-                if busy
-                    && ui
-                        .button("Cancel")
+                ui.add_space(8.0);
+                if busy {
+                    if ui
+                        .button(RichText::new("Cancel").size(16.0))
                         .on_hover_text("Stops now. Anything recorded on the Box is thrown away; nothing is measured.")
                         .clicked()
-                {
-                    cancel = true;
+                    {
+                        cancel = true;
+                    }
+                } else if ui.button("Close").clicked() {
+                    dismiss = true;
                 }
             });
+        if dismiss {
+            self.llm.listening = None;
+        }
         if cancel {
             self.llm_listen_cancel();
         }

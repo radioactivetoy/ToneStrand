@@ -1083,6 +1083,8 @@ impl App {
 
     /// The review card, and the strip that shows the assistant is on.
     pub(super) fn llm_windows(&mut self, ctx: &egui::Context) {
+        // Whatever happens to the assistant, a listening that is under way stays visible until it ends.
+        self.llm_listen_panel(ctx);
         if self.llm.server.is_none() && self.llm.batches.is_empty() {
             return;
         }
@@ -1121,7 +1123,6 @@ impl App {
             }
         }
         self.llm_match_card(ctx);
-        self.llm_listen_panel(ctx);
         if let Some(a) = &self.llm.listen_ask {
             let mut choice = None;
             let signal = a.test_signal;

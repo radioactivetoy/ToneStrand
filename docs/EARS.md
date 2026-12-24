@@ -186,6 +186,8 @@ While anything listens (USB or Box), the ToneStrand window shows a panel at the 
 - "You can stop playing" as soon as the recording has ended, with the progress of the fetch over Wi-Fi, then "Measuring";
 - "Done", or the error in plain words (it stays up 10 s).
 
+The panel is in the middle of the window with a coloured frame (amber while getting ready or playing a sweep, red while the player must play, green once they can stop, orange for a problem); a finished panel has a Close button. For pictures, `TONESTRAND_LISTEN_DEMO=countdown|starting|recording|sweep|fetching|measuring|done|error|cancelled` shows it in one state.
+
 Cancel stops at any point: the Box is told to stop and its clip is discarded, the helper process is stopped, and a sweep puts
 the Input block back. A listening that is not over after 150 s is cancelled with an error. The helper prints its progress as
 JSON lines (`{"progress":{...}}`) before its answer; `core/src/ears/progress.rs` holds the sink and the cancel flag.

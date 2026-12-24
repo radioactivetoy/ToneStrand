@@ -37,6 +37,8 @@ impl App {
         app.settings_tab = std::env::var("TONESTRAND_SETTINGS").ok().and_then(|v| settings::SettingsTab::named(&v)).unwrap_or_default();
         app._mdns = mdns;
         app.screenshot = screenshot.map(|p| (p, 0, false));
+        // TONESTRAND_LISTEN_DEMO=countdown|starting|recording|sweep|fetching|measuring|done|error|cancelled shows the listening panel.
+        app.llm.listening = std::env::var("TONESTRAND_LISTEN_DEMO").ok().and_then(|v| llm_listen::Listening::demo(&v));
         app.picture_pick = std::env::var("TONESTRAND_PICK").ok();
         // TONESTRAND_REFUSAL=1 shows a made-up refusal, for a picture.
         app.refusal = std::env::var_os("TONESTRAND_REFUSAL").map(|_| {
