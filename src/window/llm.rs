@@ -55,8 +55,30 @@ struct ListenAsk {
     since: Instant,
 }
 
+/// A request to switch the pedal's snapshot, waiting for the person's click (once per session).
+struct SnapAsk {
+    /// 0-based; `None`: back to where the player started.
+    target: Option<usize>,
+    reply: Sender<Reply>,
+    since: Instant,
+}
+
+/// A switch that was sent, waiting for the pedal to confirm which snapshot is active.
+struct SnapWait {
+    target: usize,
+    was: usize,
+    reply: Sender<Reply>,
+    since: Instant,
+}
+
 #[derive(Default)]
 pub(super) struct Llm {
+    snap_ask: Option<SnapAsk>,
+    snap_wait: Option<SnapWait>,
+    /// The person allowed the assistant to switch snapshots for this session.
+    snap_ok: bool,
+    /// The snapshot (0-based) the player was on before the assistant's first switch of this round.
+    snap_home: Option<usize>,
     listen_ask: Option<ListenAsk>,
     pub(super) server: Option<Server>,
     pending: Vec<Pending>,
@@ -174,6 +196,12 @@ impl App {
                 i += 1;
             }
         }
+        if self.llm.snap_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
+            if let Some(a) = self.llm.snap_ask.take() {
+                let _ = a.reply.send(Reply::err("timed out: the player did not answer. The pedal was not switched."));
+            }
+        }
+        self.llm_snapshot_confirm(now);
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was played or recorded."));
@@ -192,6 +220,17 @@ impl App {
         if let Some(a) = self.llm.listen_ask.take() {
             let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was played or recorded."));
         }
+        if let Some(a) = self.llm.snap_ask.take() {
+            let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. The pedal was not switched."));
+        }
+        // Back to the snapshot the player was on, if the assistant moved it.
+        if let Some(h) = self.llm.snap_home.take() {
+            if self.link.is_some() {
+                self.send(Cmd::Snapshot(h as i64));
+            }
+        }
+        self.llm.snap_wait = None;
+        self.llm.snap_ok = false;
         self.llm.server = None;
         self.llm.live_ok = false;
         self.llm.error = None;
@@ -216,6 +255,7 @@ impl App {
                 }
                 Err(e) => Reply::err(e),
             }),
+            Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
             Call::Listen { test_signal, seconds } => self.llm_listen_ask(*test_signal, *seconds, &reply),
             Call::SearchCaptures { query, gear, limit } => {
                 if let Err(r) = self.llm_captures_allowed() {
@@ -318,6 +358,112 @@ impl App {
         }
         out.truncate(200);
         out
+    }
+
+    /// The live preset's tab and its snapshot count and current snapshot (0-based), when the pedal is connected.
+    fn llm_live_snapshots(&self) -> Result<(usize, usize, usize), String> {
+        let live = self.docs.iter().position(|d| d.is_live());
+        match (live, self.link.is_some()) {
+            (Some(i), true) => match &self.docs[i].kind {
+                DocKind::Device { preset, .. } => Ok((i, preset.snapshot_names().len(), preset.current_snapshot())),
+                _ => Err("the pedal's loaded preset is not readable".into()),
+            },
+            _ => Err("switching snapshots needs a connected pedal with its preset loaded in ToneStrand".into()),
+        }
+    }
+
+    /// The assistant asks to switch snapshots: checked, then it needs the player's click once per session.
+    fn llm_select_snapshot(&mut self, target: Option<usize>, zero: bool, reply: &Sender<Reply>) -> Option<Reply> {
+        if zero {
+            return Some(Reply::err("snapshots count from 1"));
+        }
+        let (_, count, _) = match self.llm_live_snapshots() {
+            Ok(t) => t,
+            Err(e) => return Some(Reply::err(e)),
+        };
+        let target = match target {
+            Some(t) if t >= count => return Some(Reply::err(format!("the preset has {count} snapshots (1 to {count})"))),
+            Some(t) => Some(t),
+            None => {
+                if self.llm.snap_home.is_none() {
+                    return Some(Reply::err("nothing to go back to: the assistant has not switched snapshots in this round"));
+                }
+                None
+            }
+        };
+        if self.llm.snap_ask.is_some() || self.llm.snap_wait.is_some() {
+            return Some(Reply::err("a snapshot switch is already in progress"));
+        }
+        if self.llm.snap_ok {
+            return self.llm_snapshot_go(target, reply);
+        }
+        self.llm.snap_ask = Some(SnapAsk { target, reply: reply.clone(), since: Instant::now() });
+        None
+    }
+
+    /// Send the switch and wait for the pedal to say which snapshot is active.
+    fn llm_snapshot_go(&mut self, target: Option<usize>, reply: &Sender<Reply>) -> Option<Reply> {
+        let (_, _, was) = match self.llm_live_snapshots() {
+            Ok(t) => t,
+            Err(e) => return Some(Reply::err(e)),
+        };
+        let to = match target {
+            Some(t) => {
+                self.llm.snap_home.get_or_insert(was);
+                t
+            }
+            None => self.llm.snap_home.take().unwrap_or(was),
+        };
+        if to == was {
+            return Some(Reply::ok(json!({"active_snapshot": to + 1, "already": true}).to_string()));
+        }
+        self.send(Cmd::Snapshot(to as i64));
+        self.llm.snap_wait = Some(SnapWait { target: to, was, reply: reply.clone(), since: Instant::now() });
+        None
+    }
+
+    /// Answer a sent switch once the pedal's snapshot is read back, or say it could not be confirmed.
+    fn llm_snapshot_confirm(&mut self, now: Instant) {
+        let Some(w) = &self.llm.snap_wait else { return };
+        let active = self.llm_live_snapshots().ok();
+        let done = active.is_some_and(|(_, _, cur)| cur == w.target);
+        if !done && now.duration_since(w.since) < Duration::from_secs(6) {
+            return;
+        }
+        let w = self.llm.snap_wait.take().expect("checked above");
+        let names = active.and_then(|(i, _, _)| match &self.docs[i].kind {
+            DocKind::Device { preset, .. } => Some(preset.snapshot_names()),
+            _ => None,
+        });
+        let name = names.as_ref().and_then(|n| n.get(w.target).cloned()).unwrap_or_default();
+        let home = self.llm.snap_home.map(|h| h + 1);
+        let _ = w.reply.send(if done {
+            Reply::ok(
+                json!({"active_snapshot": w.target + 1, "name": name, "was": w.was + 1, "players_starting_snapshot": home,
+                    "next": "Confirmed from the pedal. Nothing was edited or saved. When you finish, call select_snapshot with back=true."})
+                .to_string(),
+            )
+        } else {
+            Reply::err(format!(
+                "the pedal did not confirm snapshot {} within 6 seconds; check which snapshot is active with get_loaded_preset before measuring",
+                w.target + 1
+            ))
+        });
+    }
+
+    /// The player's answer to the snapshot card: allow for this session, or decline.
+    fn llm_snapshot_decide(&mut self, accept: bool) {
+        let Some(a) = self.llm.snap_ask.take() else { return };
+        if !accept {
+            let _ = a
+                .reply
+                .send(Reply::err("declined: the player chose not to let the assistant switch snapshots. The pedal was not switched."));
+            return;
+        }
+        self.llm.snap_ok = true;
+        if let Some(r) = self.llm_snapshot_go(a.target, &a.reply) {
+            let _ = a.reply.send(r);
+        }
     }
 
     /// The assistant asks to listen: only if the player allowed it, then it waits for their click on the card.
@@ -726,6 +872,39 @@ impl App {
     pub(super) fn llm_windows(&mut self, ctx: &egui::Context) {
         if self.llm.server.is_none() && self.llm.batches.is_empty() {
             return;
+        }
+        if let Some(a) = &self.llm.snap_ask {
+            let mut choice = None;
+            let what = match a.target {
+                Some(t) => format!("switch your pedal to snapshot {}", t + 1),
+                None => "switch your pedal back to the snapshot you started on".to_owned(),
+            };
+            egui::Window::new("The assistant wants to switch snapshots")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    ui.label(format!("It wants to {what}, so it can compare the sound of your snapshots."));
+                    ui.label("It only selects a snapshot of the loaded preset: nothing is edited or saved.");
+                    ui.label(
+                        RichText::new("If your pedal's Snapshot Edits setting is Discard, unsaved changes in the snapshot being left are lost. Save on the pedal first if you have any.")
+                            .color(orange()),
+                    );
+                    ui.label(RichText::new("Allowing this covers the rest of this session, and it goes back to your snapshot when it finishes.").color(muted()));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "Allow for this session").clicked() {
+                            choice = Some(true);
+                        }
+                        if ui.button("Decline").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.llm_snapshot_decide(c);
+            }
         }
         if let Some(a) = &self.llm.listen_ask {
             let mut choice = None;
@@ -1211,6 +1390,18 @@ mod tests {
             assert!(rx.try_recv().unwrap().is_error);
         }
         assert!(a.llm.listen_ask.is_none());
+    }
+
+    #[test]
+    fn switching_snapshots_needs_the_pedal_and_a_valid_snapshot_and_changes_nothing_without_a_click() {
+        let mut a = app_with_preset();
+        let r = ask(&mut a, Call::SelectSnapshot { snapshot: Some(0) });
+        assert!(r.is_error && r.text.contains("from 1"), "{r:?}");
+        let r = ask(&mut a, Call::SelectSnapshot { snapshot: Some(2) });
+        assert!(r.is_error && r.text.contains("connected pedal"), "{r:?}");
+        assert!(a.llm.snap_ask.is_none() && a.llm.snap_wait.is_none() && !a.llm.snap_ok);
+        let r = ask(&mut a, Call::SelectSnapshot { snapshot: None });
+        assert!(r.is_error, "{r:?}");
     }
 
     #[test]

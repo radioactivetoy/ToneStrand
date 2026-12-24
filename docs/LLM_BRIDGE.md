@@ -115,3 +115,13 @@ A pedal document only fits the unit it was made for (paths, slots, footswitches 
 **Another unit, only when asked.** By default the assistant makes presets for the unit ToneStrand is set to. When the player explicitly asks for another unit, `create_draft` takes `unit` (a unit name); the draft, the effect limits and every later edit then follow that unit, and the draft's "Send to pedal" button is switched off while ToneStrand is set to a different unit. It can start only from a saved pedal preset made for that unit (open, backup or library): ToneStrand has no starting layout of its own, and a `.hlx` file such as the one "New preset" makes cannot be the start because the assistant edits the pedal's own document format. With no such preset it says so and offers the current unit. Presets the player saves from such a draft and sends by hand are not checked yet.
 
 **Every send checks the unit.** Writing a pedal-format preset to a slot (the editor, the library, "Write back" from a backup, "Restore the whole pedal", the command-line tools) already compared the document's paths and slots with the pedal's loaded preset. It now also compares the Command Center size (HX Stomp 13, Stomp XL 16, HX Effects 14, Helix 24), which tells apart units with the same slots, and refuses with both unit names; nothing is written. Restoring a backup made on the same unit is unaffected. When a document has no Command Center the unit can't be told from it and only the slot layout decides; the Helix Floor, LT and Rack share one layout and cannot be told apart.
+
+## Switching snapshots (`select_snapshot`)
+
+For comparing the snapshots of a preset with `listen_to_pedal`, the assistant can switch the pedal's live preset to one of its own snapshots (`snapshot` 1 to N) and back (`back=true`). It uses the same command as the snapshot buttons in the editor (op 88 over the editing connection), so it is a known command; it only selects, and edits or saves nothing.
+
+- Needs a connected pedal with its loaded preset open in ToneStrand. Asks the player once per session ("Allow for this session"); after that a round of switches needs no more clicks. Switching the assistant off ends the permission.
+- The pedal confirms: the answer waits (up to 6 s) until the pedal's active snapshot reads back as the requested one, and says if it did not.
+- The first switch of a round remembers the snapshot the player was on; `back=true` returns to it, and switching the assistant off returns to it too.
+- Warning shown on the card and in the tool text: with the pedal's Snapshot Edits setting on Discard, unsaved changes in the snapshot being left are lost. ToneStrand cannot read that setting, so the warning is always shown.
+- Not tried on a pedal here.

@@ -15,6 +15,10 @@ pub fn summarize(call: &Call) -> String {
     match call {
         Call::GetLoadedPreset => "get_loaded_preset".into(),
         Call::GetRig => "get_rig".into(),
+        Call::SelectSnapshot { snapshot } => match snapshot {
+            Some(n) => format!("select_snapshot {n}"),
+            None => "select_snapshot back".into(),
+        },
         Call::Listen { test_signal, seconds } => {
             format!("listen_to_pedal {} {seconds}s", if *test_signal { "test_signal" } else { "played" })
         }
