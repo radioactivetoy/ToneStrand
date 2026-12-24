@@ -8,11 +8,13 @@
 pub mod capture;
 pub mod drivers;
 mod fft;
+pub mod input;
 mod loudness;
 mod report;
 pub mod response;
 pub mod samples;
 pub mod session;
 pub mod signal;
+pub mod switch;
 
 pub use report::{analyse, Band, CurvePoint, EarsError, EarsReport, BANDS, THIRD_OCTAVES};
