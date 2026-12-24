@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- When the pedal is connected through a ToneStrand Box, the assistant's listening tools now say that listening needs the pedal plugged into the computer by USB, instead of sending you to check sound drivers.
+
 ## 1.1.0 - 2026-12-24
 
 The AI assistant and its ears. Nothing changes for people who leave the assistant off (it is off by default).
