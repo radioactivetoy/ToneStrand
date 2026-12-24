@@ -14,6 +14,7 @@ pub fn summarize(call: &Call) -> String {
     let short = |s: &str| s.chars().take(40).collect::<String>();
     match call {
         Call::GetLoadedPreset => "get_loaded_preset".into(),
+        Call::CreateVariations { name, variants, .. } => format!("create_variations \"{}\" x{}", short(name), variants.len()),
         Call::CheckPreset(_) => "check_preset".into(),
         Call::PlanLevels(l) => format!("plan_snapshot_levels slot {} \"{}\"", l.slot, short(&l.param)),
         Call::GetRig => "get_rig".into(),

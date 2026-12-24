@@ -265,6 +265,9 @@ impl App {
             }
             Call::GetLoadedPreset => Some(self.llm_read_preset()),
             Call::PlanLevels(l) => Some(self.llm_plan_levels(l)),
+            Call::CreateVariations { name, summary, variants, tempo_bpm, unit, sources } => {
+                Some(self.llm_variations(name, summary, variants, *tempo_bpm, unit.as_deref(), sources))
+            }
             Call::CheckPreset(c) => Some(self.llm_check_preset(c)),
             Call::Edit { summary, ops, sources } => self.llm_edit(summary, ops, sources, &reply),
             Call::CreateDraft { name, summary, blocks, snapshot_names, tempo_bpm, unit, sources } => {
@@ -566,6 +569,39 @@ impl App {
             }
         });
         self.llm.level_measure = Some(rx);
+    }
+
+    /// Two or three drafts of one sound, named A, B and C.
+    fn llm_variations(
+        &mut self,
+        name: &str,
+        summary: &str,
+        variants: &[(String, Vec<BlockSpec>, Vec<String>)],
+        tempo_bpm: Option<f64>,
+        unit: Option<&str>,
+        sources: &[Source],
+    ) -> Reply {
+        let mut made = Vec::new();
+        for (i, (what, blocks, snaps)) in variants.iter().enumerate() {
+            let label = ["A", "B", "C"][i.min(2)];
+            let one = format!("{name} {label}");
+            let r = self.llm_draft(&one, &format!("{summary} (version {label}: {what})"), blocks, snaps, tempo_bpm, unit, sources);
+            if r.is_error {
+                let done: Vec<String> = made.iter().filter_map(|m: &serde_json::Value| m["draft"].as_str().map(str::to_owned)).collect();
+                return Reply::err(format!(
+                    "version {label} could not be made: {} (already made and open as tabs: {})",
+                    r.text,
+                    if done.is_empty() { "none".to_owned() } else { done.join(", ") }
+                ));
+            }
+            let detail = serde_json::from_str::<serde_json::Value>(&r.text).unwrap_or(json!(r.text));
+            made.push(json!({"version": label, "draft": one, "what_differs": what, "result": detail}));
+        }
+        Reply::ok(
+            json!({"versions": made,
+                "next": "Each version is its own tab; the player flips between them. Loudness is NOT matched: tell them to turn down whichever sounds louder before judging, then ask which they prefer and why. Nothing was sent to the pedal."})
+            .to_string(),
+        )
     }
 
     /// A read-only check-up of the loaded preset.
