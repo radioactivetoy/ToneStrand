@@ -266,6 +266,18 @@ impl PairIo for BoxRecorder<'_> {
 impl BoxRecorder<'_> {
     /// Records `seconds` (at most 10) and, when `signal_level` is given, plays the standard sweep at that level.
     fn record_clip(&mut self, seconds: f64, signal_level: Option<f64>) -> Result<Pair, String> {
+        let first = self.record_clip_once(seconds, signal_level);
+        // Straight after a Box restart its first recording can say the pedal sent no audio and work a moment later.
+        match first {
+            Err(e) if e == explain(500, &json_from(&serde_json::json!({"code": "pedal_no_audio"}))) && !progress::cancelled() => {
+                std::thread::sleep(self.pause * 120);
+                self.record_clip_once(seconds, signal_level)
+            }
+            other => other,
+        }
+    }
+
+    fn record_clip_once(&mut self, seconds: f64, signal_level: Option<f64>) -> Result<Pair, String> {
         let secs = seconds.ceil().clamp(1.0, 10.0) as u32;
         let query = match signal_level {
             Some(l) => format!("seconds={secs}&signal=sweep&level_db={l:.1}"),

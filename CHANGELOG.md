@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- A recording through the Box that answers "the pedal sent no audio" right after the Box restarted is tried once more before an error is shown.
 - Listening to the player no longer gives gain figures for bands where the dry guitar had little energy (a distorting preset fills them, which read as +37 dB), and gives no response figures at all unless the dry and processed sound are clearly alike.
 - Every listening answer now says which preset, slot and snapshot were active, and warns when they changed while it was listening.
 - Fetching a recording from the Box is much faster: one connection, half-second pieces, and the dry guitar as a single channel (needs the newer Box firmware; older firmware still works, slowly).
