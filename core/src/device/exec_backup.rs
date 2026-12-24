@@ -187,6 +187,23 @@ pub(super) fn check_doc_layout(now: &crate::devpreset::DevicePreset, name: &str,
             now.layout()
         ));
     }
+    // Units with the same paths and slots still differ in their Command Center (HX Stomp 13, Stomp XL 16, HX Effects 14,
+    // Helix 24): a document of another one is refused too. When either document has none (a bare or odd document) the unit
+    // cannot be told from it, and only the layout above decides. The Helix Floor, LT and Rack share one layout and cannot
+    // be told apart by their documents.
+    let (a, b) = (new.command_count(), now.command_count());
+    if a > 0 && b > 0 && a != b {
+        let unit = |p: &crate::devpreset::DevicePreset| {
+            let d = p.guess_device();
+            crate::snapshots::UNITS.iter().find(|(n, _)| *n == d).map_or("another unit", |(_, n)| *n)
+        };
+        return Err(format!(
+            "\"{name}\" ({}) looks made for the {} ({a} Command Center switches), but this pedal looks like the {} ({b}); nothing was written",
+            crate::proto::slot_label(index as usize),
+            unit(&new),
+            unit(now)
+        ));
+    }
     Ok(())
 }
 
@@ -242,4 +259,36 @@ pub fn write_slot_guarded(
     let note = backup_slot(s, backup, setlist, index)?;
     let sent = s.write_slot(setlist, index, name, doc).map_err(|e| e.to_string())?;
     Ok((note, sent))
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::check_doc_layout;
+    use crate::devpreset::DevicePreset;
+
+    fn doc(commands: usize) -> DevicePreset {
+        let p = DevicePreset::path_for_tests(vec![crate::msgpack::Value::map(vec![]); 3]);
+        if commands == 0 {
+            p
+        } else {
+            p.with_commands_for_tests(commands)
+        }
+    }
+
+    #[test]
+    fn a_document_of_another_unit_with_the_same_slots_is_refused_by_its_command_center() {
+        let stomp = doc(13);
+        let xl = doc(16);
+        assert_eq!(stomp.layout(), xl.layout(), "same slots, so only the Command Center tells them apart");
+        let e = check_doc_layout(&stomp, "Lead", 0, &xl.encode()).unwrap_err();
+        assert!(e.contains("HX Stomp XL") && e.contains("HX Stomp") && e.contains("nothing was written"), "{e}");
+    }
+
+    #[test]
+    fn the_same_unit_restores_and_an_undecidable_document_is_left_to_the_layout() {
+        assert!(check_doc_layout(&doc(13), "Lead", 0, &doc(13).encode()).is_ok());
+        assert!(check_doc_layout(&doc(24), "Lead", 0, &doc(24).encode()).is_ok());
+        // No Command Center in one of them: the unit cannot be told, the layout still matches.
+        assert!(check_doc_layout(&doc(13), "Lead", 0, &doc(0).encode()).is_ok());
+    }
 }
