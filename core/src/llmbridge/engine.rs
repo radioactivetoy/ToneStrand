@@ -233,6 +233,12 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             }
             let w = wire(*path, *position);
             let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            if *cab {
+                return Err("a cab's knob cannot have its own value per snapshot; use the amp or another block's knob".into());
+            }
+            if preset.snapshot_names().len() < 2 {
+                return Err("this preset has only one snapshot".into());
+            }
             let keep = preset.current_snapshot();
             if !preset.show_snapshot(*snapshot) {
                 return Err(format!("snapshot {} does not exist", snapshot + 1));
@@ -240,7 +246,14 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             let old = values_of(preset, &s, *cab).get(*index).cloned().ok_or("that knob does not exist")?;
             let v = to_value(&old, *to);
             let (min, max) = (old.clone(), old.clone());
-            preset.put_on_snapshots(w, *index, min, max);
+            let already = preset.snapshot_controlled().iter().any(|(k, _)| *k == (w, *index, false));
+            if !preset.put_on_snapshots(w, *index, min, max) && !already {
+                let (used, max) = preset.assignment_room();
+                preset.show_snapshot(keep);
+                return Err(format!(
+                    "this knob cannot get its own value per snapshot: it is already driven by another controller, or the preset holds {used} of {max} controller assignments (snapshot control, footswitches and expression pedals all count)"
+                ));
+            }
             if *cab {
                 preset.set_paired_value(*path, *position, *index, v);
             } else {
@@ -350,6 +363,21 @@ impl Builder<'_, '_> {
             shown(&meta, old),
             shown(&meta, to)
         );
+        let shared_note = if snapshot.is_none() && !cab && self.sim.snapshot_names().len() > 1 {
+            let w = wire(s.path, s.position);
+            let ctl = self.sim.snapshot_controlled();
+            if ctl.iter().any(|(k, _)| *k == (w, index, false)) {
+                Some(format!(" (this knob has its own value per snapshot: only snapshot {} changes)", self.sim.current_snapshot() + 1))
+            } else {
+                Some(
+                    " (shared: this changes the knob in EVERY snapshot; to change one snapshot only, use snapshot_set in a draft)"
+                        .to_owned(),
+                )
+            }
+        } else {
+            None
+        };
+        let line = format!("{line}{}", shared_note.unwrap_or_default());
         let c = match snapshot {
             Some(n) => Change::SnapParam { snapshot: n, path: s.path, position: s.position, cab, index, to },
             None => Change::Param { path: s.path, position: s.position, cab, index, to },
@@ -768,7 +796,10 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
     let cat = ctx.cat;
     let fam = family_of_device(ctx.unit);
     let unit_name = crate::snapshots::UNITS.iter().find(|(n, _)| *n == ctx.unit).map_or("unit", |(_, n)| *n);
-    let knobs = |model: i64, vals: &[Value]| -> Vec<Json> {
+    let snaps = preset.snapshot_names().len();
+    let controlled = preset.snapshot_controlled();
+    let (assign_used, room_max) = preset.assignment_room();
+    let knobs = |model: i64, vals: &[Value], wire_no: i64, cab: bool| -> Vec<Json> {
         cat.wire_params(model)
             .iter()
             .enumerate()
@@ -778,6 +809,22 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
                 let mut e = param_json(&p, i);
                 e["value"] = json!(v);
                 e["shown"] = json!(shown(&p, v));
+                if snaps > 1 {
+                    match controlled.iter().find(|(k, _)| *k == (wire_no, i, cab)) {
+                        Some((_, per)) => {
+                            let list: Vec<Json> = per
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(n, x)| {
+                                    let x = x.as_ref()?.as_f64()?;
+                                    Some(json!({"snapshot": n + 1, "value": x, "shown": shown(&p, x)}))
+                                })
+                                .collect();
+                            e["per_snapshot"] = json!(list);
+                        }
+                        None => e["shared"] = json!(true),
+                    }
+                }
                 // The ranges repeat in every knob: keep the list light by dropping the three example texts.
                 for k in ["shown_at_min", "shown_at_max", "shown_at_default", "id", "index", "kind"] {
                     e.as_object_mut().map(|o| o.remove(k));
@@ -792,7 +839,7 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
         match (s.kind, s.model) {
             (Kind::Block, Some(m)) => {
                 let mut e = json!({"slot": s.global, "path": s.path + 1, "effect": cat.model_name(m), "category": cat.category_name(m),
-                    "on": s.enabled.unwrap_or(true), "knobs": knobs(m, &s.values)});
+                    "on": s.enabled.unwrap_or(true), "knobs": knobs(m, &s.values, 20 * s.path + s.position as i64, false)});
                 if let Some(r) = crate::realnames::real(&cat.model_name(m)) {
                     e["real_gear"] = json!(r);
                 }
@@ -800,7 +847,7 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
                     e["footswitch"] = json!(fs);
                 }
                 if let Some(c) = s.paired {
-                    e["cab"] = json!({"effect": cat.model_name(c), "knobs": knobs(c, &preset.paired_values(s.path, s.position))});
+                    e["cab"] = json!({"effect": cat.model_name(c), "knobs": knobs(c, &preset.paired_values(s.path, s.position), 20 * s.path + s.position as i64, true)});
                 }
                 let cost = cat.dsp_cost(m) + s.paired.map_or(0.0, |c| cat.dsp_cost(c));
                 if let Some(d) = dsp.get_mut(s.path.max(0) as usize) {
@@ -817,11 +864,11 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
     let used = preset.slots().iter().filter(|s| s.kind == Kind::Block && s.model.is_some()).count();
     json!({
         "preset_name": name, "unit": unit_name, "editing_the_pedal_live": live,
-        "slots": slots, "signal_flow_per_path": paths, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1, "tempo_bpm": preset.tempo(),
+        "slots": slots, "signal_flow_per_path": paths, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1, "controller_assignments": {"used": assign_used, "max": room_max, "note": "snapshot control, footswitch and expression assignments all count; a knob needs one to get its own value per snapshot"}, "tempo_bpm": preset.tempo(),
         "unit_limits": super::knowledge::unit_json(ctx.unit),
         "effects_used": used, "effects_max": fam.max_blocks, "footswitches": fam.fs_count,
         "dsp_percent_per_path_estimate": dsp.iter().map(|c| (c / DSP_BUDGET * 1000.0).round() / 10.0).collect::<Vec<f64>>(),
-        "notes": "signal_flow_per_path shows, for each path, the order of the blocks and where a split parts the lanes and the merge rejoins them: a block only processes the lanes it sits on or after the merge. Slot numbers are used by edit_preset. Values are in each knob's own range (min to max). Snapshots count from 1.",
+        "notes": "signal_flow_per_path shows, for each path, the order of the blocks and where a split parts the lanes and the merge rejoins them: a block only processes the lanes it sits on or after the merge. Slot numbers are used by edit_preset. A knob with per_snapshot has its own value in each snapshot; a knob marked shared has one value for ALL snapshots, so changing it changes every snapshot. Values are in each knob's own range (min to max). Snapshots count from 1.",
     })
 }
 
@@ -1006,6 +1053,38 @@ mod tests {
         }
         let e = plan("", &[Op::Tempo { bpm: 84.0 }], &[], &p, &ctx(&c, true)).unwrap_err();
         assert!(e.contains("draft"), "{e}");
+    }
+
+    #[test]
+    fn a_shared_knob_is_marked_and_an_edit_of_it_says_it_changes_every_snapshot() {
+        let c = cat();
+        let mut p = preset(&c, 1).with_snapshots_for_tests(3);
+        if p.snapshot_names().len() < 2 {
+            panic!("the test preset has only {} snapshots", p.snapshot_names().len());
+        }
+        let j = preset_json(&p, &ctx(&c, false), "Mine", false);
+        let knobs = j["slots"][0]["knobs"].as_array().unwrap();
+        assert!(knobs.iter().all(|k| k["shared"] == true && k.get("per_snapshot").is_none()), "{knobs:?}");
+        let set = Op::Set { slot: 0, param: "Drive".into(), value: 0.3, cab: false };
+        let pl = plan("", std::slice::from_ref(&set), &[], &p, &ctx(&c, false)).unwrap();
+        assert!(pl.lines[0].contains("EVERY snapshot"), "{:?}", pl.lines);
+        // In a draft the knob can get its own value in a snapshot: then it is listed per snapshot.
+        let snap = Op::SnapshotSet { snapshot: 2, slot: 0, param: "Drive".into(), value: 0.6, cab: false };
+        let pl = plan("", &[snap], &[], &p, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let j = preset_json(&p, &ctx(&c, false), "Mine", false);
+        let drive = j["slots"][0]["knobs"].as_array().unwrap().iter().find(|k| k["name"] == "Drive").unwrap().clone();
+        let per = drive["per_snapshot"].as_array().unwrap();
+        assert!(per.len() >= 2 && drive.get("shared").is_none(), "{drive}");
+        assert!((per[1]["value"].as_f64().unwrap() - 0.6).abs() < 1e-6, "{drive}");
+        assert!((per[0]["value"].as_f64().unwrap() - per[0]["value"].as_f64().unwrap()).abs() < 1e-9);
+        assert!(j["controller_assignments"]["used"].as_i64().unwrap() >= 1, "{j}");
+        // A later plain edit of it says only the current snapshot changes.
+        let pl = plan("", &[set], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(pl.lines[0].contains("only snapshot"), "{:?}", pl.lines);
+        // A cab's knob cannot be snapshot controlled.
+        let bad = Op::SnapshotSet { snapshot: 2, slot: 0, param: "Drive".into(), value: 0.6, cab: true };
+        assert!(plan("", &[bad], &[], &p, &ctx(&c, false)).is_err());
     }
 
     #[test]

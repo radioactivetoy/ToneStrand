@@ -125,3 +125,12 @@ For comparing the snapshots of a preset with `listen_to_pedal`, the assistant ca
 - The first switch of a round remembers the snapshot the player was on; `back=true` returns to it, and switching the assistant off returns to it too.
 - Warning shown on the card and in the tool text: with the pedal's Snapshot Edits setting on Discard, unsaved changes in the snapshot being left are lost. ToneStrand cannot read that setting, so the warning is always shown.
 - Not tried on a pedal here.
+
+## Shared and per-snapshot knobs
+
+`get_loaded_preset` marks every knob when the preset has more than one snapshot: `per_snapshot` (its own value in each snapshot, listed) or `shared` (one value for all snapshots). `controller_assignments` shows how many of the preset's controller assignments are used (snapshot control, footswitches and expression pedals all count; the limit is 64, the same one the editor keeps).
+
+- An edit of a shared knob says in its result that it changes every snapshot. An edit of a knob that already has snapshot control says only the current snapshot changes.
+- To make a value differ between snapshots, the instructions tell the assistant to work in a draft and use `snapshot_set` (or `snapshot_params` in `create_draft`): that gives the knob snapshot control and sets its value per snapshot. It is the same step the editor takes when you change a knob "for this snapshot only". Knobs that stay the same are left shared.
+- When no assignment is left, or another controller already drives the knob, the edit is refused with the reason (and nothing is changed). A cab's knob cannot be snapshot controlled (it used to attach the amp's knob of the same number by mistake; now it is refused).
+- There is no live command for this: the pedal's snapshot control is part of the preset document, so it is draft-only. No command was guessed.

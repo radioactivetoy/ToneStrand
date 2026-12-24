@@ -826,6 +826,34 @@ impl DevicePreset {
         DevicePreset::parse(&self.encode_checked().expect("a test document that can be sent")).unwrap()
     }
 
+    /// A test document with `n` snapshots and an empty controller table, so knobs can be put on snapshots.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_snapshots_for_tests(mut self, n: usize) -> DevicePreset {
+        let snap = |i: usize| {
+            Value::map(vec![
+                (0, Value::Bool(true)),
+                (2, Value::Array(Vec::new(), crate::msgpack::AUTO)),
+                (key::SNAPSHOT_NAME, Value::str(&format!("Snap {}\0", i + 1))),
+            ])
+        };
+        let section = Value::map(vec![
+            (key::SNAPSHOTS, Value::Array((0..n).map(snap).collect(), crate::msgpack::AUTO)),
+            (6, Value::int(0)),
+            (8, Value::int(0)),
+        ]);
+        if let Value::Map(pairs, _) = &mut self.tone {
+            for (k, v) in pairs.iter_mut() {
+                match k.as_i64() {
+                    Some(4) => *v = Value::Array((0..16).map(|_| Value::Nil).collect(), crate::msgpack::AUTO),
+                    Some(x) if x == key::SNAPSHOT_SECTION => *v = section.clone(),
+                    _ => {}
+                }
+            }
+        }
+        self
+    }
+
     /// The same with one path per entry of `paths` (keys 0, 1, ...).
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
