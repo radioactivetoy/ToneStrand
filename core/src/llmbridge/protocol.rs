@@ -74,6 +74,13 @@ pub struct Source {
     pub confidence: Confidence,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PresetTarget {
+    List,
+    Slot(usize),
+    Back,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Call {
     GetLoadedPreset,
@@ -119,6 +126,11 @@ pub enum Call {
     /// Only selects; nothing is edited or saved.
     SelectSnapshot {
         snapshot: Option<usize>,
+    },
+    /// The pedal's presets by name (`List`), load one of them (1 to N of the list shown), or go back to the preset the
+    /// player started on. Only selects; nothing is saved.
+    SelectPreset {
+        target: PresetTarget,
     },
     Listen {
         test_signal: bool,
@@ -167,6 +179,7 @@ impl Call {
             Call::ListSavedPresets => "list_saved_presets",
             Call::Listen { .. } => "listen_to_pedal",
             Call::SelectSnapshot { .. } => "select_snapshot",
+            Call::SelectPreset { .. } => "select_preset",
             Call::SearchCaptures { .. } => "search_captures",
             Call::SuggestCapture { .. } => "suggest_capture",
             Call::ReadSavedPreset { .. } => "read_saved_preset",
@@ -215,6 +228,7 @@ snapshot controlled. There is no live command for it, so live editing cannot do 
 7. Levelling snapshots or presets: get_rig has loudness_reference (the player's own target LUFS and how much louder solos sit; only they change it, you may suggest a change). Measure each snapshot the same way with listen_to_pedal (select_snapshot between them; for example the player's phrase, heard.lufs or loudness_vs_dry_lu, never mixing the test signal with played takes), then call plan_snapshot_levels with the level knob you choose (a block's output level or channel volume), the reference snapshot and any offsets. It says how far each snapshot must move and the next value. If the knob has per_snapshot values, set it live on each snapshot (select_snapshot, set_param) and measure again with the earlier tries in 'earlier'; if it is shared by all snapshots, build a draft with snapshot_set instead (the player sends it to the pedal, which asks them). Stop when all are within tolerance. Raises past the cap still ask; ask the player to turn down the volume before a big raise. Differences under about 1 dB are noise.
 8. Check-up: when asked to check or review a preset, call check_preset (add measurements from listen_to_pedal when the player allowed listening) and report its findings in plain words; they are suggestions and rules of thumb, so ask before changing anything.
 9. Variations: when the player wants options to compare (\"try it with a Plexi and with a JCM\"), use create_variations: 2 or 3 drafts that differ in one decision each, same level otherwise, and say which sounded how you expect. Do not decide for them; they flip between the tabs and judge.
+10. Levelling across presets (a setlist): select_preset list=true, then for each preset to level: select_preset preset=N, measure the same phrase the same way (listen_to_pedal played), and compare with the player's loudness_reference (get_rig) using plan_snapshot_levels on the preset's level knob; edits to a loaded preset are live edits, which need approval, and nothing is saved to a slot without the player (saving always asks). Finish with select_preset back=true. Ask the player to save or undo their own unsaved changes before you switch.
 Safety: the person's ears and gear come first. Start levels, mixes, gain and feedback modest and raise them in steps. A \
 raise past a cap, or any change when the person asked to approve each change, waits for their click in the app; a call \
 may return 'declined' or 'timed out': say so, do not retry the same change. You cannot save to a pedal slot, delete \
@@ -440,6 +454,15 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
                 Some(need_uint(args, "snapshot", "from 1, or pass back=true to return to where the player started")?)
             },
         },
+        "select_preset" => Call::SelectPreset {
+            target: if args.get("list").and_then(Value::as_bool) == Some(true) {
+                PresetTarget::List
+            } else if args.get("back").and_then(Value::as_bool) == Some(true) {
+                PresetTarget::Back
+            } else {
+                PresetTarget::Slot(need_uint(args, "preset", "its number in the list, from 1; or pass list=true or back=true")?)
+            },
+        },
         "listen_to_pedal" => {
             let how = s(args, "how").unwrap_or_else(|| "played".into());
             let test_signal = match how.as_str() {
@@ -610,6 +633,7 @@ pub fn tool_schemas() -> Value {
         tool("plan_snapshot_levels", "Level the snapshots of the loaded preset: from the loudness you measured for each snapshot (listen_to_pedal, same method every time), say how far each has to move to match the reference snapshot (or sit 'offsets_db' above or below it) and the next value of the ONE level knob you choose (slot and param, e.g. a block's output or channel volume). Reads the preset, changes nothing. After you change the knobs and measure again, call it again with the earlier tries in 'earlier' so it learns the knob's real effect; stop when all are within tolerance. If the knob is shared by all snapshots it tells you to use a draft.", json!({"slot": {"type": "integer"}, "param": {"type": "string", "description": "The level knob, by name."}, "measured": {"type": "array", "items": {"type": "object", "properties": {"snapshot": {"type": "integer"}, "loudness": {"type": "number", "description": "heard loudness (LUFS) or loudness_vs_dry_lu: the same measure for every snapshot."}, "earlier": {"type": "array", "items": {"type": "object", "properties": {"knob_value": {"type": "number"}, "loudness": {"type": "number"}}, "required": ["knob_value", "loudness"]}}}, "required": ["snapshot", "loudness"]}}, "reference": {"type": "integer", "description": "The snapshot that stays as it is. Default: the first measured."}, "offsets_db": {"type": "array", "items": {"type": "object", "properties": {"snapshot": {"type": "integer"}, "db": {"type": "number", "description": "Wanted dB above (negative: below) the reference."}}, "required": ["snapshot", "db"]}}, "tolerance_db": {"type": "number", "description": "Default 0.5."}}), &["slot", "param", "measured"]),
         tool("check_preset", "A read-only check-up of the loaded preset: blocks that are off in every snapshot, blocks that do nothing (Mix or Level at the minimum), and, when you pass measurements from listen_to_pedal, clipping, little headroom, a muddy, boomy, harsh or fizzy curve, and (with a recording made while the player is silent) hum or hiss. It suggests and changes nothing: report the findings in plain words, say they are rules of thumb, and ask before changing anything.", json!({"heard": {"type": "object", "description": "From a listen_to_pedal answer's 'heard': peak_dbfs, rms_dbfs, clipping and curve (the list of hz/db points).", "properties": {"peak_dbfs": {"type": "number"}, "rms_dbfs": {"type": "number"}, "clipping": {"type": "boolean"}, "curve": {"type": "array", "items": {"type": "object", "properties": {"hz": {"type": "number"}, "db": {"type": "number"}}, "required": ["hz", "db"]}}}}, "noise_rms_dbfs": {"type": "number", "description": "heard.rms_dbfs of a recording made while the player was NOT playing."}}), &[]),
         tool("create_variations", "Make 2 or 3 versions of one sound, as separate drafts named 'Name A', 'Name B', 'Name C' (new tabs; nothing reaches the pedal), so the player can flip between the tabs and judge the tone. Each version changes ONE decision (say it in 'what_differs': the amp, the drive, the reverb...) and keeps everything else, including the final level, the same. Loudness is not matched automatically: a draft cannot be measured until it is on the pedal, so keep the output levels the same and tell the player to turn down whichever sounds louder before judging; after the player loads them you can level them with plan_snapshot_levels.", json!({"name": {"type": "string", "description": "Up to 14 characters; 'A', 'B', 'C' is added."}, "summary": {"type": "string"}, "variations": {"type": "array", "minItems": 2, "maxItems": 3, "items": {"type": "object", "properties": {"what_differs": {"type": "string", "description": "The one decision this version changes."}, "blocks": {"type": "array", "items": {"type": "object", "properties": block_props(), "required": ["model"]}}, "snapshot_names": {"type": "array", "items": {"type": "string"}}}, "required": ["what_differs", "blocks"]}}, "tempo_bpm": {"type": "number"}, "unit": {"type": "string", "description": "Leave out unless the player asked for another unit."}, "sources": sources_schema()}), &["name", "variations"]),
+        tool("select_preset", "Level or compare several of the player's presets: list=true gives the preset names of the pedal's current list (numbered from 1) and which is loaded; preset=N loads that one on the pedal; back=true returns to the preset the player started on. It only selects: nothing is edited or saved. Refused while the loaded preset has unsaved changes that ToneStrand can see (ask the player to save or undo them first); changes made on the pedal's own knobs and switches cannot be seen, so the player is warned when they approve (once per session). Finish a round with back=true. Needs a connected pedal.", json!({"list": {"type": "boolean"}, "preset": {"type": "integer", "description": "From 1, as numbered by list=true."}, "back": {"type": "boolean"}}), &[]),
         tool("select_snapshot", "Switch the pedal to one of the loaded preset's own snapshots (1 to N) so you can compare them with listen_to_pedal, or pass back=true to return to the snapshot the player was on before you started. It only selects: nothing is edited or saved, and it needs a connected pedal. The player approves once per session. Warning to pass on: if the pedal's Snapshot Edits setting is Discard, unsaved changes in the snapshot being left are lost, so ask the player to save on the pedal first if they have unsaved edits. When you finish a round, go back with back=true.", json!({"snapshot": {"type": "integer", "description": "From 1."}, "back": {"type": "boolean", "description": "true: return to the snapshot the player started on."}}), &[]),
         tool("listen_to_pedal", "Measure what the pedal sounds like, as numbers (you cannot hear audio). Works only if the player switched it on in Settings > Assistant, and every call waits for their click. how='test_signal': ToneStrand plays a quiet sweep through the pedal and returns the preset's frequency response (gain in third-octave bands from 100 Hz to 12.5 kHz, the level change in dB) and the loudness (LUFS) of what came back; use it to check levels and tone between snapshots. how='played': the player plays a few seconds (seconds, 2 to 15) and you get loudness (LUFS), peak, brightness and the frequency curve of what they played, relative to its loudest band. With the pedal's multichannel driver (Windows) the dry guitar is recorded too, and you also get what the preset did to the player's own playing (gain per band where the playing had energy; recorded_from shows which channels were used, and loudness_vs_dry_lu is the preset's loudness gain on that very playing: compare that between snapshots, not the raw loudness of separately played takes). Measure, change one thing, measure again; levels in LUFS are comparable between calls, curves are not absolute. It cannot judge feel or whether it sounds good: ask the player.", json!({"how": {"type": "string", "enum": ["test_signal", "played"]}, "seconds": {"type": "integer", "description": "For 'played': how long to record, 2 to 15."}}), &[]),
         tool("suggest_capture", "Show the player a TONE3000 search for one capture (use a title from search_captures) in ToneStrand. The player decides whether to download it; ToneStrand never downloads for you, and placing a capture in a preset stays with the player.", json!({"title": {"type": "string"}}), &["title"]),
@@ -643,6 +667,14 @@ mod tests {
     }
 
     #[test]
+    fn select_preset_takes_a_number_list_or_back() {
+        assert_eq!(parse_call("select_preset", &json!({"list": true})).unwrap(), Call::SelectPreset { target: PresetTarget::List });
+        assert_eq!(parse_call("select_preset", &json!({"back": true})).unwrap(), Call::SelectPreset { target: PresetTarget::Back });
+        assert_eq!(parse_call("select_preset", &json!({"preset": 4})).unwrap(), Call::SelectPreset { target: PresetTarget::Slot(4) });
+        assert!(parse_call("select_preset", &json!({})).is_err());
+    }
+
+    #[test]
     fn variations_need_two_or_three_versions_that_each_say_what_differs() {
         let v = |n: usize| (0..n).map(|_| json!({"what_differs": "the amp", "blocks": [{"model": "Plate"}]})).collect::<Vec<_>>();
         for n in [0, 1, 4] {
@@ -663,7 +695,7 @@ mod tests {
     fn every_listed_tool_is_known_to_the_parser() {
         let list = tool_schemas();
         let names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 23);
         for n in names {
             // Missing arguments are a Bad, never NotAllowed.
             assert!(!matches!(parse_call(n, &json!({})), Err(ProtocolError::NotAllowed(_))), "{n}");

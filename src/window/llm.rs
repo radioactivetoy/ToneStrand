@@ -74,6 +74,7 @@ struct SnapWait {
 
 #[derive(Default)]
 pub(super) struct Llm {
+    pub(super) preset: super::llm_preset::PresetState,
     snap_ask: Option<SnapAsk>,
     snap_wait: Option<SnapWait>,
     /// The person allowed the assistant to switch snapshots for this session.
@@ -105,6 +106,19 @@ pub(super) struct Llm {
     /// What it was started on: the preset's name and snapshot.
     pub(super) level_from: String,
     pub(super) level_note: String,
+}
+
+impl Llm {
+    #[cfg(test)]
+    pub(super) fn preset_idle(&self) -> bool {
+        self.preset.is_idle()
+    }
+
+    /// A switch of preset makes the snapshot we remembered meaningless.
+    pub(super) fn snap_forget(&mut self) {
+        self.snap_home = None;
+        self.snap_wait = None;
+    }
 }
 
 #[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
@@ -182,6 +196,7 @@ impl App {
             }
         }
         self.llm_snapshot_confirm(now);
+        self.llm_preset_poll(now);
         self.llm_sweep_poll();
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
@@ -214,6 +229,7 @@ impl App {
         }
         self.llm.snap_wait = None;
         self.llm.snap_ok = false;
+        self.llm_preset_stop();
         self.llm.server = None;
         self.llm.live_ok = false;
         self.llm.error = None;
@@ -238,6 +254,7 @@ impl App {
                 }
                 Err(e) => Reply::err(e),
             }),
+            Call::SelectPreset { target } => self.llm_select_preset(*target, &reply),
             Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
             Call::Listen { test_signal, seconds } => self.llm_listen_ask(*test_signal, *seconds, &reply),
             Call::SearchCaptures { query, gear, limit } => {
@@ -967,6 +984,7 @@ impl App {
         if self.llm.server.is_none() && self.llm.batches.is_empty() {
             return;
         }
+        self.llm_preset_card(ctx);
         if let Some(a) = &self.llm.snap_ask {
             let mut choice = None;
             let what = match a.target {
@@ -1553,6 +1571,17 @@ mod tests {
         );
         assert!(r.is_error, "{r:?}");
         assert_eq!(a.docs.len(), before);
+    }
+
+    #[test]
+    fn switching_presets_needs_the_pedal_and_asks_nothing_without_it() {
+        use tonestrand_core::llmbridge::protocol::PresetTarget;
+        let mut a = app_with_preset();
+        for t in [PresetTarget::List, PresetTarget::Slot(1), PresetTarget::Back] {
+            let r = ask(&mut a, Call::SelectPreset { target: t });
+            assert!(r.is_error && r.text.contains("connected pedal"), "{r:?}");
+        }
+        assert!(a.llm.preset_idle());
     }
 
     #[test]

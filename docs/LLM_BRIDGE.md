@@ -149,3 +149,12 @@ Read-only. From the loaded preset: blocks that are off in every snapshot (noted 
 ## Variations (`create_variations`)
 
 For "try it with a Plexi and with a JCM": two or three drafts of the same sound, named "Name A", "Name B", "Name C", each changing one decision (stated in `what_differs`) and keeping the rest, including the final level. Each is its own tab, so flipping between them is clicking the tabs; nothing goes to the pedal. Loudness is not matched automatically: a draft cannot be measured before it is on the pedal (no command was guessed to do that), so the assistant tells the player to turn down whichever sounds louder before judging. After the player has loaded them, `plan_snapshot_levels` can level them. A version that cannot be made stops the rest and names the tabs already made.
+
+## Levelling across presets (`select_preset`)
+
+The preset list already loads a preset with a known command (`Cmd::Select`, the double click and "Load on the pedal"); `select_preset` uses only that. `list=true` names the presets of the list on show and the loaded one; `preset=N` loads one; `back=true` returns to the preset the player started on.
+
+- Needs a connected pedal with its loaded preset open. The player approves once per session ("Allow for this session"); the card warns that unsaved changes are lost. Switching the assistant off ends the permission and loads the player's preset again.
+- Before every switch ToneStrand checks the loaded preset for changes it can see that are not saved to the slot, and refuses (telling the assistant to ask the player to save or undo) rather than lose them. It cannot see knobs or switches changed on the pedal itself, so the card says to save those on the pedal first. It also refuses during a listening.
+- The switch is confirmed from the pedal (the live tab becomes the preset asked for, within 10 s) or reported as not confirmed. It never saves: edits to a loaded preset are the usual approved live edits, and saving to a slot always asks.
+- Untested on a pedal.

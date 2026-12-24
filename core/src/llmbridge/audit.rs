@@ -18,6 +18,11 @@ pub fn summarize(call: &Call) -> String {
         Call::CheckPreset(_) => "check_preset".into(),
         Call::PlanLevels(l) => format!("plan_snapshot_levels slot {} \"{}\"", l.slot, short(&l.param)),
         Call::GetRig => "get_rig".into(),
+        Call::SelectPreset { target } => match target {
+            super::protocol::PresetTarget::List => "select_preset list".into(),
+            super::protocol::PresetTarget::Slot(n) => format!("select_preset {n}"),
+            super::protocol::PresetTarget::Back => "select_preset back".into(),
+        },
         Call::SelectSnapshot { snapshot } => match snapshot {
             Some(n) => format!("select_snapshot {n}"),
             None => "select_snapshot back".into(),
