@@ -54,7 +54,7 @@ pub struct Plan {
     pub inverse: Vec<Change>,
 }
 
-fn wire(path: i64, position: usize) -> i64 {
+pub(super) fn wire(path: i64, position: usize) -> i64 {
     20 * path + position as i64
 }
 
@@ -71,7 +71,7 @@ fn slot_of(preset: &DevicePreset, path: i64, position: usize) -> Option<SlotView
     preset.slots().into_iter().find(|s| s.path == path && s.position == position)
 }
 
-fn values_of(preset: &DevicePreset, s: &SlotView, cab: bool) -> Vec<Value> {
+pub(super) fn values_of(preset: &DevicePreset, s: &SlotView, cab: bool) -> Vec<Value> {
     if cab {
         preset.paired_values(s.path, s.position)
     } else {
@@ -85,7 +85,7 @@ fn param_meta(cat: &Catalog, model: i64, index: usize) -> Option<Param> {
 }
 
 /// The knob of `model` called `key` (its name or id, any case): its index in the pedal's order and its description.
-fn find_param(cat: &Catalog, model: i64, key: &str) -> Result<(usize, Param), String> {
+pub(super) fn find_param(cat: &Catalog, model: i64, key: &str) -> Result<(usize, Param), String> {
     let want = key.trim().to_lowercase();
     let ids = cat.wire_params(model);
     let infos = cat.info(model).map(|i| i.params.clone()).unwrap_or_default();
@@ -100,7 +100,7 @@ fn find_param(cat: &Catalog, model: i64, key: &str) -> Result<(usize, Param), St
     Err(format!("{} has no knob '{key}'; its knobs are: {}", cat.model_name(model), names.join(", ")))
 }
 
-fn shown(p: &Param, v: f64) -> String {
+pub(super) fn shown(p: &Param, v: f64) -> String {
     format_value(Some(p), v)
 }
 
@@ -1085,6 +1085,46 @@ mod tests {
         // A cab's knob cannot be snapshot controlled.
         let bad = Op::SnapshotSet { snapshot: 2, slot: 0, param: "Drive".into(), value: 0.6, cab: true };
         assert!(plan("", &[bad], &[], &p, &ctx(&c, false)).is_err());
+    }
+
+    #[test]
+    fn levelling_gives_the_move_for_each_snapshot_and_learns_the_knobs_effect_from_earlier_tries() {
+        use super::super::levels::{plan as level_plan, Levels, Take};
+        let c = cat();
+        let p = preset(&c, 1).with_snapshots_for_tests(3);
+        let take = |snapshot, loudness, earlier: Vec<(f64, f64)>| Take { snapshot, loudness, earlier };
+        let mut args = Levels {
+            slot: 0,
+            param: "Drive".into(),
+            takes: vec![take(1, -25.0, vec![]), take(2, -23.0, vec![]), take(3, -25.3, vec![])],
+            reference: Some(1),
+            offsets: vec![(2, 2.0)],
+            tolerance_db: 0.5,
+        };
+        let j = level_plan(&p, &ctx(&c, false), &args).unwrap();
+        let rows = j["snapshots"].as_array().unwrap();
+        assert!(rows[0]["status"].as_str().unwrap().contains("reference"), "{j}");
+        assert!(rows[1]["status"].as_str().unwrap().contains("within"), "{j}"); // already 2 dB above
+        assert_eq!(rows[2]["change_needed_db"].as_f64().unwrap(), 0.3, "{j}");
+        assert!(rows[2]["status"].as_str().unwrap().contains("within"), "{j}");
+        assert_eq!(j["all_within_tolerance"], true);
+        // Snapshot 3 is 4 dB low and the knob's effect is not known: a small probe step up, never past the range.
+        args.takes[2].loudness = -29.0;
+        let j = level_plan(&p, &ctx(&c, false), &args).unwrap();
+        let r = &j["snapshots"][2];
+        assert!(r["next_value"].as_f64().unwrap() > r["knob_now"].as_f64().unwrap(), "{j}");
+        assert!(r["worked_out"].as_str().unwrap().contains("not known"), "{j}");
+        assert!(j["how_to_apply"].as_str().unwrap().contains("shared"), "{j}");
+        // With an earlier try (value 0.2 gave -31), the real slope is used: +2 dB from 0.2 to the current value.
+        let now = r["knob_now"].as_f64().unwrap();
+        args.takes[2].earlier = vec![(now - 0.1, -31.0)];
+        let j = level_plan(&p, &ctx(&c, false), &args).unwrap();
+        let r = &j["snapshots"][2];
+        assert!(r["worked_out"].as_str().unwrap().contains("earlier"), "{j}");
+        assert!(r["next_value"].as_f64().unwrap() > now, "{j}");
+        // A bad request is refused with a reason.
+        args.param = "No such knob".into();
+        assert!(level_plan(&p, &ctx(&c, false), &args).is_err());
     }
 
     #[test]

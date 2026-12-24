@@ -15,7 +15,7 @@ use tonestrand_core::llmbridge::{
     audit::Audit,
     channel::{self, Reply, Request, Server},
     engine::{self, Change, Ctx, Plan},
-    knowledge,
+    knowledge, levels,
     protocol::{BlockSpec, Call, Op, Source},
     Mode,
 };
@@ -95,6 +95,11 @@ pub(super) struct Llm {
     ctx: Option<egui::Context>,
     /// Drafts made for another unit than the connected one (tab id, unit): never sent to the connected pedal.
     pub(super) foreign: std::collections::HashMap<u64, i64>,
+    /// A measurement of the preset on the pedal, started by the player's own click (Settings > Assistant > reference).
+    pub(super) level_measure: Option<std::sync::mpsc::Receiver<Result<serde_json::Value, String>>>,
+    /// What it was started on: the preset's name and snapshot.
+    pub(super) level_from: String,
+    pub(super) level_note: String,
 }
 
 #[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
@@ -113,6 +118,26 @@ impl App {
     /// Start or stop listening to match the setting; answer what the assistant has asked.
     pub(super) fn poll_llm(&mut self, ctx: &egui::Context) {
         self.llm.ctx.get_or_insert_with(|| ctx.clone());
+        if let Some(rx) = &self.llm.level_measure {
+            if let Ok(out) = rx.try_recv() {
+                self.llm.level_measure = None;
+                match out.map(|v| v.pointer("/heard/lufs").and_then(|x| x.as_f64())) {
+                    Ok(Some(l)) => {
+                        let l = (l * 10.0).round() / 10.0;
+                        self.settings.llm.levels.target_lufs = l;
+                        self.settings.llm.levels.from =
+                            format!("measured from you playing: {}, played, processed channel", self.llm.level_from);
+                        self.settings.save();
+                        self.llm.level_note = format!("Reference set to {l} LUFS.");
+                    }
+                    Ok(None) => {
+                        self.llm.level_note =
+                            "It could not measure a loudness (too quiet or too short). Play steadily and try again.".into()
+                    }
+                    Err(e) => self.llm.level_note = e,
+                }
+            }
+        }
         let on = self.settings.llm.enabled;
         if on && self.llm.server.is_none() && self.llm.error.is_none() {
             match channel::config_dir().ok_or_else(|| "no settings folder".to_owned()).and_then(|d| Server::start(&d)) {
@@ -238,6 +263,7 @@ impl App {
                 Some(self.llm_with_catalog(|cat, unit| knowledge::describe(cat, unit, model).map(|v| v.to_string())))
             }
             Call::GetLoadedPreset => Some(self.llm_read_preset()),
+            Call::PlanLevels(l) => Some(self.llm_plan_levels(l)),
             Call::Edit { summary, ops, sources } => self.llm_edit(summary, ops, sources, &reply),
             Call::CreateDraft { name, summary, blocks, snapshot_names, tempo_bpm, unit, sources } => {
                 Some(self.llm_draft(name, summary, blocks, snapshot_names, *tempo_bpm, unit.as_deref(), sources))
@@ -512,6 +538,48 @@ impl App {
         let ctx =
             Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
         Reply::ok(engine::preset_json(preset, &ctx, &self.docs[i].name, live).to_string())
+    }
+
+    /// The player asks to measure the preset on the pedal and keep it as their loudness reference.
+    pub(super) fn llm_measure_reference(&mut self) {
+        if self.llm.level_measure.is_some() {
+            return;
+        }
+        let Some(i) = self.docs.iter().position(|d| d.is_live()).filter(|_| self.link.is_some()) else {
+            self.llm.level_note = "Connect the pedal and load the preset you want as the reference first.".into();
+            return;
+        };
+        let snap = match &self.docs[i].kind {
+            DocKind::Device { preset, .. } => preset.current_snapshot() + 1,
+            _ => 1,
+        };
+        self.llm.level_from = format!("preset \"{}\", snapshot {snap}", self.docs[i].name.chars().take(40).collect::<String>());
+        self.llm.level_note = "Listening for 10 seconds: play your main rhythm part steadily.".into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.llm.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(listen_now(false, 10));
+            if let Some(c) = ctx {
+                c.request_repaint();
+            }
+        });
+        self.llm.level_measure = Some(rx);
+    }
+
+    /// Snapshot levelling arithmetic on the loaded preset (read only).
+    fn llm_plan_levels(&self, l: &levels::Levels) -> Reply {
+        let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        let (i, live) = match self.llm_target() {
+            Ok(t) => t,
+            Err(e) => return Reply::err(e),
+        };
+        let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
+        let ctx =
+            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
+        match levels::plan(preset, &ctx, l) {
+            Ok(j) => Reply::ok(j.to_string()),
+            Err(e) => Reply::err(e),
+        }
     }
 
     fn llm_edit(&mut self, summary: &str, ops: &[Op], sources: &[Source], reply: &Sender<Reply>) -> Option<Reply> {

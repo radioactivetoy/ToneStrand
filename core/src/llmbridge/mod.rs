@@ -13,6 +13,7 @@ pub mod channel;
 pub mod connect;
 pub mod engine;
 pub mod knowledge;
+pub mod levels;
 pub mod limits;
 pub mod protocol;
 pub mod settings;

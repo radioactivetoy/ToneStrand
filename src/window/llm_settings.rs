@@ -72,6 +72,31 @@ impl App {
                 changed |= ui.checkbox(&mut self.settings.llm.listen, "Let the assistant listen to my pedal (measurements only)").changed();
                 theme::help(ui, "Over USB. The assistant can ask ToneStrand to record you playing, or to play a quiet test sweep through the pedal, and gets back numbers: loudness and frequency curve. It never gets the recording, and every listening waits for your click. The test sweep comes out of whatever the pedal is connected to.");
             });
+            ui.add_space(6.0);
+            ui.label(RichText::new("Loudness reference").strong());
+            let mut typed = false;
+            ui.horizontal(|ui| {
+                let lv = &mut self.settings.llm.levels;
+                typed |= ui.add(egui::DragValue::new(&mut lv.target_lufs).range(-50.0..=-6.0).speed(0.1).suffix(" LUFS")).changed();
+                ui.label("for my main rhythm sound; solos");
+                changed |= ui.add(egui::DragValue::new(&mut lv.solo_db).range(0.0..=8.0).speed(0.1).suffix(" dB")).changed();
+                ui.label("louder");
+                theme::help(ui, "The loudness the assistant levels your snapshots and presets to. Type a number, or measure the preset on your pedal now. There is no Line 6 standard (players use about -23 to -17 LUFS); -20 is only a starting value. Always measured from you playing, never from the test sweep. Only you change it; the assistant can suggest a change.");
+            });
+            if typed {
+                self.settings.llm.levels.from = "typed by the player".into();
+                changed = true;
+            }
+            ui.horizontal(|ui| {
+                let busy = self.llm.level_measure.is_some();
+                if ui.add_enabled(!busy && self.settings.llm.listen, egui::Button::new("Measure the preset on the pedal (10 s of playing)")).on_hover_text("Needs \"Let the assistant listen\" switched on and the pedal connected. Play your main rhythm part while it listens; the result becomes the reference.").clicked() {
+                    self.llm_measure_reference();
+                }
+                if !self.llm.level_note.is_empty() {
+                    ui.label(RichText::new(self.llm.level_note.clone()).small().color(muted()));
+                }
+            });
+            ui.label(RichText::new(format!("From: {}", self.settings.llm.levels.from)).small().color(muted()));
             if self.settings.llm.remember_taste || !self.settings.llm.taste_notes.is_empty() {
                 let mut remove = None;
                 for (i, n) in self.settings.llm.taste_notes.iter_mut().enumerate() {
