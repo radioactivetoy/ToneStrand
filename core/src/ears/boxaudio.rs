@@ -20,6 +20,8 @@ const REPEATS: usize = 3;
 /// How long one request for a piece may take, and how long fetching a whole clip may take before it is given up.
 const PIECE_TIMEOUT: Duration = Duration::from_secs(30);
 const FETCH_LIMIT: Duration = Duration::from_secs(90);
+/// Frames per piece fetched while the Box is still recording (half a second).
+const LIVE_PIECE_FRAMES: usize = 24_000;
 /// More audio than this missing from a clip makes it unusable (the bench lost 0 to 2 slots of 125 microseconds in 10 s).
 const MAX_MISSING_MS: f64 = 50.0;
 
@@ -94,6 +96,8 @@ fn explain(status: u16, v: &Value) -> String {
 pub struct Capability {
     /// The test signals it can play into the pedal ("sweep"); recording is always possible.
     pub signals: Vec<String>,
+    /// Pieces of the clip can be fetched while it is still being recorded (the part recorded so far).
+    pub live_fetch: bool,
 }
 
 pub fn capability(http: &mut dyn BoxHttp) -> Result<Option<Capability>, String> {
@@ -104,7 +108,7 @@ pub fn capability(http: &mut dyn BoxHttp) -> Result<Option<Capability>, String> 
     }
     let signals =
         v["audio"]["signals"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-    Ok(Some(Capability { signals }))
+    Ok(Some(Capability { signals, live_fetch: v["audio"]["live_fetch"] == true }))
 }
 
 /// Ends a signal and a recording at once (the app calls it when the assistant is switched off).
@@ -131,6 +135,9 @@ pub struct BoxRecorder<'a> {
     deadline: Instant,
     /// Which test sweep this recorder has asked for (shown as "sweep 1 of 2").
     sweeps: u32,
+    /// The firmware serves pieces while recording; `live_failures` counts failed live pieces of this clip.
+    pub live: bool,
+    live_failures: u32,
 }
 
 impl<'a> BoxRecorder<'a> {
@@ -146,6 +153,8 @@ impl<'a> BoxRecorder<'a> {
             fetch_total: 0,
             deadline: Instant::now() + FETCH_LIMIT,
             sweeps: 0,
+            live: false,
+            live_failures: 0,
         }
     }
 
@@ -161,9 +170,16 @@ impl<'a> BoxRecorder<'a> {
     /// One channel (`"5"`, mono) or stereo pair (`"12"`) of the clip, fetched in pieces (each repeated if it fails) and given
     /// as mono. Reports the progress and stops at once when cancelled or when the time limit has passed.
     fn fetch(&mut self, id: u64, pair: &str, total: usize) -> Result<Vec<f32>, String> {
-        let width = if pair.len() == 1 { 3 } else { 6 };
         let mut out = Vec::with_capacity(total);
-        let mut offset = 0;
+        self.fetch_into(id, pair, total, &mut out)?;
+        Ok(out)
+    }
+
+    /// Like `fetch`, carrying on after what `out` already holds (pieces fetched while the Box was recording).
+    fn fetch_into(&mut self, id: u64, pair: &str, total: usize, out: &mut Vec<f32>) -> Result<(), String> {
+        let width = if pair.len() == 1 { 3 } else { 6 };
+        out.reserve(total.saturating_sub(out.len()));
+        let mut offset = out.len();
         while offset < total {
             if progress::cancelled() {
                 return Err(CANCELLED.into());
@@ -212,18 +228,66 @@ impl<'a> BoxRecorder<'a> {
             self.fetched += frames as u64;
             progress::report(Update::Fetching { done: self.fetched, total: self.fetch_total });
         }
-        Ok(out)
+        Ok(())
     }
 
     /// The dry guitar: its own channel (mono) if the firmware gives single channels, else its stereo pair.
-    fn fetch_dry(&mut self, id: u64, total: usize) -> Result<Vec<f32>, String> {
+    fn fetch_dry_into(&mut self, id: u64, total: usize, out: &mut Vec<f32>) -> Result<(), String> {
         let channel = &self.dry_pair[..1].to_owned();
-        match self.fetch(id, channel, total) {
+        match self.fetch_into(id, channel, total, out) {
             Err(e) if e.contains("bad_request") || e.contains("answered 400") || e.contains("out of range") => {
-                self.fetched = self.fetched.saturating_sub(0);
-                self.fetch(id, self.dry_pair, total)
+                self.fetched = self.fetched.saturating_sub(out.len() as u64);
+                out.clear();
+                self.fetch_into(id, self.dry_pair, total, out)
             }
             other => other,
+        }
+    }
+
+    /// One piece while the Box is still recording: `Ok(true)` it was fetched, `Ok(false)` the Box said it is not there yet.
+    fn live_piece(&mut self, id: u64, pair: &str, out: &mut Vec<f32>) -> Result<bool, String> {
+        let width = if pair.len() == 1 { 3 } else { 6 };
+        let path = format!("/api/audio/chunk?id={id}&pair={pair}&offset={}&frames={LIVE_PIECE_FRAMES}", out.len());
+        let r = self.http.call_timeout("GET", &path, PIECE_TIMEOUT)?;
+        if r.status == 409 {
+            return Ok(false);
+        }
+        if r.status != 200 || r.body.len() != LIVE_PIECE_FRAMES * width {
+            return Err(explain(r.status, &json(&r)));
+        }
+        let s = |b: &[u8]| (((b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16)) << 8 >> 8) as f32 / 8_388_608.0;
+        if width == 3 {
+            out.extend(r.body.chunks_exact(3).map(s));
+        } else {
+            out.extend(r.body.chunks_exact(6).map(|f| (s(&f[0..3]) + s(&f[3..6])) * 0.5));
+        }
+        self.fetched += LIVE_PIECE_FRAMES as u64;
+        Ok(true)
+    }
+
+    /// While recording: fetches the whole half-seconds that exist so far (at most two rounds, so the status is asked again
+    /// soon). Two failed pieces end the live fetching for this clip; what was fetched stays, and the rest comes after the
+    /// recording like before. Falling behind needs no special case for the same reason.
+    fn live_step(&mut self, id: u64, recorded: usize, with_dry: bool, wet: &mut Vec<f32>, dry: &mut Vec<f32>) {
+        let channel = self.dry_pair[..1].to_owned();
+        for _ in 0..2 {
+            let mut any = false;
+            for dry_side in [false, true] {
+                if dry_side && !with_dry {
+                    continue;
+                }
+                let (pair, out) = if dry_side { (channel.as_str(), &mut *dry) } else { ("12", &mut *wet) };
+                if out.len() + LIVE_PIECE_FRAMES > recorded || progress::cancelled() || self.live_failures >= 2 {
+                    continue;
+                }
+                match self.live_piece(id, pair, out) {
+                    Ok(got) => any |= got,
+                    Err(_) => self.live_failures += 1,
+                }
+            }
+            if !any {
+                return;
+            }
         }
     }
 
@@ -293,6 +357,12 @@ impl BoxRecorder<'_> {
         self.sweeps += u32::from(signal_level.is_some());
         let (run, runs) = if signal_level.is_some() { (self.sweeps, 2) } else { (0, 0) };
         let t0 = Instant::now();
+        // Pieces fetched while it records (firmware with `live_fetch`); the panel keeps saying "Recording" meanwhile.
+        let (mut wet_live, mut dry_live) = (Vec::<f32>::new(), Vec::<f32>::new());
+        let channels = if signal_level.is_some() { 1 } else { 2 };
+        self.live_failures = 0;
+        (self.fetched, self.fetch_total, self.deadline) =
+            (0, secs as u64 * 48_000 * channels, Instant::now() + FETCH_LIMIT + Duration::from_secs(secs as u64));
         let status = loop {
             std::thread::sleep(Duration::from_millis(300).min(self.pause * 12));
             if progress::cancelled() {
@@ -308,6 +378,9 @@ impl BoxRecorder<'_> {
                     let got = s["frames"].as_f64().unwrap_or(0.0) / 48_000.0;
                     if got > 0.0 {
                         progress::report(Update::Recording { seconds: secs as f64, left: (secs as f64 - got).max(0.0), run, runs });
+                        if self.live {
+                            self.live_step(id, (got * 48_000.0) as usize, signal_level.is_none(), &mut wet_live, &mut dry_live);
+                        }
                     }
                 }
                 _ => {}
@@ -344,11 +417,13 @@ impl BoxRecorder<'_> {
             "dropouts": status["quality"]["dropouts"], "editing_session_open": status["quality"]["editing_session_open"],
         }));
         // A sweep is measured from the processed side alone; the dry guitar is fetched only for a riff.
-        let channels = if signal_level.is_some() { 1 } else { 2 };
-        (self.fetched, self.fetch_total, self.deadline) = (0, total as u64 * channels, Instant::now() + FETCH_LIMIT);
-        progress::report(Update::Fetching { done: 0, total: self.fetch_total });
-        let wet = self.fetch(id, "12", total);
-        let dry = wet.as_ref().ok().filter(|_| signal_level.is_none()).map(|_| self.fetch_dry(id, total));
+        (self.fetch_total, self.deadline) = (total as u64 * channels, Instant::now() + FETCH_LIMIT);
+        wet_live.truncate(total);
+        dry_live.truncate(total);
+        progress::report(Update::Fetching { done: self.fetched, total: self.fetch_total });
+        let wet = self.fetch_into(id, "12", total, &mut wet_live).map(|_| wet_live);
+        let dry =
+            wet.as_ref().ok().filter(|_| signal_level.is_none()).map(|_| self.fetch_dry_into(id, total, &mut dry_live).map(|_| dry_live));
         if progress::cancelled() {
             self.abandon(id);
             return Err(CANCELLED.into());
@@ -380,7 +455,9 @@ pub fn listen_signal(http: &mut dyn BoxHttp, level_dbfs: Option<f64>, pause: Dur
     if !cap.signals.iter().any(|s| s == "sweep") {
         return Err(NO_SIGNAL.into());
     }
+    let live = cap.live_fetch;
     let mut rec = BoxRecorder::new(http, "56", cap.signals);
+    rec.live = live;
     rec.pause = pause;
     let heard = listen_signal_pair(&mut rec, &mut NoRoute, level_dbfs)?;
     let mut out = heard.to_json();
@@ -399,7 +476,9 @@ pub fn listen_played(http: &mut dyn BoxHttp, dry_pair: &'static str, seconds: f6
 /// The same with the pause between requests chosen (tests use none).
 pub fn listen_played_with(http: &mut dyn BoxHttp, dry_pair: &'static str, seconds: f64, pause: Duration) -> Result<Option<Value>, String> {
     let Some(cap) = capability(http)? else { return Ok(None) };
+    let live = cap.live_fetch;
     let mut rec = BoxRecorder::new(http, dry_pair, cap.signals);
+    rec.live = live;
     rec.pause = pause;
     let heard = listen_played_pair(&mut rec, seconds)?;
     let mut out = heard.to_json();
@@ -444,6 +523,10 @@ mod tests {
         wave: Option<Vec<f32>>,
         /// Firmware from before long pieces and single channels: at most 4096 frames, stereo pairs only.
         old_firmware: bool,
+        /// Firmware with `live_fetch`: pieces are served while recording, up to the frames recorded so far.
+        live: bool,
+        /// Fail every piece asked for while recording (500).
+        live_fails: bool,
         /// After this many chunk requests the player presses Cancel.
         cancel_after: Option<usize>,
     }
@@ -466,6 +549,8 @@ mod tests {
                 report_played: true,
                 wave: None,
                 old_firmware: false,
+                live: false,
+                live_fails: false,
                 cancel_after: None,
             }
         }
@@ -493,7 +578,7 @@ mod tests {
                 return reply(
                     200,
                     if self.audio {
-                        serde_json::json!({"audio": {"version": 1, "max_seconds": 10, "signals": self.signals}})
+                        serde_json::json!({"audio": {"version": 1, "max_seconds": 10, "signals": self.signals, "live_fetch": self.live}})
                     } else {
                         serde_json::json!({"relay_only": true})
                     },
@@ -520,7 +605,8 @@ mod tests {
                     return reply(200, serde_json::json!({"ok": true, "state": "error", "error": {"code": code, "message": "x"}}));
                 }
                 if self.polls <= self.polls_until_ready {
-                    return reply(200, serde_json::json!({"ok": true, "state": "recording", "frames": 1000}));
+                    let so_far = if self.live { self.frames * self.polls / (self.polls_until_ready + 1) } else { 1000 };
+                    return reply(200, serde_json::json!({"ok": true, "state": "recording", "frames": so_far}));
                 }
                 return reply(
                     200,
@@ -539,6 +625,16 @@ mod tests {
                 let (offset, frames): (usize, usize) = (q["offset"].parse().unwrap(), q["frames"].parse().unwrap());
                 if self.old_firmware && (frames > 4096 || q["pair"].len() == 1) {
                     return reply(400, serde_json::json!({"ok": false, "error": "bad_request", "message": "frames or pair out of range"}));
+                }
+                let recording = self.polls > 0 && self.polls <= self.polls_until_ready;
+                if recording {
+                    if self.live_fails {
+                        return reply(500, serde_json::json!({"ok": false, "error": "usb_failed"}));
+                    }
+                    let so_far = self.frames * self.polls / (self.polls_until_ready + 1);
+                    if !self.live || offset + frames > so_far {
+                        return reply(409, serde_json::json!({"ok": false, "error": "not_yet"}));
+                    }
                 }
                 let chunks = self.calls.iter().filter(|c| c.contains("/chunk")).count();
                 if self.cancel_after == Some(chunks) {
@@ -598,6 +694,49 @@ mod tests {
         assert!(v["loudness_vs_dry_lu"].is_number(), "the dry side came through the stereo pair: {v}");
         let chunks: Vec<&String> = f.calls.iter().filter(|c| c.contains("/chunk")).collect();
         assert!(chunks.iter().any(|c| c.contains("pair=56")) && chunks.iter().any(|c| c.contains("frames=4096")), "{chunks:?}");
+    }
+
+    /// How many chunk requests came while the Box was still recording (before its third status answer).
+    fn live_requests(f: &Fake) -> usize {
+        let mut polls = 0;
+        let mut n = 0;
+        for c in &f.calls {
+            if c.contains("/api/audio/status") {
+                polls += 1;
+            }
+            if c.contains("/chunk") && polls <= f.polls_until_ready {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn pieces_fetched_while_it_records_give_the_same_answer_as_fetching_after() {
+        let _g = serial();
+        let mut after = Fake::new();
+        let a = run(&mut after).unwrap().unwrap();
+        assert_eq!(live_requests(&after), 0);
+        let mut live = Fake::new();
+        live.live = true;
+        let b = run(&mut live).unwrap().unwrap();
+        assert!(live_requests(&live) >= 4, "wet and dry pieces were fetched during the recording: {:?}", live.calls);
+        assert_eq!(
+            (a["heard"]["lufs"].clone(), a["loudness_vs_dry_lu"].clone()),
+            (b["heard"]["lufs"].clone(), b["loudness_vs_dry_lu"].clone())
+        );
+        assert_eq!(a["heard"]["curve"], b["heard"]["curve"]);
+    }
+
+    #[test]
+    fn live_fetching_that_fails_twice_stops_and_the_rest_comes_after_the_recording() {
+        let _g = serial();
+        let mut f = Fake::new();
+        f.live = true;
+        f.live_fails = true;
+        let v = run(&mut f).unwrap().unwrap();
+        assert!(v["heard"]["lufs"].is_number(), "{v}");
+        assert!(live_requests(&f) <= 2, "gave up after two failed pieces: {:?}", f.calls);
     }
 
     #[test]

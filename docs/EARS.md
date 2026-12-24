@@ -143,6 +143,12 @@ pair (5/6 on a Stomp, 7/8 on a Helix), then `POST /api/audio/discard`. The fetch
 second (24000 frames) per request with a 30 s timeout: the processed sound as pair `12` (stereo) and the dry guitar as its own
 channel (`pair=5`, mono, 3 bytes a frame). Each piece is repeated up to 3 times at the same offset; firmware that refuses long
 pieces or single channels gets 4096-frame pieces and the stereo pair instead. Fetching the whole clip is limited to 90 s.
+
+On firmware that says `audio.live_fetch` in `GET /api/relay`, the pieces are fetched while the Box is still recording: each time
+the status shows another half second, the app asks for it (`pair=12` and the dry channel; a sweep only `pair=12`); the Box answers
+409 `not_yet` for anything beyond what is recorded. The panel keeps saying "Recording" until the Box is done. Two failed live
+pieces end the live fetching for that clip; what was fetched stays and the rest comes after the recording, as without the flag
+(this is also what happens when the transfer is slower than the recording). Without the flag nothing changes.
 The samples (24-bit, stereo) are mixed to mono and measured exactly as over USB, including the dry comparison. A clip with more
 than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording`. The card says the Box
 records and that it sends the clip over Wi-Fi.
