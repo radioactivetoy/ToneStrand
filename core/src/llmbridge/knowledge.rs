@@ -126,6 +126,26 @@ fn dsp_percent(cat: &Catalog, number: i64) -> f64 {
     (cat.dsp_cost(number) / crate::catalog::DSP_BUDGET * 100.0 * 10.0).round() / 10.0
 }
 
+/// The unit a preset is made for and its limits, as the LLM needs them: what fits, how many effects, how many
+/// footswitches and snapshots. Every effect the tools offer is already limited to this unit.
+pub fn unit_json(unit: i64) -> Value {
+    let fam = crate::snapshots::family_of_device(unit);
+    let name = crate::snapshots::UNITS.iter().find(|(n, _)| *n == unit).map_or("unit", |(_, n)| *n);
+    json!({
+        "name": name,
+        "dsp_paths": fam.paths,
+        "max_effects_in_total": fam.max_blocks,
+        "positions_per_path_on_one_lane": fam.positions,
+        "parallel_lanes_per_path": fam.lanes,
+        "footswitches_for_effects": fam.fs_count,
+        "snapshots": fam.snapshot_count,
+        "expression_pedals": fam.exp_count,
+        "command_center_switches": fam.cc_switches,
+        "fx_loops": fam.fx_loops,
+        "notes": format!("You are making this preset for the {name}. Only effects that run on it are offered, and a change that goes past these limits (effects, DSP) is refused. Do not rely on features of other units (more paths, parallel lanes, more footswitches or snapshots)."),
+    })
+}
+
 /// Search by words across name, real gear, category, the gear it is based on and its description.
 pub fn search(cat: &Catalog, unit: i64, query: &str, category: Option<&str>, limit: usize) -> Value {
     let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
@@ -168,7 +188,7 @@ pub fn search(cat: &Catalog, unit: i64, query: &str, category: Option<&str>, lim
     hits.sort_by_key(|(s, _)| -s);
     let total = hits.len();
     let shown: Vec<Value> = hits.into_iter().take(limit).map(|(_, e)| e).collect();
-    json!({"matches": shown, "total_matches": total, "tip": "Use describe_effect for knobs and usage. Names are exact; pass them as 'model'."})
+    json!({"for_unit": crate::snapshots::UNITS.iter().find(|(n, _)| *n == unit).map_or("unit", |(_, n)| *n), "matches": shown, "total_matches": total, "tip": "Use describe_effect for knobs and usage. Names are exact; pass them as 'model'."})
 }
 
 /// A knob as the LLM sees it.

@@ -91,3 +91,7 @@ One click writes ToneStrand's MCP entry into an installed AI app's own config fi
 | OpenAI Codex, and the ChatGPT desktop app | `~/.codex/config.toml` | `[mcp_servers.tonestrand]`. OpenAI's docs say the Codex CLI, IDE extension and ChatGPT desktop app share this file. Comments and other entries are kept. |
 
 The button is greyed out when the app's folder is not found. Other apps can use the copyable snippet below the buttons. Locations come from each vendor's documentation as of December 2026; they have moved before, so a button that finds nothing means "not found where the docs say", not "not installed".
+
+## Which unit a preset is for
+
+A pedal document only fits the unit it was made for (paths, slots, footswitches and Command Center differ), so `create_draft` starts only from a preset made for the unit ToneStrand is set to (the connected pedal's), taken from an open tab first, then from the backups and library. If the only presets found are for another unit it refuses and says so; it never starts a draft from a layout of another unit. The assistant is told the unit and its limits (`unit_limits` in `get_loaded_preset`, `for_unit` in every `search_effects` answer, `made_for_unit` in the `create_draft` reply). Not tested on real units other than through the mini test catalog.

@@ -818,6 +818,7 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
     json!({
         "preset_name": name, "unit": unit_name, "editing_the_pedal_live": live,
         "slots": slots, "signal_flow_per_path": paths, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1, "tempo_bpm": preset.tempo(),
+        "unit_limits": super::knowledge::unit_json(ctx.unit),
         "effects_used": used, "effects_max": fam.max_blocks, "footswitches": fam.fs_count,
         "dsp_percent_per_path_estimate": dsp.iter().map(|c| (c / DSP_BUDGET * 1000.0).round() / 10.0).collect::<Vec<f64>>(),
         "notes": "signal_flow_per_path shows, for each path, the order of the blocks and where a split parts the lanes and the merge rejoins them: a block only processes the lanes it sits on or after the merge. Slot numbers are used by edit_preset. Values are in each knob's own range (min to max). Snapshots count from 1.",
@@ -975,6 +976,19 @@ mod tests {
         let ops = [add("Test Delay", &[]), add("Test Delay", &[]), add("Test Delay", &[])];
         let e = plan("", &ops, &[], &p, &ctx(&c, false)).unwrap_err();
         assert!(e.contains("DSP"), "{e}");
+    }
+
+    #[test]
+    fn the_assistant_is_told_the_unit_and_its_limits() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let j = preset_json(&p, &ctx(&c, false), "Mine", false);
+        assert!(j["unit_limits"]["max_effects_in_total"].as_i64().unwrap() > 0, "{j}");
+        let stomp = super::super::knowledge::unit_json(2162694);
+        let floor = super::super::knowledge::unit_json(2162689);
+        assert_eq!(stomp["name"], "HX Stomp");
+        assert!(floor["max_effects_in_total"].as_i64() > stomp["max_effects_in_total"].as_i64());
+        assert!(stomp["notes"].as_str().unwrap().contains("HX Stomp"));
     }
 
     #[test]
