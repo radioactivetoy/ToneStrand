@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 - 2026-12-24
+
+The AI assistant and its ears. Nothing changes for people who leave the assistant off (it is off by default).
 
 ### Added
 
@@ -15,7 +17,16 @@
 
 ### Status
 
-Tried by the author on one HX Stomp on Windows with Claude Desktop. Not tried: other units, macOS and Linux listening, the Antigravity and OpenAI buttons, MP3 tone matching, and the safety limits (80% of a knob's range, 30% per step) on real sound.
+Tried by the author on one HX Stomp on Windows with Claude Desktop: building and editing presets, live edits, recording the processed and dry sound over the Line 6 driver, the test signal with the Input switch, snapshot switching, and a measure-edit-measure round.
+
+**Released without being tried on a pedal:** the Input source, snapshot and preset coming back by themselves after a test signal or a comparison, stopping in the middle of a round, tone match (only generated WAV files), variations, the noise gate edit, the loudness reference, the fixes below, other units, macOS and Linux listening, the Antigravity and OpenAI buttons, and the safety limits (80% of a knob's range, 30% per step) on real sound. Use "Make drafts" first and keep backups; report what you see with Activity > Problem report.
+
+### Fixed in this release
+
+- Closing ToneStrand while the assistant has moved the Input block, snapshot or preset puts them back first.
+- The assistant's session approvals (live editing, switching snapshots and presets) end when the pedal disconnects.
+- A change card made for drafts is not applied if the Live/Drafts setting changed while it was open.
+- The local connection reads at most 1 MiB per message.
 
 ## 1.0.1 - 2026-12-23
 

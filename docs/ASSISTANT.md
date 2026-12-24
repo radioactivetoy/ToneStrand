@@ -93,8 +93,8 @@ Tried by the author on **one HX Stomp, on Windows, with Claude Desktop**: buildi
 processed and dry sound over the Line 6 driver, the test signal and the Input switch, snapshot switching, and a
 measure-edit-measure round.
 
-**Not tried yet:** other units (Stomp XL, HX Effects, Helix), macOS and Linux listening, the safety limits on a real
+**Not tried yet:** the Input source, snapshot and preset coming back by themselves after a test signal or a comparison, stopping in the middle of a round, variations, the loudness reference, other units (Stomp XL, HX Effects, Helix), macOS and Linux listening, the safety limits on a real
 sound (the 80% / 30% caps are from knob ranges, not measured), the Antigravity and OpenAI buttons, the noise gate
-settings, comparing with MP3 or other non-WAV recordings, whether the pedal's volume knob changes the recorded loudness,
+settings, comparing with MP3 or other non-WAV recordings (only generated WAV files were tried), whether the pedal's volume knob changes the recorded loudness,
 and recording through the Box. Use "Make drafts" first, keep your presets backed up, and report what you see with
 Activity > Problem report.
