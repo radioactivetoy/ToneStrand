@@ -376,17 +376,6 @@ fn parse_for(size: usize, label: &str) -> Option<usize> {
     (n >= 1 && letter < size).then(|| (n - 1) * size + letter)
 }
 
-/// Presets per bank on a unit's front panel. Only the HX Stomp has three (A to C: 42 banks, 126 presets). The HX Stomp XL
-/// and the HX Effects have 32 banks of four (A to D, 128 presets) as the Helix units do (Line 6 user guides: "32 banks of
-/// four presets (A, B, C, and D)").
-pub fn bank_size(unit: i64) -> usize {
-    if unit == 2162694 {
-        3
-    } else {
-        4
-    }
-}
-
 /// The slot name as the unit shows it ("01A"), for a zero-based index in the setlist on show.
 pub fn slot_label_for(unit: i64, index: usize) -> String {
     let n = bank_size(unit);
