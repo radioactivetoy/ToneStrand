@@ -252,6 +252,8 @@ pub enum Cmd {
     /// The hidden Tests page's careful run of every operation.
     SelfTest(crate::selftest::Plan),
     Disconnect,
+    /// Read the Input block's source of the loaded preset from the pedal (nothing is changed): answered with `Event::InputRoute`.
+    ReadInput,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,6 +271,8 @@ pub enum Event {
     Connected(String),
     Failed(String),
     Disconnected(String),
+    /// The first path's Input block (its address, its source) as the pedal has it now (`None`: the preset has no Input block), or why it could not be read.
+    InputRoute(Result<Option<(i64, i64)>, String>),
     Busy(String),
     Info(String),
     Error(String),

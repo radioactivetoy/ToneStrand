@@ -98,6 +98,15 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
 fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) -> Result<(), String> {
     match cmd {
         Cmd::Disconnect => Ok(()), // handled by the loop
+        Cmd::ReadInput => {
+            let read = s
+                .read_current()
+                .map_err(|e| e.to_string())
+                .and_then(|blob| crate::devpreset::DevicePreset::parse(&blob))
+                .map(|d| crate::ears::input::input_source(&d));
+            send(Event::InputRoute(read));
+            Ok(())
+        }
         c @ (Cmd::Refresh
         | Cmd::Presets(_)
         | Cmd::Select(..)

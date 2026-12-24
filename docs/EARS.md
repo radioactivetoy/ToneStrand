@@ -72,9 +72,7 @@ that do say it, like this page and the README's credits.
 - `src/asio.rs` has never run against a real driver: finding it in the registry, the COM calls, the buffer formats and
   the channel order (channel i = USB i+1) are untested. The answer names the channels it used (`recorded_from`).
 - Other units (Helix Floor/LT/Rack) have other channel maps (re-amp in is USB 3/4 there); only the HX Stomp's is built in.
-- Switching the preset's Input block to USB (edit buffer only, put back after, also after an error or a lost
-  connection) is built and tested with fakes (`InputRoute`), but not hooked to the pedal: for now the player sets the
-  Input block, and the card says so.
+- The Input switch is on for the HX Stomp only; other units still have it by hand (see below). Switching back to the original source was not separately checked on a pedal.
 - Not covered: sound over the Box's Wi-Fi (the Box firmware does not carry audio; see the evaluation in the project thread).
 
 ## Failures stay out of the window
@@ -85,3 +83,24 @@ assistant is told in plain words; the window and its unsaved drafts are not touc
 catches panics, and its buffer logic is plain code in `core/src/ears/capture.rs`, tested including a second take and a late block
 (the first version emptied its channel list after the first take and the second take panicked inside the callback, which ended
 the whole program).
+
+## Input block: check, switch and put back
+
+Before a test sweep the window reads the pedal's loaded preset (`Cmd::ReadInput`) and finds the first path's Input block
+(`ears::input`). What happens next is decided in `ears::switch` (all steps and failures are tested there):
+
+- **HX Stomp** (the only unit the command was checked on, 2026-12-24: Nestor changed the Input source from ToneStrand's live
+  preset and the pedal followed): the current source is noted, the Input block is set to USB 5/6 (op 42, key 51, edit buffer
+  only, never saved), read back, the sweep runs, and the original source is set again and read back. The put-back happens after
+  a failure, a timeout (90 s), a dead helper, or the assistant being switched off. If the pedal does not take the switch, the
+  sweep does not run. If the original cannot be read, nothing is switched and the player is asked to set it by hand. If it
+  cannot be put back (or the pedal disconnects), the answer carries a plain warning naming the source to set.
+- **Other units**: read only. The sweep does not start when the Input block is not on the re-amp input (USB 5/6 on a Stomp-like
+  unit, USB 3/4 on a Helix), and the answer says which to set. If the source cannot be read or has a number the program has no
+  name for, the sweep runs and the answer says "not checked"; the match check still refuses a run that did not come through
+  the preset.
+
+The approval card says the guitar is silent during the test. "Allow for 5 minutes" on that card lets later test signals
+(same fixed quiet level, with the same switch and put-back each time) go without a click; the strip shows the time left and a
+"Stop allowing" button, and it ends by itself when the time is up, the pedal disconnects, another preset is loaded or the
+assistant is switched off. Saving, preset edits and recording the player's playing keep their own rules.
