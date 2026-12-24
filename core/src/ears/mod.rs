@@ -16,5 +16,6 @@ pub mod samples;
 pub mod session;
 pub mod signal;
 pub mod switch;
+pub mod tonematch;
 
 pub use report::{analyse, Band, CurvePoint, EarsError, EarsReport, BANDS, THIRD_OCTAVES};

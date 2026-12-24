@@ -58,6 +58,12 @@ pub(super) struct ListenAsk {
 #[derive(Default)]
 pub(super) struct Llm {
     pub(super) listen_ask: Option<ListenAsk>,
+    /// What the player last played through the pedal (seconds, frequency curve), for the tone match.
+    pub(super) heard: super::llm_match::Heard,
+    pub(super) match_ask: Option<super::llm_match::MatchAsk>,
+    pub(super) match_run: Option<super::llm_match::MatchRun>,
+    /// The reference recording, measured (numbers only), kept for the session.
+    pub(super) reference: Option<tonestrand_core::ears::tonematch::Reference>,
     /// The test sweep that is under way (the Input block is read, switched, listened through and put back).
     pub(super) sweep: Option<super::llm_sweep::SweepRun>,
     /// "Allow for 5 minutes": test signals need no click until then.
@@ -129,6 +135,7 @@ impl App {
             }
         }
         self.llm_sweep_poll();
+        self.llm_match_poll();
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was played or recorded."));
@@ -146,6 +153,7 @@ impl App {
         }
         self.llm_sweep_stop();
         self.llm.allow = None;
+        self.llm_match_stop();
         if let Some(a) = self.llm.listen_ask.take() {
             let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was played or recorded."));
         }
@@ -174,6 +182,7 @@ impl App {
                 Err(e) => Reply::err(e),
             }),
             Call::Listen { test_signal, seconds } => self.llm_listen_ask(*test_signal, *seconds, &reply),
+            Call::MatchReference { new_file } => self.llm_match_ask(*new_file, &reply),
             Call::SearchCaptures { query, gear, limit } => {
                 if let Err(r) = self.llm_captures_allowed() {
                     Some(r)
@@ -322,8 +331,13 @@ impl App {
             return;
         }
         let ctx = self.llm.ctx.clone();
+        let heard = self.llm.heard.clone();
         std::thread::spawn(move || {
-            let _ = a.reply.send(match listen_now(a.test_signal, a.seconds) {
+            let out = listen_now(a.test_signal, a.seconds);
+            if let (false, Ok(v)) = (a.test_signal, &out) {
+                super::llm_match::remember_heard(&heard, v);
+            }
+            let _ = a.reply.send(match out {
                 Ok(v) => Reply::ok(v.to_string()),
                 Err(e) => Reply::err(e),
             });
@@ -702,6 +716,7 @@ impl App {
         if self.llm.server.is_none() && self.llm.batches.is_empty() {
             return;
         }
+        self.llm_match_card(ctx);
         if let Some(a) = &self.llm.listen_ask {
             let mut choice = None;
             let signal = a.test_signal;
@@ -1223,6 +1238,48 @@ mod tests {
         a.llm_allow_five_minutes();
         assert!(!a.llm_allowance_ok(), "no pedal link and no assistant running: it does not hold");
         assert!(a.llm.allow.is_none());
+    }
+
+    fn guitarish(seconds: f64) -> Vec<f32> {
+        (0..(seconds * 48_000.0) as usize)
+            .map(|i| {
+                let t = i as f64 / 48_000.0;
+                let v: f64 = [110.0, 196.0, 247.0]
+                    .iter()
+                    .flat_map(|f0| (1..=30).map(move |h| (f0 * h as f64, 1.0 / h as f64 / (1.0 + (f0 * h as f64 / 2500.0).powi(2)))))
+                    .filter(|(f, _)| *f < 6000.0)
+                    .map(|(f, a)| a * (2.0 * std::f64::consts::PI * f * t + f).sin())
+                    .sum();
+                (0.1 * v) as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_tone_match_needs_a_played_measurement_and_then_a_kept_reference_answers_without_a_file() {
+        let mut a = app();
+        a.settings.llm.listen = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        if !cfg!(target_os = "android") {
+            assert!(a.llm_match_ask(false, &tx).unwrap().text.contains("listen_to_pedal"));
+        }
+        // What `listen_to_pedal how=played` answers is kept for the comparison.
+        let reference = tonestrand_core::ears::tonematch::analyse_reference(&guitarish(4.0), 48_000).unwrap();
+        let answer = json!({"how": "played", "heard": serde_json::to_value(&reference.report).unwrap()});
+        super::super::llm_match::remember_heard(&a.llm.heard, &answer);
+        assert!(a.llm.heard.lock().unwrap().is_some());
+        // No file kept: a card waits for the player, nothing is read.
+        assert!(a.llm_match_ask(false, &tx).is_none());
+        assert!(a.llm.match_ask.is_some() && rx.try_recv().is_err());
+        a.llm_match_stop();
+        assert!(rx.try_recv().unwrap().text.contains("Nothing was read"));
+        // A kept reference answers at once, with the caveats.
+        let (tx, _rx) = std::sync::mpsc::channel();
+        a.llm.reference = Some(reference);
+        *a.llm.heard.lock().unwrap() =
+            serde_json::from_value::<Vec<tonestrand_core::ears::CurvePoint>>(answer["heard"]["curve"].clone()).ok().map(|c| (4.0, c));
+        let r = a.llm_match_ask(false, &tx).unwrap();
+        assert!(!r.is_error && r.text.contains("how_far_to_trust_it") && r.text.contains("cannot_be_matched_this_way"), "{r:?}");
     }
 
     #[test]

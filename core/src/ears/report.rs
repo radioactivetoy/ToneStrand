@@ -2,7 +2,7 @@
 
 use super::fft::power_spectrum;
 use super::loudness::integrated_lufs;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// A named slice of the spectrum, in Hz.
 pub struct Band {
@@ -32,7 +32,7 @@ pub struct BandLevel {
 }
 
 /// One point of the frequency curve: a third-octave band's centre and its level in dB.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CurvePoint {
     pub hz: f64,
     pub db: f64,

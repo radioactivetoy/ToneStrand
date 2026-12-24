@@ -38,6 +38,7 @@ mod irs;
 mod irusage_window;
 mod library_page;
 mod llm;
+mod llm_match;
 mod llm_settings;
 mod llm_sweep;
 mod picker_glue;
