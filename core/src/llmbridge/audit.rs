@@ -21,6 +21,7 @@ pub fn summarize(call: &Call) -> String {
         Call::SelectPreset { target } => match target {
             super::protocol::PresetTarget::List => "select_preset list".into(),
             super::protocol::PresetTarget::Slot(n) => format!("select_preset {n}"),
+            super::protocol::PresetTarget::Named(n) => format!("select_preset {}", short(n)),
             super::protocol::PresetTarget::Back => "select_preset back".into(),
         },
         Call::SelectSnapshot { snapshot } => match snapshot {

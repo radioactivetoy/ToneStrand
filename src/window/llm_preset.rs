@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tonestrand_core::llmbridge::channel::{self, Reply};
 use tonestrand_core::llmbridge::protocol::PresetTarget;
+use tonestrand_core::proto::{slot_index_for, slot_label_for};
 
 use super::*;
 
@@ -58,16 +59,19 @@ impl App {
 
     /// The assistant asks to list the presets, load one, or go back.
     pub(super) fn llm_select_preset(&mut self, target: PresetTarget, reply: &Sender<Reply>) -> Option<Reply> {
-        let (i, sl, idx) = match self.llm_live_preset() {
+        let (i, _sl, idx) = match self.llm_live_preset() {
             Ok(t) => t,
             Err(e) => return Some(Reply::err(e)),
         };
         if target == PresetTarget::List {
-            let names: Vec<_> = self.presets.iter().enumerate().take(128).map(|(n, p)| json!({"preset": n + 1, "name": p})).collect();
+            let unit = self.unit;
+            let names: Vec<_> =
+                self.presets.iter().enumerate().take(128).map(|(n, p)| json!({"slot": slot_label_for(unit, n), "name": p})).collect();
             return Some(Reply::ok(
-                json!({"presets": names, "loaded": {"preset": idx + 1, "name": self.docs[i].name, "setlist": sl},
-                    "players_starting_preset": self.llm.preset.home.as_ref().map(|h| h.1 + 1),
-                    "note": "Numbered as in this list. select_preset preset=N loads one on the pedal; nothing is saved."})
+                json!({"presets": names, "setlist": self.setlists.get(self.setlist.max(0) as usize).cloned().unwrap_or_default(),
+                    "loaded": {"slot": slot_label_for(unit, idx.max(0) as usize), "name": self.docs[i].name},
+                    "players_starting_slot": self.llm.preset.home.as_ref().map(|h| slot_label_for(unit, h.1.max(0) as usize)),
+                    "note": "Slots are named as the pedal shows them. select_preset preset=\"01B\" (or the preset's name) loads one on the pedal; nothing is saved. The list shows the setlist on show."})
                 .to_string(),
             ));
         }
@@ -82,6 +86,13 @@ impl App {
         if self.llm.preset.ask.is_some() || self.llm.preset.wait.is_some() {
             return Some(Reply::err("a preset switch is already in progress"));
         }
+        let target = match target {
+            PresetTarget::Named(t) => match self.llm_resolve_preset(&t) {
+                Ok(n) => PresetTarget::Slot(n),
+                Err(r) => return Some(r),
+            },
+            t => t,
+        };
         match target {
             PresetTarget::Slot(n) if n == 0 || n > self.presets.len() => {
                 return Some(Reply::err(format!(
@@ -103,6 +114,46 @@ impl App {
         None
     }
 
+    /// A slot name ("01A") or a preset's name, to a position in the list (from 1). A name that matches several presets or only
+    /// part of one is not picked: the matching slots go back to the assistant to ask the player.
+    pub(super) fn llm_resolve_preset(&self, text: &str) -> Result<usize, Reply> {
+        let unit = self.unit;
+        if let Some(i) = slot_index_for(unit, text, self.presets.len()) {
+            return Ok(i + 1);
+        }
+        let want = text.trim().to_lowercase();
+        let named = |exact: bool| -> Vec<usize> {
+            self.presets
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| {
+                    !p.trim().is_empty() && if exact { p.trim().to_lowercase() == want } else { p.to_lowercase().contains(&want) }
+                })
+                .map(|(i, _)| i)
+                .collect()
+        };
+        let show = |v: &[usize]| -> Vec<serde_json::Value> {
+            v.iter().take(12).map(|i| json!({"slot": slot_label_for(unit, *i), "name": self.presets[*i]})).collect()
+        };
+        let exact = named(true);
+        if exact.len() == 1 {
+            return Ok(exact[0] + 1);
+        }
+        let (found, why) =
+            if exact.len() > 1 { (exact, "several presets have this name") } else { (named(false), "no preset has exactly this name") };
+        if want.is_empty() || found.is_empty() {
+            let last = slot_label_for(unit, self.presets.len().saturating_sub(1));
+            return Err(Reply::err(format!(
+                "'{}' is not a slot of this unit (slots run 01A to {last}) and no preset has that name. Nothing was switched; use list=true.",
+                text.trim().chars().take(30).collect::<String>()
+            )));
+        }
+        Err(Reply::err(format!(
+            "not switched, because {why}. Ask the player which one, then call select_preset with its slot name. Matches: {}",
+            serde_json::Value::Array(show(&found))
+        )))
+    }
+
     fn llm_preset_go(&mut self, target: PresetTarget, reply: &Sender<Reply>) -> Option<Reply> {
         let (i, sl, idx) = match self.llm_live_preset() {
             Ok(t) => t,
@@ -119,7 +170,8 @@ impl App {
             },
         };
         if (to_sl, to_idx) == (sl, idx) {
-            return Some(Reply::ok(json!({"loaded": {"preset": idx + 1, "name": name}, "already": true}).to_string()));
+            let slot = slot_label_for(self.unit, idx.max(0) as usize);
+            return Some(Reply::ok(json!({"loaded": {"slot": slot, "name": name}, "already": true}).to_string()));
         }
         self.send(Cmd::Select(to_sl, to_idx));
         // The snapshot being on is about the old preset now.
@@ -144,15 +196,15 @@ impl App {
         let w = self.llm.preset.wait.take().expect("checked above");
         let _ = w.reply.send(if done {
             Reply::ok(
-                json!({"loaded": {"preset": w.want.1 + 1, "name": w.name},
-                    "players_starting_preset": self.llm.preset.home.as_ref().map(|h| h.1 + 1),
+                json!({"loaded": {"slot": slot_label_for(self.unit, w.want.1.max(0) as usize), "name": w.name},
+                    "players_starting_slot": self.llm.preset.home.as_ref().map(|h| slot_label_for(self.unit, h.1.max(0) as usize)),
                     "next": "Confirmed from the pedal. Nothing was edited or saved. get_loaded_preset shows its effects. When you finish, call select_preset with back=true."})
                 .to_string(),
             )
         } else {
             Reply::err(format!(
-                "the pedal did not confirm preset {} within {} seconds; check which preset is loaded with select_preset list=true before measuring",
-                w.want.1 + 1,
+                "the pedal did not confirm slot {} within {} seconds; check which preset is loaded with select_preset list=true before measuring",
+                slot_label_for(self.unit, w.want.1.max(0) as usize),
                 CONFIRM_WAIT.as_secs()
             ))
         });
@@ -197,9 +249,16 @@ impl App {
         let Some(a) = &self.llm.preset.ask else { return };
         let what = match a.target {
             PresetTarget::Slot(n) => {
-                format!("load preset {} (\"{}\") on your pedal", n, self.presets.get(n - 1).cloned().unwrap_or_default())
+                format!(
+                    "load {} \"{}\" on your pedal",
+                    slot_label_for(self.unit, n - 1),
+                    self.presets.get(n - 1).cloned().unwrap_or_default()
+                )
             }
-            _ => "load the preset you started on again".to_owned(),
+            _ => match &self.llm.preset.home {
+                Some(h) => format!("load {} \"{}\", the preset you started on, again", slot_label_for(self.unit, h.1.max(0) as usize), h.2),
+                None => "load the preset you started on again".to_owned(),
+            },
         };
         let mut choice = None;
         egui::Window::new("The assistant wants to switch presets")

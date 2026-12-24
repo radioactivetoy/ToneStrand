@@ -27,16 +27,66 @@ pub struct Ctx<'a> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
-    Place { path: i64, position: usize, model: i64, cab: Option<i64>, replacing: bool },
-    Clear { path: i64, position: usize },
-    Param { path: i64, position: usize, cab: bool, index: usize, to: f64 },
-    Enable { path: i64, position: usize, on: bool },
-    Swap { path: i64, a: usize, b: usize },
-    Footswitch { path: i64, position: usize, fs: Option<usize> },
-    SnapName { index: usize, name: String },
-    Tempo { bpm: f64 },
-    SnapOn { snapshot: usize, path: i64, position: usize, on: bool },
-    SnapParam { snapshot: usize, path: i64, position: usize, cab: bool, index: usize, to: f64 },
+    Place {
+        path: i64,
+        position: usize,
+        model: i64,
+        cab: Option<i64>,
+        replacing: bool,
+    },
+    Clear {
+        path: i64,
+        position: usize,
+    },
+    Param {
+        path: i64,
+        position: usize,
+        cab: bool,
+        index: usize,
+        to: f64,
+    },
+    Enable {
+        path: i64,
+        position: usize,
+        on: bool,
+    },
+    Swap {
+        path: i64,
+        a: usize,
+        b: usize,
+    },
+    Footswitch {
+        path: i64,
+        position: usize,
+        fs: Option<usize>,
+    },
+    SnapName {
+        index: usize,
+        name: String,
+    },
+    Tempo {
+        bpm: f64,
+    },
+    SnapOn {
+        snapshot: usize,
+        path: i64,
+        position: usize,
+        on: bool,
+    },
+    SnapParam {
+        snapshot: usize,
+        path: i64,
+        position: usize,
+        cab: bool,
+        index: usize,
+        to: f64,
+    },
+    /// An Input block's source (route number).
+    InputSource {
+        path: i64,
+        position: usize,
+        to: i64,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -172,6 +222,14 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
                 .map(|v| Change::Param { path: *path, position: *position, cab: *cab, index: *index, to: v })
                 .into_iter()
                 .collect())
+        }
+        Change::InputSource { path, position, to } => {
+            let old = preset.io_route(*path, *position).ok_or("that Input block has no source setting")?;
+            preset.set_io_route(*path, *position, *to);
+            if ctx.live {
+                cmds.push(Cmd::SetRoute { block: wire(*path, *position), input: true, value: *to });
+            }
+            Ok(vec![Change::InputSource { path: *path, position: *position, to: old }])
         }
         Change::Enable { path, position, on } => {
             let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
@@ -346,6 +404,72 @@ impl Builder<'_, '_> {
         self.ctx.cat.model_name(model)
     }
 
+    /// A path's Input block: its source by name and its noise gate (the same commands as the editor's Input panel).
+    fn input(&mut self, e: &super::protocol::InputEdit) -> Result<(), String> {
+        let path = e.path.saturating_sub(1) as i64;
+        let s = self
+            .sim
+            .slots()
+            .into_iter()
+            .find(|s| s.kind == Kind::Input && s.path == path)
+            .ok_or_else(|| format!("path {} has no Input block", e.path))?;
+        let fam = family_of_device(self.ctx.unit);
+        if let Some(want) = &e.source {
+            let names = crate::routes::route_names(fam, true, path > 0);
+            let lower = want.trim().to_lowercase();
+            let exact: Vec<_> = names.iter().filter(|(_, n)| n.to_lowercase() == lower).collect();
+            let near: Vec<_> = names.iter().filter(|(_, n)| n.to_lowercase().contains(&lower)).collect();
+            let (to, name) = match (exact.as_slice(), near.as_slice()) {
+                ([one], _) | ([], [one]) => (one.0, one.1),
+                _ => {
+                    let all: Vec<&str> = names.iter().map(|(_, n)| *n).collect();
+                    return Err(format!("'{want}' is not one source of this unit's Input block; its sources are: {}", all.join(", ")));
+                }
+            };
+            let old = self.sim.io_route(s.path, s.position);
+            let was = old.and_then(|v| crate::routes::route_name(fam, true, v)).map_or_else(|| "another source".to_owned(), str::to_owned);
+            if old != Some(to) {
+                self.push(
+                    Change::InputSource { path: s.path, position: s.position, to },
+                    format!("Input (path {}): source {was} → {name}", e.path),
+                )?;
+            }
+            if !crate::routes::carries_guitar(fam, name) {
+                self.plan.notes.push(format!(
+                    "With the Input source on {name} the guitar is silent: only what comes in on {name} is heard. Put it back to {} when the measurement is done.",
+                    if was == name { "the player's guitar input" } else { was.as_str() }
+                ));
+            }
+        }
+        // The gate: knob 0 on/off, 1 threshold (dB), 2 decay (seconds).
+        let mut gate = |index: usize, to: f64, what: String| -> Result<(), String> {
+            let old = s.values.get(index).ok_or("that Input block has no noise gate settings")?;
+            let same = match old {
+                Value::Bool(b) => (f64::from(u8::from(*b)) - to).abs() < 1e-9,
+                v => v.as_f64().is_some_and(|x| (x - to).abs() < 1e-6),
+            };
+            if same {
+                return Ok(());
+            }
+            self.push(
+                Change::Param { path: s.path, position: s.position, cab: false, index, to },
+                format!("Input (path {}): {what}", e.path),
+            )
+        };
+        if let Some(on) = e.noise_gate {
+            gate(0, f64::from(u8::from(on)), format!("noise gate {}", if on { "on" } else { "off" }))?;
+        }
+        if let Some(t) = e.threshold_db {
+            let t = t.clamp(-96.0, 0.0);
+            gate(1, t, format!("gate threshold {t:.0} dB"))?;
+        }
+        if let Some(d) = e.decay_ms {
+            let d = d.clamp(1.0, 1000.0);
+            gate(2, d / 1000.0, format!("gate decay {d:.0} ms"))?;
+        }
+        Ok(())
+    }
+
     /// One knob change, judged: the approval reason (if any) is recorded.
     fn set_knob(&mut self, s: &SlotView, model: i64, cab: bool, key: &str, to: f64, snapshot: Option<usize>) -> Result<(), String> {
         let (index, meta) = find_param(self.ctx.cat, model, key)?;
@@ -516,6 +640,7 @@ impl Builder<'_, '_> {
                 self.push(Change::Swap { path: a.path, a: a.position, b: b.position }, format!("Swap {} with {other}", self.label(m)))?;
             }
             Op::Footswitch { slot, fs } => self.footswitch(*slot, *fs)?,
+            Op::Input(e) => self.input(e)?,
             Op::Tempo { bpm } => {
                 let bpm = bpm.clamp(20.0, 250.0);
                 self.push(Change::Tempo { bpm }, format!("Tempo {bpm:.0} BPM"))?;
@@ -859,12 +984,27 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
             (k, _) => slots.push(json!({"slot": s.global, "path": s.path + 1, "kind": k.label()})),
         }
     }
+    let inputs: Vec<Json> = preset
+        .slots()
+        .iter()
+        .filter(|s| s.kind == Kind::Input)
+        .map(|s| {
+            let route = preset.io_route(s.path, s.position);
+            let name = route.and_then(|v| crate::routes::route_name(fam, true, v));
+            let gate = |i: usize| s.values.get(i);
+            json!({"path": s.path + 1, "source": name.map_or_else(|| route.map_or("unknown".to_owned(), |v| format!("Other ({v})")), str::to_owned),
+                "allowed_sources": crate::routes::route_names(fam, true, s.path > 0).iter().map(|(_, n)| *n).collect::<Vec<_>>(),
+                "guitar_audible": name.is_some_and(|n| crate::routes::carries_guitar(fam, n)),
+                "noise_gate": {"on": gate(0).map(|v| match v { Value::Bool(b) => *b, o => o.as_f64().is_some_and(|x| x != 0.0) }),
+                    "threshold_db": gate(1).and_then(Value::as_f64), "decay_ms": gate(2).and_then(Value::as_f64).map(|d| (d * 10000.0).round() / 10.0)}})
+        })
+        .collect();
     let paths: Vec<Json> = (0..fam.paths as i64).filter_map(|p| routing(preset, cat, p).map(|(_, j)| j)).collect();
     let snaps: Vec<Json> = preset.snapshot_names().iter().enumerate().map(|(i, n)| json!({"snapshot": i + 1, "name": n})).collect();
     let used = preset.slots().iter().filter(|s| s.kind == Kind::Block && s.model.is_some()).count();
     json!({
         "preset_name": name, "unit": unit_name, "editing_the_pedal_live": live,
-        "slots": slots, "signal_flow_per_path": paths, "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1, "controller_assignments": {"used": assign_used, "max": room_max, "note": "snapshot control, footswitch and expression assignments all count; a knob needs one to get its own value per snapshot"}, "tempo_bpm": preset.tempo(),
+        "slots": slots, "signal_flow_per_path": paths, "inputs": inputs, "inputs_note": "Each path's Input block. Change the source or the noise gate with set_input (or an edit_preset 'input' step). You do not need to change it for a test signal: listen_to_pedal how=test_signal switches the Input block itself on the HX Stomp and puts it back.", "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1, "controller_assignments": {"used": assign_used, "max": room_max, "note": "snapshot control, footswitch and expression assignments all count; a knob needs one to get its own value per snapshot"}, "tempo_bpm": preset.tempo(),
         "unit_limits": super::knowledge::unit_json(ctx.unit),
         "effects_used": used, "effects_max": fam.max_blocks, "footswitches": fam.fs_count,
         "dsp_percent_per_path_estimate": dsp.iter().map(|c| (c / DSP_BUDGET * 1000.0).round() / 10.0).collect::<Vec<f64>>(),
@@ -1172,6 +1312,50 @@ mod tests {
         q = q.with_snapshots_for_tests(3);
         let j = check(&q, &ctx(&c, false), &Checkup { heard: Some(ok), noise_rms_dbfs: Some(-80.0) });
         assert_eq!(j["nothing_found"], true, "{j}");
+    }
+
+    #[test]
+    fn the_input_block_is_read_by_name_and_set_by_name_with_the_guitar_silent_warning_and_one_undo() {
+        use super::super::protocol::InputEdit;
+        const REAL_STOMP: i64 = 2162694;
+        let c = cat();
+        let amp = c.number_of_symbol("TS_TestAmp").unwrap();
+        let p = DevicePreset::path_for_tests(vec![DevicePreset::input_slot_for_tests(1), block_slot(&c, amp, None, true, true)]);
+        let ctx_live = Ctx { cat: &c, unit: REAL_STOMP, live: true };
+        let j = preset_json(&p, &ctx_live, "Mine", true);
+        let input = &j["inputs"][0];
+        assert_eq!(input["source"], "Main L/R", "{j}");
+        assert_eq!(input["guitar_audible"], true);
+        assert!(input["allowed_sources"].as_array().unwrap().iter().any(|n| n == "USB 5/6"), "{input}");
+        assert_eq!(input["noise_gate"]["on"], false);
+        assert_eq!(input["noise_gate"]["threshold_db"], -48.0);
+        let edit = |source: Option<&str>, gate: Option<bool>, t: Option<f64>| {
+            Op::Input(InputEdit { path: 1, source: source.map(str::to_owned), noise_gate: gate, threshold_db: t, decay_ms: None })
+        };
+        let pl = plan("", &[edit(Some("usb 5/6"), Some(true), Some(-60.0))], &[], &p, &ctx_live).unwrap();
+        assert!(pl.lines.iter().any(|l| l.contains("Main L/R → USB 5/6")), "{:?}", pl.lines);
+        assert!(pl.notes.iter().any(|n| n.contains("silent")), "{:?}", pl.notes);
+        assert_eq!(pl.changes.len(), 3, "source, gate on, threshold");
+        let mut q = p.clone();
+        let (cmds, _) = apply(&pl, &mut q, &ctx_live).unwrap();
+        assert!(cmds.iter().any(|c| matches!(c, Cmd::SetRoute { input: true, value: 6, .. })), "the route command");
+        assert!(cmds.iter().any(|c| matches!(c, Cmd::SetParam { index: 1, .. })));
+        let j = preset_json(&q, &ctx_live, "Mine", true);
+        assert_eq!(j["inputs"][0]["source"], "USB 5/6");
+        assert_eq!(j["inputs"][0]["guitar_audible"], false);
+        assert_eq!(j["inputs"][0]["noise_gate"]["on"], true);
+        // One undo step puts it all back.
+        run(&pl.inverse, &mut q, &ctx_live).unwrap();
+        assert_eq!(q.io_route(0, 0), Some(1));
+        let j = preset_json(&q, &ctx_live, "Mine", true);
+        assert_eq!(j["inputs"][0]["noise_gate"]["on"], false);
+        // The same in a draft, with no pedal command; an unknown source is refused with the list; nothing to change is fine.
+        let ctx_draft = Ctx { cat: &c, unit: REAL_STOMP, live: false };
+        let pl = plan("", &[edit(Some("USB 5/6"), None, None)], &[], &p, &ctx_draft).unwrap();
+        assert!(apply(&pl, &mut p.clone(), &ctx_draft).unwrap().0.is_empty());
+        let e = plan("", &[edit(Some("Guitar"), None, None)], &[], &p, &ctx_draft).unwrap_err();
+        assert!(e.contains("USB 5/6") && e.contains("Main L/R"), "{e}");
+        assert!(plan("", &[edit(Some("main l/r"), None, None)], &[], &p, &ctx_draft).unwrap().changes.is_empty());
     }
 
     #[test]

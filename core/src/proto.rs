@@ -322,9 +322,62 @@ pub fn slot_label(index: usize) -> String {
     format!("{:02}{}", index / 3 + 1, ['A', 'B', 'C'][index % 3])
 }
 
+/// Presets per bank on a unit's front panel: the full Helix units (Floor, LT, Rack) have banks A to D (32 banks of 4 in a
+/// setlist of 128; Line 6 forum), the HX Stomp A to C (42 banks of 3). The HX Stomp XL and the HX Effects are assumed to
+/// follow the Stomp and the Helix respectively; that is not confirmed.
+pub fn bank_size(unit: i64) -> usize {
+    match unit {
+        2162689 | 2162692 | 2162690 | 2162693 => 4,
+        _ => 3,
+    }
+}
+
+/// The slot name as the unit shows it ("01A"), for a zero-based index in the setlist on show.
+pub fn slot_label_for(unit: i64, index: usize) -> String {
+    let n = bank_size(unit);
+    format!("{:02}{}", index / n + 1, (b'A' + (index % n) as u8) as char)
+}
+
+/// The zero-based index of a slot name on this unit ("01a" is 0), or `None` when it is not a slot of the unit
+/// (no such bank, or a letter the unit does not have). `count`: how many presets the list holds.
+pub fn slot_index_for(unit: i64, label: &str, count: usize) -> Option<usize> {
+    let t = label.trim().to_ascii_uppercase();
+    let (num, letter) = t.split_at(t.len().checked_sub(1)?);
+    if num.is_empty() || num.len() > 3 || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (bank, l) = (num.parse::<usize>().ok()?, *letter.as_bytes().first()?);
+    let n = bank_size(unit);
+    if bank == 0 || !(b'A'..b'A' + n as u8).contains(&l) {
+        return None;
+    }
+    let index = (bank - 1) * n + usize::from(l - b'A');
+    (index < count).then_some(index)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slot_names_follow_the_unit_and_refuse_what_it_does_not_have() {
+        assert_eq!(slot_label_for(2162694, 7), "03B");
+        assert_eq!(slot_label_for(2162689, 7), "02D");
+        assert_eq!(slot_index_for(2162694, "01b", 126), Some(1));
+        assert_eq!(slot_index_for(2162694, " 42C ", 126), Some(125));
+        assert_eq!(slot_index_for(2162694, "01D", 126), None, "a Stomp has no D");
+        assert_eq!(slot_index_for(2162689, "01D", 128), Some(3));
+        assert_eq!(slot_index_for(2162689, "32D", 128), Some(127));
+        for bad in ["", "A", "00A", "43A", "1", "01", "ABC", "01AA", "-1A"] {
+            assert_eq!(slot_index_for(2162694, bad, 126), None, "{bad}");
+        }
+        for i in 0..126 {
+            assert_eq!(slot_index_for(2162694, &slot_label_for(2162694, i), 126), Some(i));
+        }
+        for i in 0..128 {
+            assert_eq!(slot_index_for(2162692, &slot_label_for(2162692, i), 128), Some(i));
+        }
+    }
 
     #[test]
     fn opening_frame_round_trips() {

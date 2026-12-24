@@ -826,6 +826,15 @@ impl DevicePreset {
         DevicePreset::parse(&self.encode_checked().expect("a test document that can be sent")).unwrap()
     }
 
+    /// An Input slot as the pedal keeps it: source `route`, noise gate off, threshold -48 dB, decay 0.1 s.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn input_slot_for_tests(route: i64) -> Value {
+        let values = vec![Value::Bool(false), Value::F32(-48.0), Value::F32(0.1)];
+        let io = Value::map(vec![(2, Value::int(3)), (3, Value::int(3)), (4, Value::Array(values, crate::msgpack::AUTO))]);
+        Value::map(vec![(key::KIND, Value::int(0)), (key::BODY, Value::map(vec![(5, Value::int(route)), (key::IO_VALUES, io)]))])
+    }
+
     /// A test document with `n` snapshots and an empty controller table, so knobs can be put on snapshots.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]

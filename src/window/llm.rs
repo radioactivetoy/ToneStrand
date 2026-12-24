@@ -262,7 +262,7 @@ impl App {
                 }
                 Err(e) => Reply::err(e),
             }),
-            Call::SelectPreset { target } => self.llm_select_preset(*target, &reply),
+            Call::SelectPreset { target } => self.llm_select_preset(target.clone(), &reply),
             Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
             Call::Listen { test_signal, seconds } => self.llm_listen_ask(*test_signal, *seconds, &reply),
             Call::MatchReference { new_file } => self.llm_match_ask(*new_file, &reply),
@@ -1634,11 +1634,31 @@ mod tests {
     fn switching_presets_needs_the_pedal_and_asks_nothing_without_it() {
         use tonestrand_core::llmbridge::protocol::PresetTarget;
         let mut a = app_with_preset();
-        for t in [PresetTarget::List, PresetTarget::Slot(1), PresetTarget::Back] {
+        for t in [PresetTarget::List, PresetTarget::Slot(1), PresetTarget::Named("01B".into()), PresetTarget::Back] {
             let r = ask(&mut a, Call::SelectPreset { target: t });
             assert!(r.is_error && r.text.contains("connected pedal"), "{r:?}");
         }
         assert!(a.llm.preset_idle());
+    }
+
+    #[test]
+    fn a_preset_is_found_by_slot_name_or_exact_name_and_never_guessed() {
+        let mut a = app();
+        a.unit = 2162694; // HX Stomp: banks A to C
+        a.presets = ["Clean", "Lead", "Lead", "Lead Two", "Ambient", ""].iter().map(|s| s.to_string()).collect();
+        assert_eq!(a.llm_resolve_preset("01B").ok(), Some(2), "slot name");
+        assert_eq!(a.llm_resolve_preset(" 02a ").ok(), Some(4));
+        assert_eq!(a.llm_resolve_preset("ambient").ok(), Some(5), "one exact name");
+        for (text, want, slot) in [("Lead", "several presets have this name", "01C"), ("two", "no preset has exactly this name", "02A")] {
+            let r = a.llm_resolve_preset(text).expect_err("not picked");
+            assert!(r.is_error && r.text.contains(want) && r.text.contains(slot), "{text}: {r:?}");
+        }
+        let r = a.llm_resolve_preset("01D").expect_err("a Stomp has no D");
+        assert!(r.text.contains("not a slot of this unit"), "{r:?}");
+        assert!(a.llm_resolve_preset("07A").is_err(), "past the list");
+        assert!(a.llm_resolve_preset("").is_err());
+        a.unit = 2162689; // Helix: banks A to D
+        assert_eq!(a.llm_resolve_preset("01D").ok(), Some(4));
     }
 
     #[test]
