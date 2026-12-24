@@ -58,6 +58,8 @@ struct ListenAsk {
 #[derive(Default)]
 pub(super) struct Llm {
     listen_ask: Option<ListenAsk>,
+    /// A test sweep the player allowed, waiting for the pedal to say what its Input block is set to.
+    input_check: Option<ListenAsk>,
     pub(super) server: Option<Server>,
     pending: Vec<Pending>,
     batches: Vec<Batch>,
@@ -124,6 +126,9 @@ impl App {
                 i += 1;
             }
         }
+        if self.llm.input_check.as_ref().is_some_and(|a| now.duration_since(a.since) > Duration::from_secs(8)) {
+            self.llm_input_read(Err("the pedal did not answer in time".into()));
+        }
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was played or recorded."));
@@ -138,6 +143,9 @@ impl App {
     pub(super) fn llm_stop(&mut self) {
         for p in self.llm.pending.drain(..) {
             let _ = p.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was changed."));
+        }
+        if let Some(a) = self.llm.input_check.take() {
+            let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was played or recorded."));
         }
         if let Some(a) = self.llm.listen_ask.take() {
             let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was played or recorded."));
@@ -280,7 +288,7 @@ impl App {
         if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
         }
-        if self.llm.listen_ask.is_some() {
+        if self.llm.listen_ask.is_some() || self.llm.input_check.is_some() {
             return Some(Reply::err("a listening request is already waiting for the player"));
         }
         self.llm.listen_ask = Some(ListenAsk { test_signal, seconds, reply: reply.clone(), since: Instant::now() });
@@ -295,9 +303,40 @@ impl App {
                 a.reply.send(Reply::err("declined: the player chose not to let ToneStrand listen now. Nothing was played or recorded."));
             return;
         }
+        // A sweep only means something if it goes through the preset: first ask the pedal what its Input block listens to.
+        if a.test_signal && self.link.is_some() {
+            self.llm.input_check = Some(ListenAsk { since: Instant::now(), ..a });
+            self.send(Cmd::ReadInput);
+            return;
+        }
+        self.llm_listen_start(a, None);
+    }
+
+    /// The pedal's answer about its Input block: a sweep that could not reach the preset is not started.
+    pub(super) fn llm_input_read(&mut self, read: Result<Option<i64>, String>) {
+        let Some(a) = self.llm.input_check.take() else { return };
+        let check = tonestrand_core::ears::input::check(crate::snapshots::family_of_device(self.unit), read);
+        if let Some(why) = check.refusal() {
+            let _ = a.reply.send(Reply::err(why));
+            return;
+        }
+        let note = match check {
+            tonestrand_core::ears::input::InputCheck::Unknown(why) => Some(why),
+            _ => None,
+        };
+        self.llm_listen_start(a, note);
+    }
+
+    fn llm_listen_start(&mut self, a: ListenAsk, input_note: Option<String>) {
         let ctx = self.llm.ctx.clone();
         std::thread::spawn(move || {
-            let out = listen_now(a.test_signal, a.seconds);
+            let out = listen_now(a.test_signal, a.seconds).map(|mut v| {
+                if let Some(n) = input_note {
+                    v["input_block"] =
+                        format!("Not checked: {n}. The match check decided whether the sweep came through the preset.").into();
+                }
+                v
+            });
             let _ = a.reply.send(match out {
                 Ok(v) => Reply::ok(v.to_string()),
                 Err(e) => Reply::err(e),
@@ -1161,6 +1200,18 @@ mod tests {
             assert!(rx.try_recv().unwrap().is_error);
         }
         assert!(a.llm.listen_ask.is_none());
+    }
+
+    #[test]
+    fn a_sweep_is_refused_when_the_input_block_is_not_on_the_reamp_input() {
+        let mut a = app();
+        a.unit = 2162694; // HX Stomp
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm.input_check = Some(ListenAsk { test_signal: true, seconds: 6, reply: tx, since: Instant::now() });
+        a.llm_input_read(Ok(Some(1))); // Main L/R: the guitar input
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("Main L/R") && r.text.contains("USB 5/6") && r.text.contains("Nothing was played"), "{r:?}");
+        assert!(a.llm.input_check.is_none());
     }
 
     #[test]

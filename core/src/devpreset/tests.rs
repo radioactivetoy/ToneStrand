@@ -718,6 +718,14 @@ mod lane_output_tests {
     }
 
     #[test]
+    fn the_input_source_is_read_from_the_first_paths_input_block() {
+        let d = DevicePreset::paths_for_tests(vec![path(6, 1, 9, 0), path(1, 1, 9, 0)]);
+        assert_eq!(crate::ears::input::input_source(&d), Some(6));
+        let d = DevicePreset::paths_for_tests(vec![path(1, 1, 9, 0)]);
+        assert_eq!(crate::ears::input::input_source(&d), Some(1));
+    }
+
+    #[test]
     fn a_merge_at_or_before_the_output_merges() {
         // As every document seen: lane B's output at None, the merge before a place or the output (9).
         for attach in [7, 9] {

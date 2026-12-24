@@ -85,3 +85,12 @@ assistant is told in plain words; the window and its unsaved drafts are not touc
 catches panics, and its buffer logic is plain code in `core/src/ears/capture.rs`, tested including a second take and a late block
 (the first version emptied its channel list after the first take and the second take panicked inside the callback, which ended
 the whole program).
+
+## Input block check (read only)
+
+Before a test sweep the window asks the pedal for the loaded preset (`Cmd::ReadInput`) and reads the first path's Input block
+source (`ears::input`). If it is not the unit's re-amp input (USB 5/6 on a Stomp, USB 3/4 on a Helix) the sweep does not start
+and the assistant is told which source it has and which to set. If the source cannot be read, has a number the program has no
+name for, or the pedal does not answer in 8 s, the sweep runs and the answer says "not checked"; the match check still refuses
+a run that did not come through the preset. Nothing is written to the pedal. Switching the source from ToneStrand is not built:
+the code path (op 42, key 51, the editor's Source dropdown) has not been checked on a pedal.
