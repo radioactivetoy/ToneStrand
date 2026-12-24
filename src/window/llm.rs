@@ -1536,6 +1536,26 @@ mod tests {
     }
 
     #[test]
+    fn variations_without_a_preset_open_are_refused_and_make_nothing() {
+        let mut a = app();
+        let blocks = vec![BlockSpec { model: "Plate".into(), ..BlockSpec::default() }];
+        let before = a.docs.len();
+        let r = ask(
+            &mut a,
+            Call::CreateVariations {
+                name: "Lead".into(),
+                summary: String::new(),
+                variants: vec![("the amp".into(), blocks.clone(), vec![]), ("the drive".into(), blocks, vec![])],
+                tempo_bpm: None,
+                unit: None,
+                sources: vec![],
+            },
+        );
+        assert!(r.is_error, "{r:?}");
+        assert_eq!(a.docs.len(), before);
+    }
+
+    #[test]
     fn the_tone_guide_needs_no_pedal() {
         let mut a = app();
         assert!(ask(&mut a, Call::GetToneGuide { topic: Some("muddy".into()) }).text.contains("Muddy"));

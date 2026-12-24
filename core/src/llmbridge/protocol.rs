@@ -643,6 +643,23 @@ mod tests {
     }
 
     #[test]
+    fn variations_need_two_or_three_versions_that_each_say_what_differs() {
+        let v = |n: usize| (0..n).map(|_| json!({"what_differs": "the amp", "blocks": [{"model": "Plate"}]})).collect::<Vec<_>>();
+        for n in [0, 1, 4] {
+            assert!(parse_call("create_variations", &json!({"name": "Lead", "variations": v(n)})).is_err(), "{n}");
+        }
+        let Call::CreateVariations { name, variants, .. } =
+            parse_call("create_variations", &json!({"name": "A very long preset name", "variations": v(3)})).unwrap()
+        else {
+            panic!("not variations")
+        };
+        assert_eq!(variants.len(), 3);
+        assert!(name.chars().count() <= 14, "{name}");
+        let no_why = json!({"name": "Lead", "variations": [{"blocks": [{"model": "Plate"}]}, {"what_differs": "x", "blocks": [{"model": "Plate"}]}]});
+        assert!(parse_call("create_variations", &no_why).is_err());
+    }
+
+    #[test]
     fn every_listed_tool_is_known_to_the_parser() {
         let list = tool_schemas();
         let names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
