@@ -2,9 +2,11 @@
 //! `--ears-helper`): the pedal's multichannel driver is somebody else's code, and if it, or anything in the audio
 //! path, ever crashes, only the helper ends and the window (with its unsaved drafts) carries on.
 
-use std::io::Read;
+use std::io::{BufRead, BufReader};
+
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use tonestrand_core::ears::progress;
 
 /// Longest a listen may take before the helper is stopped (the longest recording is 15 s; two sweeps are about 14 s).
 const HELPER_LIMIT: Duration = Duration::from_secs(60);
@@ -21,16 +23,32 @@ pub fn listen_now(test_signal: bool, seconds: u32) -> Result<serde_json::Value, 
         cmd.creation_flags(0x0800_0000); // no console window
     }
     let mut child = cmd.spawn().map_err(|e| format!("could not start the listening helper: {e}"))?;
-    let mut out = child.stdout.take().ok_or("could not read the listening helper")?;
+    let out = child.stdout.take().ok_or("could not read the listening helper")?;
+    // The helper prints what it is doing as it goes ({"progress": ...}); those lines go on to the window.
     let reader = std::thread::spawn(move || {
         let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(u) = serde_json::from_str::<serde_json::Value>(&line).ok().and_then(|v| v.get("progress").cloned()) {
+                if let Ok(u) = serde_json::from_value(u) {
+                    progress::report(u);
+                }
+            }
+            s.push_str(&line);
+            s.push('\n');
+        }
         s
     });
     let t0 = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
+            // Cancelled by the player: the helper is stopped (it only holds the audio driver; nothing else).
+            Ok(None) if progress::cancelled() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(progress::CANCELLED.into());
+            }
             Ok(None) if t0.elapsed() > HELPER_LIMIT => {
                 let _ = child.kill();
                 let _ = child.wait();

@@ -36,6 +36,7 @@ pub(super) struct Allowance {
 impl App {
     pub(super) fn llm_start_sweep(&mut self, a: ListenAsk) {
         let (sm, actions) = Sweep::start(self.unit, crate::snapshots::family_of_device(self.unit));
+        self.llm_listening_for_sweep(a.seconds);
         self.llm.sweep = Some(SweepRun { sm, reply: a.reply, seconds: a.seconds, wave: Instant::now(), result: None });
         self.llm_sweep_do(actions);
     }
@@ -58,6 +59,8 @@ impl App {
                     run.wave = Instant::now();
                     let (tx, rx) = std::sync::mpsc::channel();
                     run.result = Some(rx);
+                    let _ = self.llm_listening_sink();
+                    let Some(run) = self.llm.sweep.as_mut() else { return };
                     let (ctx, seconds) = (self.llm.ctx.clone(), run.seconds);
                     std::thread::spawn(move || {
                         let _ = tx.send(super::llm::listen_now(true, seconds));
@@ -68,6 +71,7 @@ impl App {
                 }
                 Action::Reply(r) => {
                     if let Some(run) = self.llm.sweep.take() {
+                        self.llm_listening_done(r.as_ref().map(|_| ()).map_err(|e| e.clone()));
                         let _ = run.reply.send(match r {
                             Ok(v) => Reply::ok(v.to_string()),
                             Err(e) => Reply::err(e),
@@ -91,11 +95,19 @@ impl App {
             if let Some(r) = ended {
                 run.result = None;
                 run.wave = Instant::now();
+                let r = match r {
+                    Err(e) if e == tonestrand_core::ears::progress::CANCELLED => {
+                        Err("the player cancelled the test. Nothing was measured.".to_owned())
+                    }
+                    other => other,
+                };
                 actions = run.sm.on_listened(r);
             } else if lost && run.sm.input_is_changed() {
                 actions = run.sm.on_link_lost();
             } else if run.wave.elapsed() > if run.sm.running() { LISTEN_WAIT } else { PEDAL_WAIT } {
                 run.wave = Instant::now();
+                // The listening itself must stop too, so it does not go on after the answer.
+                tonestrand_core::ears::progress::request_cancel();
                 actions = run.sm.on_timeout();
             }
         }
@@ -110,6 +122,8 @@ impl App {
         let actions = run.sm.on_stopped();
         self.llm_sweep_do(actions);
         self.llm.sweep = None;
+        tonestrand_core::ears::progress::request_cancel();
+        self.llm.listening = None;
     }
 
     fn llm_preset_id(&self) -> Option<(i64, i64)> {
