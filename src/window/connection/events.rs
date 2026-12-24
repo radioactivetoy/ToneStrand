@@ -44,6 +44,7 @@ impl App {
                 self.setlist_asked = None;
                 self.presets = p;
             }
+            Event::InputRoute(r) => self.llm_input_read(r),
             Event::Current(sl, idx, name) => self.current = Some((sl, idx, name)),
             Event::Renamed(sl, idx, name) => self.on_renamed(sl, idx, name),
             Event::ParamChanged(block, cab, index, value) => self.on_param_changed(block, cab, index, value),
