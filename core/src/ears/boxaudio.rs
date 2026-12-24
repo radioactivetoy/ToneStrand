@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::session::{listen_played_pair, Pair, PairIo};
+use super::session::{listen_played_pair, listen_signal_pair, NoRoute, Pair, PairIo};
+use super::signal::{sweep, with_padding, MAX_LEVEL_DBFS};
 
 /// Frames asked for per piece (12 KB), the advice of the protocol.
 const PIECE_FRAMES: usize = 2048;
@@ -71,25 +72,45 @@ fn explain(status: u16, v: &Value) -> String {
     format!("the Box could not record: {why}")
 }
 
-/// Whether the Box's firmware can record, from `GET /api/relay` (`audio` missing means it cannot).
-pub fn can_record(http: &mut dyn BoxHttp) -> Result<bool, String> {
+/// What the Box's firmware can do, from `GET /api/relay` (`audio` missing means it cannot record at all).
+pub struct Capability {
+    /// The test signals it can play into the pedal ("sweep"); recording is always possible.
+    pub signals: Vec<String>,
+}
+
+pub fn capability(http: &mut dyn BoxHttp) -> Result<Option<Capability>, String> {
     let r = http.call("GET", "/api/relay")?;
     let v = json(&r);
-    Ok(v["audio"]["version"].as_u64() == Some(1))
+    if v["audio"]["version"].as_u64() != Some(1) {
+        return Ok(None);
+    }
+    let signals =
+        v["audio"]["signals"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    Ok(Some(Capability { signals }))
 }
+
+/// Ends a signal and a recording at once (the app calls it when the assistant is switched off).
+pub fn stop(http: &mut dyn BoxHttp) {
+    let _ = http.call("POST", "/api/audio/stop");
+}
+
+/// What the assistant is told when the Box's firmware cannot play the test signal.
+pub const NO_SIGNAL: &str = "the Box's firmware cannot play the test signal yet. Recording the player (how='played') works through the Box. For the test signal the pedal must be plugged into the computer by USB: ask the player to move the pedal's USB cable from the Box to the computer, connect ToneStrand by USB, and try again. Do not ask them to check drivers.";
 
 pub struct BoxRecorder<'a> {
     http: &'a mut dyn BoxHttp,
     /// Which stereo pair of the pedal's USB audio carries the dry guitar: "56" on a Stomp, "78" on a Helix.
     dry_pair: &'static str,
+    /// The test signals the firmware can play.
+    signals: Vec<String>,
     pause: Duration,
     /// What the Box said about the last clip (levels, lost audio), for the answer.
     pub quality: Option<Value>,
 }
 
 impl<'a> BoxRecorder<'a> {
-    pub fn new(http: &'a mut dyn BoxHttp, dry_pair: &'static str) -> BoxRecorder<'a> {
-        BoxRecorder { http, dry_pair, pause: Duration::from_millis(25), quality: None }
+    pub fn new(http: &'a mut dyn BoxHttp, dry_pair: &'static str, signals: Vec<String>) -> BoxRecorder<'a> {
+        BoxRecorder { http, dry_pair, signals, pause: Duration::from_millis(25), quality: None }
     }
 
     fn status(&mut self) -> Result<Value, String> {
@@ -139,8 +160,38 @@ impl PairIo for BoxRecorder<'_> {
     }
 
     fn record_pair(&mut self, seconds: f64) -> Result<Pair, String> {
+        self.record_clip(seconds, None)
+    }
+
+    fn play_and_record_pair(&mut self, signal: &[f32]) -> Result<Pair, String> {
+        if !self.signals.iter().any(|s| s == "sweep") {
+            return Err(NO_SIGNAL.into());
+        }
+        // The Box plays its own copy of the standard sweep (the formula is in the protocol), so only that is accepted:
+        // anything else could not be lined up with what was played.
+        let fs = 48_000;
+        let peak = signal.iter().fold(0f32, |m, v| m.max(v.abs())) as f64;
+        let level = (20.0 * peak.max(1e-9).log10() * 10.0).round() / 10.0;
+        if signal.len() != with_padding(&sweep(fs, MAX_LEVEL_DBFS), fs, 1.0).len() || level > MAX_LEVEL_DBFS + 0.05 {
+            return Err("the Box can play only the standard test sweep at or below its level limit".into());
+        }
+        let seconds = signal.len() as f64 / fs as f64 + 1.0;
+        let mut pair = self.record_clip(seconds, Some(level))?;
+        pair.dry = None;
+        pair.played_to = "the Box: pedal USB 5/6 (the re-amp input)".into();
+        Ok(pair)
+    }
+}
+
+impl BoxRecorder<'_> {
+    /// Records `seconds` (at most 10) and, when `signal_level` is given, plays the standard sweep at that level.
+    fn record_clip(&mut self, seconds: f64, signal_level: Option<f64>) -> Result<Pair, String> {
         let secs = seconds.ceil().clamp(1.0, 10.0) as u32;
-        let r = self.http.call("POST", &format!("/api/audio/record?seconds={secs}"))?;
+        let query = match signal_level {
+            Some(l) => format!("seconds={secs}&signal=sweep&level_db={l:.1}"),
+            None => format!("seconds={secs}"),
+        };
+        let r = self.http.call("POST", &format!("/api/audio/record?{query}"))?;
         let v = json(&r);
         if r.status != 200 || v["ok"] != true {
             return Err(explain(r.status, &v));
@@ -162,6 +213,17 @@ impl PairIo for BoxRecorder<'_> {
         let total = status["frames"].as_u64().unwrap_or(0) as usize;
         if total < 48_000 {
             return Err("the Box's recording was too short to measure".into());
+        }
+        if let Some(asked) = signal_level {
+            // The Box's own limit is the last line of defence; the app checks what really played.
+            let played = status["signal"]["level_db"].as_f64();
+            if status["signal"]["played"] != true || !played.is_some_and(|l| l <= MAX_LEVEL_DBFS + 0.05 && l <= asked + 0.5) {
+                let _ = self.http.call("POST", &format!("/api/audio/discard?id={id}"));
+                return Err(format!(
+                    "the Box did not play the test signal as asked (asked {asked:.1} dB, it reports {}). Nothing was measured.",
+                    played.map_or("no level".to_owned(), |l| format!("{l:.1} dB"))
+                ));
+            }
         }
         let missing = status["quality"]["missing_ms"].as_f64().unwrap_or(0.0);
         if missing > MAX_MISSING_MS {
@@ -189,14 +251,28 @@ impl PairIo for BoxRecorder<'_> {
             played_to: String::new(),
         })
     }
-
-    fn play_and_record_pair(&mut self, _signal: &[f32]) -> Result<Pair, String> {
-        Err("the test signal through the Box is not available yet: use the pedal on the computer's USB for that".into())
-    }
 }
 
 fn json_from(error: &Value) -> Value {
     serde_json::json!({"error": error})
+}
+
+/// The test sweep through the Box (two sweeps that must agree, as over USB). The Input block is not touched here: the app
+/// switches it over the editing connection. `Ok(None)`: the Box's firmware cannot record at all.
+pub fn listen_signal(http: &mut dyn BoxHttp, level_dbfs: Option<f64>, pause: Duration) -> Result<Option<Value>, String> {
+    let Some(cap) = capability(http)? else { return Ok(None) };
+    if !cap.signals.iter().any(|s| s == "sweep") {
+        return Err(NO_SIGNAL.into());
+    }
+    let mut rec = BoxRecorder::new(http, "56", cap.signals);
+    rec.pause = pause;
+    let heard = listen_signal_pair(&mut rec, &mut NoRoute, level_dbfs)?;
+    let mut out = heard.to_json();
+    out["path"] = "the ToneStrand Box (it played the sweep into the pedal and recorded the answer; the audio went over Wi-Fi)".into();
+    if let Some(q) = rec.quality.take() {
+        out["box_recording"] = q;
+    }
+    Ok(Some(out))
 }
 
 /// Records `seconds` of the player through the Box and measures it, like over USB. `Ok(None)`: the Box's firmware cannot record.
@@ -206,10 +282,8 @@ pub fn listen_played(http: &mut dyn BoxHttp, dry_pair: &'static str, seconds: f6
 
 /// The same with the pause between requests chosen (tests use none).
 pub fn listen_played_with(http: &mut dyn BoxHttp, dry_pair: &'static str, seconds: f64, pause: Duration) -> Result<Option<Value>, String> {
-    if !can_record(http)? {
-        return Ok(None);
-    }
-    let mut rec = BoxRecorder::new(http, dry_pair);
+    let Some(cap) = capability(http)? else { return Ok(None) };
+    let mut rec = BoxRecorder::new(http, dry_pair, cap.signals);
     rec.pause = pause;
     let heard = listen_played_pair(&mut rec, seconds)?;
     let mut out = heard.to_json();
@@ -239,6 +313,11 @@ mod tests {
         state_error: Option<&'static str>,
         status_401: bool,
         calls: Vec<String>,
+        /// What the firmware can play, what it says it played, and the wave it records back (set by a sweep request).
+        signals: Vec<&'static str>,
+        report_level: Option<f64>,
+        report_played: bool,
+        wave: Option<Vec<f32>>,
     }
 
     impl Fake {
@@ -254,11 +333,20 @@ mod tests {
                 state_error: None,
                 status_401: false,
                 calls: vec![],
+                signals: vec!["none", "sweep"],
+                report_level: None,
+                report_played: true,
+                wave: None,
             }
         }
         fn sample(&self, pair: &str, i: usize) -> (f32, f32) {
             let t = i as f64 / 48_000.0;
             let v: f64 = [110.0, 196.0, 247.0, 392.0].iter().map(|f| (2.0 * std::f64::consts::PI * f * t).sin() / (1.0 + f / 400.0)).sum();
+            if let Some(w) = &self.wave {
+                // The sweep as the pedal returns it: half as loud, 30 ms late.
+                let v = if pair == "12" { i.checked_sub(1440).and_then(|k| w.get(k)).map_or(0.0, |s| *s * 0.5) } else { 0.0 };
+                return (v, v);
+            }
             let g = if pair == "12" { 0.2 } else { 0.1 };
             ((g * v) as f32, (g * v) as f32 * 0.9)
         }
@@ -275,7 +363,7 @@ mod tests {
                 return reply(
                     200,
                     if self.audio {
-                        serde_json::json!({"audio": {"version": 1, "max_seconds": 10}})
+                        serde_json::json!({"audio": {"version": 1, "max_seconds": 10, "signals": self.signals}})
                     } else {
                         serde_json::json!({"relay_only": true})
                     },
@@ -284,6 +372,12 @@ mod tests {
             if path.starts_with("/api/audio/record") {
                 if let Some((st, code)) = self.record_error {
                     return reply(st, serde_json::json!({"ok": false, "error": code, "message": "text"}));
+                }
+                if let Some(level) = path.split("level_db=").nth(1).and_then(|l| l.split('&').next()).and_then(|l| l.parse::<f64>().ok()) {
+                    let level = level.min(-24.0);
+                    self.wave = Some(with_padding(&sweep(48_000, level), 48_000, 1.0));
+                    self.frames = 7 * 48_000;
+                    self.report_level.get_or_insert(level);
                 }
                 return reply(200, serde_json::json!({"ok": true, "id": 7, "seconds": 2}));
             }
@@ -301,7 +395,8 @@ mod tests {
                 return reply(
                     200,
                     serde_json::json!({"ok": true, "state": "ready", "id": 7, "seconds": 2, "frames": self.frames,
-                    "quality": {"missing_ms": self.missing_ms, "dropouts": 0, "editing_session_open": true}}),
+                    "quality": {"missing_ms": self.missing_ms, "dropouts": 0, "editing_session_open": true},
+                    "signal": {"kind": "sweep", "level_db": self.report_level, "played": self.report_played}}),
                 );
             }
             if path.starts_with("/api/audio/chunk") {
@@ -353,7 +448,7 @@ mod tests {
     fn samples_are_decoded_with_their_sign() {
         let mut f = Fake::new();
         f.frames = 48_000;
-        let mut rec = BoxRecorder::new(&mut f, "56");
+        let mut rec = BoxRecorder::new(&mut f, "56", vec![]);
         rec.pause = Duration::ZERO;
         let wet = rec.fetch(7, "12", 48_000).unwrap();
         assert!(wet.iter().any(|s| *s < -0.05) && wet.iter().any(|s| *s > 0.05));
@@ -402,10 +497,69 @@ mod tests {
         assert!(run(&mut f).unwrap_err().contains("pair again"));
     }
 
+    fn signal(f: &mut Fake) -> Result<Option<Value>, String> {
+        listen_signal(f, None, Duration::ZERO)
+    }
+
     #[test]
-    fn the_test_signal_through_the_box_says_it_is_not_there_yet() {
+    fn the_test_sweep_through_the_box_is_played_twice_aligned_and_measured_like_over_usb() {
         let mut f = Fake::new();
-        let mut rec = BoxRecorder::new(&mut f, "56");
-        assert!(rec.play_and_record_pair(&[0.0; 10]).unwrap_err().contains("not available yet"));
+        let v = signal(&mut f).unwrap().expect("the firmware can record");
+        assert_eq!(v["how"], "test_signal");
+        let delay = v["response"]["delay_ms"].as_f64().unwrap();
+        assert!((delay - 30.0).abs() < 1.0, "the 30 ms the fake adds: {delay}");
+        let change = v["response"]["level_change_db"].as_f64().unwrap();
+        assert!((change + 6.0).abs() < 0.6, "half as loud is 6 dB less: {change}");
+        assert!(v["played_to"].as_str().unwrap().contains("USB 5/6"));
+        assert!(v["path"].as_str().unwrap().contains("Box"));
+        let records: Vec<&String> = f.calls.iter().filter(|c| c.contains("/record")).collect();
+        assert_eq!(records.len(), 2, "two sweeps, two recordings");
+        assert!(
+            records[0].contains("signal=sweep") && records[0].contains("level_db=-34.0") && records[0].contains("seconds=7"),
+            "{records:?}"
+        );
+    }
+
+    #[test]
+    fn a_firmware_that_cannot_play_the_signal_says_to_use_usb() {
+        let mut f = Fake::new();
+        f.signals = vec!["none"];
+        let e = signal(&mut f).unwrap_err();
+        assert!(
+            e.contains("cannot play the test signal") && e.contains("USB cable") && e.contains("Do not ask them to check drivers"),
+            "{e}"
+        );
+        assert!(!f.calls.iter().any(|c| c.contains("/record")), "nothing was started");
+        let mut f = Fake::new();
+        f.audio = false;
+        assert_eq!(signal(&mut f).unwrap(), None);
+    }
+
+    #[test]
+    fn a_box_that_played_louder_than_asked_or_did_not_play_gets_no_figures() {
+        let mut f = Fake::new();
+        f.report_level = Some(-10.0);
+        let e = signal(&mut f).unwrap_err();
+        assert!(e.contains("did not play the test signal as asked") && e.contains("-10.0"), "{e}");
+        assert!(f.calls.last().unwrap().contains("/discard"));
+        let mut f = Fake::new();
+        f.report_played = false;
+        assert!(signal(&mut f).unwrap_err().contains("did not play"));
+    }
+
+    #[test]
+    fn only_the_standard_sweep_at_or_below_the_limit_is_sent_to_the_box() {
+        let mut f = Fake::new();
+        let mut rec = BoxRecorder::new(&mut f, "56", vec!["sweep".into()]);
+        assert!(rec.play_and_record_pair(&[0.1; 1000]).unwrap_err().contains("standard test sweep"));
+        let loud = with_padding(&sweep(48_000, 0.0), 48_000, 1.0).iter().map(|s| s * 100.0).collect::<Vec<f32>>();
+        assert!(rec.play_and_record_pair(&loud).unwrap_err().contains("standard test sweep"));
+    }
+
+    #[test]
+    fn stopping_asks_the_box_to_end_the_signal() {
+        let mut f = Fake::new();
+        stop(&mut f);
+        assert_eq!(f.calls, vec!["POST /api/audio/stop"]);
     }
 }

@@ -4,7 +4,7 @@
 
 ### Added
 
-- The assistant can listen through a ToneStrand Box whose firmware can record: the Box records a short riff of the pedal (the pedal stays connected to it) and ToneStrand fetches it in small pieces over Wi-Fi and measures it like over USB. The test signal through the Box comes later.
+- The assistant can listen through a ToneStrand Box whose firmware can record: the Box records a short riff of the pedal (the pedal stays connected to it) and ToneStrand fetches it in small pieces over Wi-Fi and measures it like over USB. The test signal works through the Box too (same approval, level limits and Input block switch); if the connection drops during a test, ToneStrand puts the Input block back as soon as the pedal can be reached again, and tells you if it could not.
 
 ### Fixed
 

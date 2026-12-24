@@ -144,8 +144,26 @@ The samples (24-bit, stereo) are mixed to mono and measured exactly as over USB,
 than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording`. The card says the Box
 records and that it sends the clip over Wi-Fi.
 
-A Box whose firmware cannot record, and the test signal (not available through the Box yet; the protocol reserves `signal`
-for it), answer in plain words that listening needs the pedal plugged into the computer by USB.
+### The test signal through the Box
+
+`listen_to_pedal how=test_signal` works through a Box whose capability lists the `sweep` signal. The same approval card
+(with "Allow for 5 minutes"), the same quiet level and -24 dBFS cap, the same two sweeps that must agree and the same Input
+block switch and put-back (the editing connection runs through the Box as before). Per sweep: `POST /api/audio/record?seconds=7&signal=sweep&level_db=-34.0`;
+the Box plays ToneStrand's exact sweep (1 s silence, 4 s log sweep 60 to 14000 Hz with 0.25 s fades, silence; formula in the
+protocol and in `core/src/ears/signal.rs`) into the pedal's USB 5/6 and records 1/2; ToneStrand fetches it and aligns it by
+cross-correlation. The status must report `signal.played` and a level at or under -24 dBFS and the level asked, else no figures.
+The Box also keeps its own -24 dBFS limit, mutes if it hears nothing from the app for 6 s, and ends the signal with the
+recording; `POST /api/audio/stop` ends it at once (sent when the assistant is switched off). It plays on USB 5/6 only, so a Helix
+(re-amp on 3/4) is not supported through the Box yet.
+
+**If the connection drops mid-test** (the Box's Wi-Fi, the USB cable): the assistant is told at once, with the source the
+Input block may still be on. ToneStrand keeps the original source and, when the pedal can be reached again, reads the Input
+block: if it still reads the re-amp input and the same preset is loaded, it sets the original back and reads it again, and says
+so in the activity log; if another preset was loaded (which already drops the edit buffer) or the source changed, it leaves it
+alone. After 10 minutes it gives up and tells the player which source to set by hand.
+
+A Box whose firmware cannot record, or cannot play the test signal, answers in plain words that the pedal has to be plugged into
+the computer by USB for that.
 
 **Untested**: everything against a real Box (the firmware is not built yet; the tests use a fake that follows the protocol),
 and whether the Wi-Fi stays up while the pieces are fetched (the Box thread saw a short drop after a large transfer).

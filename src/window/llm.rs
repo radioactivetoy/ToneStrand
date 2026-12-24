@@ -81,9 +81,15 @@ fn listen_via_box(host: String, token: String, paths: usize, seconds: u32) -> Re
     boxaudio::listen_played(&mut http, dry_pair, seconds as f64)?.ok_or_else(|| VIA_BOX.to_owned())
 }
 
-/// What the assistant is told when listening is asked for while the pedal is connected through the Box.
-const VIA_BOX_SIGNAL: &str = "cannot play the test signal now: the pedal is connected through the ToneStrand Box, and the test signal through the Box is not available yet. Recording the player (how='played') works through the Box if its firmware can record. For the test signal the pedal must be plugged into this computer by USB: ask the player to move the pedal's USB cable from the Box to the computer, connect ToneStrand by USB, and try again. Do not ask them to check drivers.";
+/// The test sweep through the Box (the Input block is switched by the window, over the same Box). A Box whose firmware
+/// cannot record gets the plain "needs USB" answer; one that cannot play the signal says so.
+pub(super) fn listen_signal_via_box(host: String, token: String) -> Result<serde_json::Value, String> {
+    use tonestrand_core::ears::boxaudio;
+    let mut http = boxaudio::UreqBox { host, token };
+    boxaudio::listen_signal(&mut http, None, std::time::Duration::from_millis(25))?.ok_or_else(|| VIA_BOX.to_owned())
+}
 
+/// What the assistant is told when listening is asked for while the pedal is connected through the Box.
 const VIA_BOX: &str = "cannot listen now: the pedal is connected through the ToneStrand Box, which carries only editing, not sound. Listening needs the pedal plugged into this computer by USB. Ask the player to move the pedal's USB cable from the Box to the computer, connect ToneStrand to the pedal by USB, and try again. Do not ask them to check drivers.";
 
 #[derive(Default)]
@@ -104,6 +110,8 @@ pub(super) struct Llm {
     pub(super) reference: Option<tonestrand_core::ears::tonematch::Reference>,
     /// The test sweep that is under way (the Input block is read, switched, listened through and put back).
     pub(super) sweep: Option<super::llm_sweep::SweepRun>,
+    /// An Input block that could not be put back because the pedal was out of reach; done when it is back.
+    pub(super) restore_later: Option<super::llm_sweep::PendingRestore>,
     /// "Allow for 5 minutes": test signals need no click until then.
     pub(super) allow: Option<super::llm_sweep::Allowance>,
     pub(super) server: Option<Server>,
@@ -218,6 +226,7 @@ impl App {
         self.llm_snapshot_confirm(now);
         self.llm_preset_poll(now);
         self.llm_sweep_poll();
+        self.llm_restore_poll();
         self.llm_match_poll();
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
@@ -516,9 +525,6 @@ impl App {
         if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
         }
-        if self.llm_via_box() && test_signal {
-            return Some(Reply::err(VIA_BOX_SIGNAL));
-        }
         if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() {
             return Some(Reply::err("a listening request is already waiting for the player"));
         }
@@ -530,6 +536,16 @@ impl App {
         }
         self.llm.listen_ask = Some(ask);
         None
+    }
+
+    /// The Box the pedal is connected through (address, pairing token, the unit's number of paths), if it is.
+    pub(super) fn llm_box_target(&self) -> Option<(String, String, usize)> {
+        match (&self.last_target, self.llm_via_box()) {
+            (Some(Target::Box { host, token, .. }), true) => {
+                Some((host.clone(), token.clone(), crate::snapshots::family_of_device(self.unit).paths))
+            }
+            _ => None,
+        }
     }
 
     /// Whether the connected pedal is reached through a ToneStrand Box (which carries only editing, no audio, for now).
@@ -560,12 +576,7 @@ impl App {
         }
         let ctx = self.llm.ctx.clone();
         let heard = self.llm.heard.clone();
-        let via_box = match (&self.last_target, self.llm_via_box()) {
-            (Some(Target::Box { host, token, .. }), true) => {
-                Some((host.clone(), token.clone(), crate::snapshots::family_of_device(self.unit).paths))
-            }
-            _ => None,
-        };
+        let via_box = self.llm_box_target();
         std::thread::spawn(move || {
             let out = match via_box {
                 Some((host, token, paths)) => listen_via_box(host, token, paths, a.seconds),
@@ -1087,8 +1098,8 @@ impl App {
             let mut choice = None;
             let signal = a.test_signal;
             let switches = tonestrand_core::ears::input::can_switch(self.unit) && self.link.is_some();
-            let mut five = false;
             let via_box = self.llm_via_box();
+            let mut five = false;
             egui::Window::new("The assistant wants to listen to your pedal")
                 .collapsible(false)
                 .resizable(false)
@@ -1098,6 +1109,9 @@ impl App {
                     if signal {
                         ui.label("ToneStrand will play a quiet test sweep through your pedal twice (about 14 seconds in all) and measure what comes back. It gives no figures unless both sweeps come back clearly and agree.");
                         ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped. Turn the volume down first if you like.").color(orange()));
+                        if via_box {
+                            ui.label(RichText::new("The sweep is played by your ToneStrand Box into the pedal's USB 5/6 and recorded there, then sent over Wi-Fi. Nothing comes out of the Box itself; the sound goes where your pedal's outputs go.").color(muted()));
+                        }
                         if switches {
                             ui.label(RichText::new("ToneStrand switches the preset's Input block to USB 5/6 for the test and puts it back afterwards, so your guitar is silent meanwhile. The preset is not saved.").color(orange()));
                         } else {
@@ -1627,19 +1641,18 @@ mod tests {
     }
 
     #[test]
-    fn the_test_signal_through_a_box_says_to_use_usb_and_played_listening_asks_first() {
+    fn through_a_box_both_kinds_of_listening_wait_for_the_click() {
         let mut a = app();
         a.settings.llm.listen = true;
         a.link = Some(Link::for_tests().0);
         a.last_target = Some(Target::Box { host: "box.invalid".into(), token: "t".into(), label: "Box".into() });
-        let (tx, _rx) = std::sync::mpsc::channel();
-        let r = a.llm_listen_ask(true, 5, &tx).unwrap();
-        assert!(r.is_error);
         if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
-            assert!(r.text.contains("Box") && r.text.contains("USB cable") && r.text.contains("Do not ask them to check drivers"), "{r:?}");
-            // Recording the player through the Box waits for the click like any listening.
-            assert!(a.llm_listen_ask(false, 5, &tx).is_none());
+            let (tx, _rx) = std::sync::mpsc::channel();
+            assert!(a.llm_listen_ask(true, 5, &tx).is_none());
             assert!(a.llm.listen_ask.is_some());
+            a.llm_listen_decide_with(false, false);
+            assert!(a.llm_listen_ask(false, 5, &tx).is_none());
+            assert!(a.llm_box_target().is_some());
         }
     }
 
@@ -1755,6 +1768,36 @@ mod tests {
         assert!(a.llm_resolve_preset("").is_err());
         a.unit = 2162689; // Helix: banks A to D
         assert_eq!(a.llm_resolve_preset("01D").ok(), Some(4));
+    }
+
+    #[test]
+    fn an_input_block_left_on_usb_is_put_back_when_the_pedal_is_reachable_again() {
+        use super::super::llm_sweep::PendingRestore;
+        let mut a = app();
+        a.unit = 2162694;
+        let (link, cmds) = Link::for_tests();
+        let sent = |cmds: &std::sync::mpsc::Receiver<Cmd>| {
+            cmds.try_iter()
+                .map(|c| matches!(c, Cmd::ReadInput) as u8 + 2 * matches!(c, Cmd::SetRoute { value: 1, .. }) as u8)
+                .collect::<Vec<_>>()
+        };
+        a.llm.restore_later = Some(PendingRestore::new(0, 1, None));
+        a.llm_restore_poll(); // no connection yet: nothing is sent
+        assert!(sent(&cmds).is_empty());
+        a.link = Some(link);
+        a.llm_restore_poll(); // connected: asks what the Input block is
+        assert_eq!(sent(&cmds), vec![1]);
+        a.llm_input_read(Ok(Some((0, 6)))); // still on USB 5/6: set it back and read again
+        assert_eq!(sent(&cmds), vec![2, 1]);
+        a.llm_input_read(Ok(Some((0, 1)))); // confirmed
+        assert!(a.llm.restore_later.is_none());
+        assert!(a.log.iter().any(|(_, m)| m.contains("is back on Main L/R")));
+        // Not on the test input any more: left alone, nothing is written.
+        a.llm.restore_later = Some(PendingRestore::new(0, 1, None));
+        a.llm_restore_poll();
+        sent(&cmds);
+        a.llm_input_read(Ok(Some((0, 1))));
+        assert!(a.llm.restore_later.is_none() && sent(&cmds).is_empty());
     }
 
     #[test]

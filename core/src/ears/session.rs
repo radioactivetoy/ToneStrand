@@ -55,6 +55,18 @@ pub struct Pair {
     pub played_to: String,
 }
 
+/// An Input block the player (or the app's own switch, which lives elsewhere) looks after: nothing is switched here.
+pub struct NoRoute;
+
+impl InputRoute for NoRoute {
+    fn to_usb(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn restore(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// A sound card that can record the processed and the dry guitar at once (the pedal's own multichannel driver).
 pub trait PairIo {
     fn sample_rate(&self) -> u32;
