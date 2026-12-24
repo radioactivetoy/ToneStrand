@@ -72,7 +72,18 @@ struct SnapWait {
     since: Instant,
 }
 
+/// Records the player through the Box (the pedal stays connected to it) and measures it. A Box whose firmware cannot record
+/// gets the plain "needs USB" answer.
+fn listen_via_box(host: String, token: String, paths: usize, seconds: u32) -> Result<serde_json::Value, String> {
+    use tonestrand_core::ears::boxaudio;
+    let dry_pair = if paths == 1 { "56" } else { "78" };
+    let mut http = boxaudio::UreqBox { host, token };
+    boxaudio::listen_played(&mut http, dry_pair, seconds as f64)?.ok_or_else(|| VIA_BOX.to_owned())
+}
+
 /// What the assistant is told when listening is asked for while the pedal is connected through the Box.
+const VIA_BOX_SIGNAL: &str = "cannot play the test signal now: the pedal is connected through the ToneStrand Box, and the test signal through the Box is not available yet. Recording the player (how='played') works through the Box if its firmware can record. For the test signal the pedal must be plugged into this computer by USB: ask the player to move the pedal's USB cable from the Box to the computer, connect ToneStrand by USB, and try again. Do not ask them to check drivers.";
+
 const VIA_BOX: &str = "cannot listen now: the pedal is connected through the ToneStrand Box, which carries only editing, not sound. Listening needs the pedal plugged into this computer by USB. Ask the player to move the pedal's USB cable from the Box to the computer, connect ToneStrand to the pedal by USB, and try again. Do not ask them to check drivers.";
 
 #[derive(Default)]
@@ -505,8 +516,8 @@ impl App {
         if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
         }
-        if self.llm_via_box() {
-            return Some(Reply::err(VIA_BOX));
+        if self.llm_via_box() && test_signal {
+            return Some(Reply::err(VIA_BOX_SIGNAL));
         }
         if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() {
             return Some(Reply::err("a listening request is already waiting for the player"));
@@ -549,8 +560,17 @@ impl App {
         }
         let ctx = self.llm.ctx.clone();
         let heard = self.llm.heard.clone();
+        let via_box = match (&self.last_target, self.llm_via_box()) {
+            (Some(Target::Box { host, token, .. }), true) => {
+                Some((host.clone(), token.clone(), crate::snapshots::family_of_device(self.unit).paths))
+            }
+            _ => None,
+        };
         std::thread::spawn(move || {
-            let out = listen_now(a.test_signal, a.seconds);
+            let out = match via_box {
+                Some((host, token, paths)) => listen_via_box(host, token, paths, a.seconds),
+                None => listen_now(a.test_signal, a.seconds),
+            };
             if let (false, Ok(v)) = (a.test_signal, &out) {
                 super::llm_match::remember_heard(&heard, v);
             }
@@ -1068,6 +1088,7 @@ impl App {
             let signal = a.test_signal;
             let switches = tonestrand_core::ears::input::can_switch(self.unit) && self.link.is_some();
             let mut five = false;
+            let via_box = self.llm_via_box();
             egui::Window::new("The assistant wants to listen to your pedal")
                 .collapsible(false)
                 .resizable(false)
@@ -1083,7 +1104,11 @@ impl App {
                             ui.label(RichText::new("Set the preset's Input block to USB 5/6 first (USB 3/4 on a Helix), or nothing goes through the preset; ToneStrand does not change it on this unit. On Windows this uses the pedal's multichannel driver.").color(muted()));
                         }
                     } else {
-                        ui.label(format!("ToneStrand will record {} seconds from your pedal while you play, and measure it.", a.seconds));
+                        if via_box {
+                            ui.label(format!("ToneStrand will ask your ToneStrand Box to record {} seconds (at most 10) from your pedal while you play, fetch it over Wi-Fi, and measure it.", a.seconds));
+                        } else {
+                            ui.label(format!("ToneStrand will record {} seconds from your pedal while you play, and measure it.", a.seconds));
+                        }
                     }
                     ui.label(RichText::new("The assistant gets numbers (loudness and frequency curve), never the recording. Nothing is saved.").color(muted()));
                     ui.add_space(6.0);
@@ -1602,30 +1627,19 @@ mod tests {
     }
 
     #[test]
-    fn listening_through_a_box_says_to_use_usb_not_to_check_drivers() {
+    fn the_test_signal_through_a_box_says_to_use_usb_and_played_listening_asks_first() {
         let mut a = app();
         a.settings.llm.listen = true;
         a.link = Some(Link::for_tests().0);
         a.last_target = Some(Target::Box { host: "box.invalid".into(), token: "t".into(), label: "Box".into() });
-        for test_signal in [false, true] {
-            let (tx, _rx) = std::sync::mpsc::channel();
-            let r = a.llm_listen_ask(test_signal, 5, &tx);
-            // Without an audio build the earlier message about the build comes first; with one, this one.
-            let r = r.unwrap();
-            assert!(r.is_error);
-            if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
-                assert!(
-                    r.text.contains("Box") && r.text.contains("USB cable") && r.text.contains("Do not ask them to check drivers"),
-                    "{r:?}"
-                );
-            }
-        }
-        assert!(a.llm.listen_ask.is_none());
-        // Connected by USB the card is shown as before.
-        a.last_target = Some(Target::Usb { pid: 0x4246 });
         let (tx, _rx) = std::sync::mpsc::channel();
+        let r = a.llm_listen_ask(true, 5, &tx).unwrap();
+        assert!(r.is_error);
         if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
+            assert!(r.text.contains("Box") && r.text.contains("USB cable") && r.text.contains("Do not ask them to check drivers"), "{r:?}");
+            // Recording the player through the Box waits for the click like any listening.
             assert!(a.llm_listen_ask(false, 5, &tx).is_none());
+            assert!(a.llm.listen_ask.is_some());
         }
     }
 

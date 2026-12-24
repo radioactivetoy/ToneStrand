@@ -132,3 +132,20 @@ reverb and delay, stereo width, and whether the two players played similar notes
 **Untested**: the file dialog and decoding with real MP3/FLAC/M4A files (tests use generated WAV files and signals), the
 thresholds on real recordings (they come from generated signals and typical guitar spectra, not measured data), and how an
 assistant uses the answer.
+
+## Through the ToneStrand Box
+
+When the pedal is connected through a Box (the app's link is a Box), `listen_to_pedal how=played` asks the Box to record
+instead of the computer's sound card. Protocol: `firmware/docs/audio-capture-protocol.md` in the tonestrand-box repository
+(version 1, draft). `core/src/ears/boxaudio.rs`: `GET /api/relay` says whether the firmware can record (`audio` present);
+`POST /api/audio/record?seconds=N` (at most 10), poll `/api/audio/status` until `ready`, fetch pair 1/2 (processed) and the dry
+pair (5/6 on a Stomp, 7/8 on a Helix) in 2048-frame pieces (each piece repeated up to 3 times), then `POST /api/audio/discard`.
+The samples (24-bit, stereo) are mixed to mono and measured exactly as over USB, including the dry comparison. A clip with more
+than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording`. The card says the Box
+records and that it sends the clip over Wi-Fi.
+
+A Box whose firmware cannot record, and the test signal (not available through the Box yet; the protocol reserves `signal`
+for it), answer in plain words that listening needs the pedal plugged into the computer by USB.
+
+**Untested**: everything against a real Box (the firmware is not built yet; the tests use a fake that follows the protocol),
+and whether the Wi-Fi stays up while the pieces are fetched (the Box thread saw a short drop after a large transfer).

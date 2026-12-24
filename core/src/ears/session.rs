@@ -43,6 +43,7 @@ impl Drop for Restore<'_> {
 }
 
 /// Several channels recorded together: what came out of the pedal (processed) and, when there is one, the dry guitar.
+#[derive(Debug)]
 pub struct Pair {
     pub wet: Vec<f32>,
     pub dry: Option<Vec<f32>>,
