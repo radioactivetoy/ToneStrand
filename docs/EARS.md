@@ -104,3 +104,31 @@ The approval card says the guitar is silent during the test. "Allow for 5 minute
 (same fixed quiet level, with the same switch and put-back each time) go without a click; the strip shows the time left and a
 "Stop allowing" button, and it ends by itself when the time is up, the pedal disconnects, another preset is loaded or the
 assistant is switched off. Saving, preset edits and recording the player's playing keep their own rules.
+
+## Tone match (a recording to sound like)
+
+Tool `match_reference`. The player first plays through the pedal (`listen_to_pedal how=played`); ToneStrand keeps that
+measurement's frequency curve in memory. The assistant then calls `match_reference`, which opens a card; the **player picks the
+audio file** (WAV, FLAC, MP3, OGG, M4A) in a normal file dialog. The assistant never chooses, sees or names a file, and gets no
+audio, file name or folder: only numbers. The file is read in `src/refaudio.rs` (symphonia, pure Rust), mixed to mono, and
+measured like the pedal (`ears::tonematch`). Only the numbers are kept for the session, so after the assistant changes the
+preset and the player plays again, a repeat call needs no new file (`new_file=true` asks for another one).
+
+How the notes played are kept from misleading the match:
+- Quiet stretches (more than 40 dB under the loudest 100 ms) are left out, and at most 120 s are measured.
+- The overall level is left out: both curves are lined up on their average over 200 Hz to 4 kHz.
+- Only **broad** differences are reported as tone: 3 dB or more (after a 1-2-1 smoothing) over two or more neighbouring
+  third-octave bands. A single band 5 dB or more out, with quiet neighbours, is listed as "probably the notes".
+- Bands more than 45 dB under the loudest in either curve are ignored.
+- Short takes (reference under 8 s of playing, or the pedal under 4 s) carry a warning that the curve follows the notes.
+
+A **full mix** is detected by its spectrum only: a lot of energy below 60 Hz (over -22 dB against 200 Hz to 1.5 kHz) or above
+10 kHz (over -32 dB). Then the answer says it may be a full mix or a guitar without a speaker simulation and that the result is a
+rough hint. A guitar alone with a very bright or bassy sound can be flagged too.
+
+What it cannot match, and the answer says so: the character of the distortion, how the amp reacts to picking, dynamics,
+reverb and delay, stereo width, and whether the two players played similar notes.
+
+**Untested**: the file dialog and decoding with real MP3/FLAC/M4A files (tests use generated WAV files and signals), the
+thresholds on real recordings (they come from generated signals and typical guitar spectra, not measured data), and how an
+assistant uses the answer.

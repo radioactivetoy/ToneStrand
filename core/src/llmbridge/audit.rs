@@ -18,6 +18,7 @@ pub fn summarize(call: &Call) -> String {
         Call::Listen { test_signal, seconds } => {
             format!("listen_to_pedal {} {seconds}s", if *test_signal { "test_signal" } else { "played" })
         }
+        Call::MatchReference { new_file } => format!("match_reference{}", if *new_file { " new_file" } else { "" }),
         Call::SearchCaptures { query, .. } => format!("search_captures \"{}\"", short(query)),
         Call::SuggestCapture { title } => format!("suggest_capture \"{}\"", short(title)),
         Call::ListSavedPresets => "list_saved_presets".into(),
