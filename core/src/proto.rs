@@ -317,9 +317,63 @@ impl StreamReader {
     }
 }
 
-/// Front-panel label for a zero-based preset index: 0 is 01A, 7 is 03B.
+/// The HX Stomp's unit id: the only unit with three presets per bank (A to C, 42 banks, 126 presets).
+const HX_STOMP: i64 = 2162694;
+
+static BANK_SIZE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(3);
+
+/// Presets per bank on a unit's front panel. Only the HX Stomp has three; the HX Stomp XL, the HX Effects and the Helix
+/// units have 32 banks of four (A to D, 128 presets), as their Line 6 user guides say.
+pub fn bank_size(unit: i64) -> usize {
+    if unit == HX_STOMP {
+        3
+    } else {
+        4
+    }
+}
+
+/// Presets on a unit: 126 on the HX Stomp, 128 on every other one.
+pub fn preset_count(unit: i64) -> usize {
+    if unit == HX_STOMP {
+        126
+    } else {
+        128
+    }
+}
+
+/// Tell the slot labels which pedal the editor is made for (same pattern as the NAM unit), so 01D exists on a Helix and 01C does not.
+pub fn set_unit(unit: i64) {
+    BANK_SIZE.store(bank_size(unit), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Presets per bank of the unit set with `set_unit` (three until one is set).
+pub fn current_bank_size() -> usize {
+    BANK_SIZE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Front-panel label for a zero-based preset index on the set unit: 0 is 01A, and 7 is 03B on an HX Stomp or 02D on the others.
 pub fn slot_label(index: usize) -> String {
-    format!("{:02}{}", index / 3 + 1, ['A', 'B', 'C'][index % 3])
+    label_for(current_bank_size(), index)
+}
+
+/// A slot label such as "42B" (any case) back to its zero-based index on the set unit; None when the unit has no such slot.
+pub fn parse_slot(label: &str) -> Option<usize> {
+    parse_for(current_bank_size(), label)
+}
+
+fn label_for(size: usize, index: usize) -> String {
+    format!("{:02}{}", index / size + 1, ['A', 'B', 'C', 'D'][index % size])
+}
+
+fn parse_for(size: usize, label: &str) -> Option<usize> {
+    let label = label.trim();
+    let b = label.as_bytes();
+    if b.len() != 3 || !b[0].is_ascii_digit() || !b[1].is_ascii_digit() {
+        return None;
+    }
+    let n: usize = label[..2].parse().ok()?;
+    let letter = b[2].to_ascii_uppercase().checked_sub(b'A')? as usize;
+    (n >= 1 && letter < size).then(|| (n - 1) * size + letter)
 }
 
 /// Presets per bank on a unit's front panel. Only the HX Stomp has three (A to C: 42 banks, 126 presets). The HX Stomp XL
@@ -398,5 +452,20 @@ mod tests {
         assert_eq!(slot_label(0), "01A");
         assert_eq!(slot_label(7), "03B");
         assert_eq!(slot_label(125), "42C");
+        assert_eq!(parse_for(3, "42b"), Some(124));
+        assert_eq!(parse_for(3, "01D"), None, "an HX Stomp has no D presets");
+        // The tests never set the unit: it is shared by every test in the process.
+        assert_eq!(bank_size(2162689), 4);
+        assert_eq!(bank_size(2162699), 4, "the HX Stomp XL has four per bank");
+        assert_eq!(bank_size(2162693), 4, "so has the HX Effects");
+        assert_eq!(bank_size(2162694), 3);
+        assert_eq!(label_for(4, 7), "02D");
+        assert_eq!(label_for(4, 127), "32D");
+        assert_eq!(parse_for(4, "01D"), Some(3));
+        assert_eq!(parse_for(4, "01E"), None);
+        for i in 0..preset_count(2162689) {
+            assert_eq!(parse_for(4, &label_for(4, i)), Some(i));
+        }
+        assert_eq!(preset_count(2162694), 126);
     }
 }
