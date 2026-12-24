@@ -55,6 +55,7 @@ impl App {
         }
         crate::nam::set_enabled(app.settings.nam_lite || std::env::var("TONESTRAND_NAM").is_ok_and(|v| v == "1"));
         crate::nam::set_unit(app.unit);
+        crate::proto::set_unit(app.unit);
         // The box by its .local name, in case the network search misses it.
         boxes::lookup_local_names(tx_local);
 
