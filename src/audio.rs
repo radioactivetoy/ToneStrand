@@ -25,6 +25,8 @@ pub struct PedalAudio {
     output: Option<Device>,
     rate: u32,
     pub name: String,
+    /// What a listening was recorded from, in words, for the assistant.
+    pub description: String,
 }
 
 fn is_pedal(d: &Device) -> Option<String> {
@@ -44,9 +46,13 @@ pub fn find() -> Result<PedalAudio, String> {
             if seen.is_empty() { "none".to_owned() } else { seen.join(", ") }
         ));
     };
-    let rate = input.default_input_config().map_err(|e| format!("the pedal's audio input: {e}"))?.sample_rate().0;
+    let cfg = input.default_input_config().map_err(|e| format!("the pedal's audio input: {e}"))?;
+    let rate = cfg.sample_rate().0;
+    let channels = cfg.channels();
+    let used = if channels >= 2 { "channels 1 and 2 averaged" } else { "its only channel" };
+    let description = format!("{name} through Windows' or the system's normal audio, {channels} channel(s) offered, {used}; which of the pedal's signals that is, is not certain");
     let output = host.output_devices().ok().and_then(|mut o| o.find(|d| is_pedal(d).is_some()));
-    Ok(PedalAudio { input, output, rate, name })
+    Ok(PedalAudio { input, output, rate, name, description })
 }
 
 /// Runs `build` for the stream's sample type.

@@ -64,7 +64,7 @@ pub enum Heard {
     /// The test signal: what the preset did to it, and what came back.
     Signal { response: ResponseReport, heard: EarsReport },
     /// You playing, recorded processed and dry together: what the preset did to your own playing.
-    PlayedDry { response: ResponseReport, heard: EarsReport, wet_from: String, dry_from: String },
+    PlayedDry { response: ResponseReport, heard: EarsReport, loudness_vs_dry_lu: Option<f64>, wet_from: String, dry_from: String },
 }
 
 impl Heard {
@@ -73,10 +73,12 @@ impl Heard {
         use serde_json::json;
         match self {
             Heard::Played(r) => json!({"how": "played", "heard": r,
-                "next": "These are measurements of what the player played. LUFS compares between calls; the curve is relative to its loudest band. Say what you see and what you would change; the player judges how it sounds."}),
-            Heard::PlayedDry { response, heard, wet_from, dry_from } => json!({"how": "played", "heard": heard,
+                "caution": "No dry-guitar channel was recorded, so this loudness includes how hard the player played: separately played takes can differ by a few dB from the playing alone. Treat differences under about 3 dB as unreliable, and say so.",
+                "next": "These are measurements of what the player played, from one processed channel. The curve is relative to its loudest band. Say what it was recorded from and what you see; the player judges how it sounds."}),
+            Heard::PlayedDry { response, heard, loudness_vs_dry_lu, wet_from, dry_from } => json!({"how": "played", "heard": heard,
+                "loudness_vs_dry_lu": loudness_vs_dry_lu,
                 "response_to_the_players_own_playing": response, "recorded_from": {"processed": wet_from, "dry_guitar": dry_from},
-                "next": "'response_to_the_players_own_playing' is what the preset did to the dry guitar the player just played (gain per third-octave band, level change). Bands where the playing had no energy are left out, so it is not a full curve. 'heard' is the processed sound's loudness and curve. If 'recorded_from' names look wrong, tell the player. Change one thing, measure again."}),
+                "next": "'response_to_the_players_own_playing' is what the preset did to the dry guitar the player just played (gain per third-octave band, level change). Bands where the playing had no energy are left out, so it is not a full curve. 'loudness_vs_dry_lu' is the processed loudness minus the dry guitar's loudness on this same playing: compare it between snapshots or presets (raw loudness depends on how hard the player played). 'heard' is the processed sound's loudness and curve. If 'recorded_from' names look wrong, tell the player. Change one thing, measure again."}),
             Heard::Signal { response, heard } => json!({"how": "test_signal", "response": response, "heard": heard,
                 "next": "'response' is what the preset does to a flat test sweep (gain per third-octave band, level change). 'heard' is the loudness of what came back. Change one thing, measure again, and compare. The player judges how it sounds."}),
         }
@@ -98,11 +100,16 @@ pub fn listen_played_pair(io: &mut dyn PairIo, seconds: f64) -> Result<Heard, St
     let Some(dry) = p.dry else {
         return Ok(Heard::Played(heard));
     };
+    let dry_heard = analyse(&dry, p.sample_rate).map_err(|e| match e {
+        EarsError::Silent => "the dry channel is silent: is the guitar plugged in and playing?".to_owned(),
+        other => other.to_string(),
+    })?;
+    let loudness_vs_dry_lu = heard.lufs.zip(dry_heard.lufs).map(|(w, d)| (w - d) * 10.0).map(|v| v.round() / 10.0);
     let response = analyse_response(&dry, &p.wet, p.sample_rate).map_err(|e| match e {
         EarsError::Silent => "the dry channel is silent: is the guitar plugged in and playing?".to_owned(),
         other => other.to_string(),
     })?;
-    Ok(Heard::PlayedDry { response, heard, wet_from: p.wet_from, dry_from: p.dry_from })
+    Ok(Heard::PlayedDry { response, heard, loudness_vs_dry_lu, wet_from: p.wet_from, dry_from: p.dry_from })
 }
 
 /// The test sweep through a card that has the pedal's re-amp input. Same safety as `listen_signal`.
@@ -249,6 +256,8 @@ mod tests {
         let Heard::PlayedDry { response, wet_from, dry_from, .. } = &h else { panic!("{h:?}") };
         assert!((response.level_change_db - 6.0).abs() < 0.3, "{}", response.level_change_db);
         assert_eq!((wet_from.as_str(), dry_from.as_str()), ("USB 1", "USB 5"));
+        // The same gain read in LUFS: doubling the amplitude is 6 LU, whatever the take's own level was.
+        assert!((h.to_json()["loudness_vs_dry_lu"].as_f64().unwrap() - 6.0).abs() < 0.3, "{}", h.to_json());
         assert!(h.to_json()["recorded_from"]["dry_guitar"] == "USB 5");
         // Without a dry channel it falls back to measuring the processed sound alone.
         assert!(matches!(listen_played_pair(&mut Pairs { gain: 1.0, dry_on: false }, 3.0).unwrap(), Heard::Played(_)));

@@ -21,6 +21,7 @@ Not tried on a real pedal yet. What the tests cover is the measuring, with made-
 |---|---|
 | `core/src/ears/` | `report.rs` (peak, RMS, brightness, 7 bands, third-octave curve), `loudness.rs` (BS.1770 mono), `fft.rs`, `signal.rs` (sweep, level cap), `response.rs` (delay by cross-correlation, gain per band), `session.rs` (`AudioIo` and `InputRoute` traits, `listen_played`, `listen_signal`; a guard puts the input back whatever happens). No sound card in core. |
 | `src/audio.rs` | The sound card with `cpal`: finds the pedal by name (Helix, HX, Line 6, POD Go), records channels 1/2, plays the sweep on channels 5/6, and refuses the sweep when fewer than 6 channels are offered (Windows' normal path offers 2). |
+| `core/src/ears/drivers.rs` | Which registered ASIO driver belongs to the connected pedal (by the audio device's name: "ASIO HX Stomp" for a Line 6 HX Stomp) and which channels it uses. Other Line 6 products' drivers (POD Express, THR II) and other makers' are never opened; another unit's driver is never used as a fallback (different channel map). |
 | `src/asio.rs` | Windows only: the pedal's multichannel driver, called through COM in plain Rust (no C compiler). Records USB 1/2 (processed) and 5/6 (dry guitar) together, and plays the sweep into USB 5/6. |
 | `src/window/llm.rs` | The settings check, the card and the background run. |
 

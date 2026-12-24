@@ -13,6 +13,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tonestrand_core::ears::drivers::{candidates, map_for, Map};
 use tonestrand_core::ears::samples::SampleType;
 use tonestrand_core::ears::session::{Pair, PairIo};
 use windows::core::{Interface, GUID, PCWSTR};
@@ -21,12 +22,6 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ};
 use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
-
-/// Driver channels (from 0): USB 1/2 = the processed sound, USB 5/6 = the dry guitar in, and the re-amp input out.
-const WET: [usize; 2] = [0, 1];
-const DRY: [usize; 2] = [4, 5];
-const REAMP: [usize; 2] = [4, 5];
-const NAMES: [&str; 4] = ["line 6", "helix", "hx ", "pod go"];
 
 type Fp<T> = unsafe extern "system" fn(*mut c_void) -> T;
 
@@ -152,6 +147,9 @@ extern "system" fn buffer_switch_time_info(t: *mut c_void, index: i32, direct: i
 static CALLBACKS: Callbacks = Callbacks { buffer_switch, sample_rate_did_change, asio_message, buffer_switch_time_info };
 
 pub struct Asio {
+    /// The driver's registry name, e.g. "ASIO HX Stomp".
+    pub driver: String,
+    map: Map,
     obj: *mut c_void,
     created: bool,
     com: bool,
@@ -172,15 +170,14 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-/// The CLSID text of the registered driver for the pedal, and its name.
-fn find_driver() -> Result<(String, String), String> {
+/// Every registered ASIO driver: (CLSID text, registry name), in registry order. Nothing is loaded.
+fn list_drivers() -> Result<Vec<(String, String)>, String> {
     unsafe {
         let mut root = HKEY::default();
         if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(wide("SOFTWARE\\ASIO").as_ptr()), 0, KEY_READ, &mut root).is_err() {
             return Err("no multichannel (ASIO) drivers are installed on this computer".into());
         }
-        let mut seen = Vec::new();
-        let mut found = None;
+        let mut all = Vec::new();
         for i in 0.. {
             let mut name = [0u16; 256];
             let mut len = name.len() as u32;
@@ -190,29 +187,21 @@ fn find_driver() -> Result<(String, String), String> {
                 break;
             }
             let key = String::from_utf16_lossy(&name[..len as usize]);
-            seen.push(key.clone());
-            if found.is_none() && NAMES.iter().any(|n| key.to_lowercase().contains(n)) {
-                let mut sub = HKEY::default();
-                if RegOpenKeyExW(root, PCWSTR(wide(&key).as_ptr()), 0, KEY_READ, &mut sub).is_ok() {
-                    let mut buf = [0u16; 128];
-                    let mut size = (buf.len() * 2) as u32;
-                    if RegQueryValueExW(sub, PCWSTR(wide("CLSID").as_ptr()), None, None, Some(buf.as_mut_ptr() as *mut u8), Some(&mut size))
-                        .is_ok()
-                    {
-                        let n = (size as usize / 2).min(buf.len());
-                        found = Some((String::from_utf16_lossy(&buf[..n]).trim_end_matches('\0').to_owned(), key));
-                    }
-                    let _ = RegCloseKey(sub);
+            let mut sub = HKEY::default();
+            if RegOpenKeyExW(root, PCWSTR(wide(&key).as_ptr()), 0, KEY_READ, &mut sub).is_ok() {
+                let mut buf = [0u16; 128];
+                let mut size = (buf.len() * 2) as u32;
+                if RegQueryValueExW(sub, PCWSTR(wide("CLSID").as_ptr()), None, None, Some(buf.as_mut_ptr() as *mut u8), Some(&mut size))
+                    .is_ok()
+                {
+                    let n = (size as usize / 2).min(buf.len());
+                    all.push((String::from_utf16_lossy(&buf[..n]).trim_end_matches('\0').to_owned(), key));
                 }
+                let _ = RegCloseKey(sub);
             }
         }
         let _ = RegCloseKey(root);
-        found.ok_or_else(|| {
-            format!(
-                "no ASIO driver for the pedal is installed (found: {})",
-                if seen.is_empty() { "none".to_owned() } else { seen.join(", ") }
-            )
-        })
+        Ok(all)
     }
 }
 
@@ -221,12 +210,32 @@ fn text(buf: &[u8]) -> String {
 }
 
 impl Asio {
-    /// Opens the pedal's driver and prepares buffers for the channels the listening uses.
-    pub fn open(record_dry: bool, play: bool) -> Result<Asio, String> {
-        let (clsid, name) = find_driver()?;
+    /// Opens the driver of the connected pedal. `unit_hint` is the audio device's name from the system ("Digital Audio
+    /// Interface (Line 6 HX Stomp)"): the driver whose model name it contains is used. Without a hint, each Helix/HX
+    /// driver is tried in turn. The error lists what was found and what each attempt said.
+    pub fn open(record_dry: bool, play: bool, unit_hint: &str) -> Result<Asio, String> {
+        let drivers = list_drivers()?;
+        let names: Vec<String> = drivers.iter().map(|d| d.1.clone()).collect();
+        let wanted: Vec<&(String, String)> =
+            candidates(&names, unit_hint)?.into_iter().filter_map(|n| drivers.iter().find(|d| d.1 == n)).collect();
+        let mut tried = Vec::new();
+        for (clsid, key) in wanted {
+            match Asio::open_one(clsid, key, record_dry, play) {
+                Ok(a) => return Ok(a),
+                Err(e) => tried.push(format!("{key}: {e}")),
+            }
+        }
+        Err(tried.join("; "))
+    }
+
+    fn open_one(clsid: &str, name: &str, record_dry: bool, play: bool) -> Result<Asio, String> {
+        let map = map_for(name).ok_or("not a Helix or HX driver")?;
+        let name = name.to_owned();
         unsafe {
             let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let mut me = Asio {
+                driver: name.clone(),
+                map,
                 obj: std::ptr::null_mut(),
                 created: false,
                 com,
@@ -237,10 +246,10 @@ impl Asio {
                 in_types: vec![],
                 out_types: vec![],
             };
-            let guid = windows::Win32::System::Com::CLSIDFromString(PCWSTR(wide(&clsid).as_ptr()))
-                .map_err(|e| format!("{name}: bad driver id: {e}"))?;
+            let guid =
+                windows::Win32::System::Com::CLSIDFromString(PCWSTR(wide(clsid).as_ptr())).map_err(|e| format!("bad driver id: {e}"))?;
             let factory: IClassFactory =
-                CoGetClassObject(&guid, CLSCTX_INPROC_SERVER, None).map_err(|e| format!("could not load the driver {name}: {e}"))?;
+                CoGetClassObject(&guid, CLSCTX_INPROC_SERVER, None).map_err(|e| format!("could not load the driver: {e}"))?;
             // ASIO drivers are asked for their own CLSID as the interface id.
             let mut p: *mut c_void = std::ptr::null_mut();
             let hr = (Interface::vtable(&factory).CreateInstance)(
@@ -250,25 +259,33 @@ impl Asio {
                 &mut p,
             );
             if hr.is_err() || p.is_null() {
-                return Err(format!("could not start the driver {name}"));
+                return Err(format!("could not create the driver (code 0x{:08X})", hr.0 as u32));
             }
             me.obj = p;
             let v = vt(p);
             if (v.init)(p, GetDesktopWindow().0 as *mut c_void) == 0 {
                 let mut msg = [0u8; 128];
                 (v.get_error_message)(p, msg.as_mut_ptr());
-                return Err(format!("the driver {name} did not start: {}", text(&msg)));
+                let why = text(&msg);
+                return Err(format!(
+                    "the driver did not start ({}). Is that pedal connected, switched on and not in use by another program?",
+                    if why.trim().is_empty() { "it gave no reason".to_owned() } else { why }
+                ));
             }
             let (mut ni, mut no) = (0i32, 0i32);
             (v.get_channels)(p, &mut ni, &mut no);
             me.ins = ni as usize;
             me.outs = no as usize;
-            let need_in = if record_dry { 6 } else { 2 };
-            if me.ins < need_in || (play && me.outs < 6) {
-                return Err(format!(
-                    "the driver {name} offers {ni} inputs and {no} outputs, fewer than needed ({need_in} in{})",
-                    if play { ", 6 out" } else { "" }
-                ));
+            let dry = if record_dry { me.map.dry } else { None };
+            let reamp = if play {
+                Some(me.map.reamp.ok_or("no known re-amp input for this unit, so the test sweep is not possible")?)
+            } else {
+                None
+            };
+            let need_in = dry.map_or(me.map.wet[1] + 1, |d| d[1] + 1);
+            let need_out = reamp.map_or(0, |r| r[1] + 1);
+            if me.ins < need_in || me.outs < need_out {
+                return Err(format!("it offers {ni} inputs and {no} outputs, fewer than needed ({need_in} in, {need_out} out)"));
             }
             let mut rate = 0f64;
             (v.get_sample_rate)(p, &mut rate);
@@ -277,32 +294,29 @@ impl Asio {
             (v.get_buffer_size)(p, &mut mn, &mut mx, &mut pref, &mut gran);
             me.frames = if pref > 0 { pref } else { mx.max(256) };
             let mut infos: Vec<BufferInfo> = Vec::new();
-            let mut ins: Vec<usize> = WET.to_vec();
-            if record_dry {
-                ins.extend(DRY);
+            let mut ins: Vec<usize> = me.map.wet.to_vec();
+            if let Some(d) = dry {
+                ins.extend(d);
             }
             for &c in &ins {
                 let mut ci = ChannelInfo { channel: c as i32, is_input: 1, is_active: 0, channel_group: 0, sample_type: 0, name: [0; 32] };
                 (v.get_channel_info)(p, &mut ci);
                 let ty = SampleType::from_asio(ci.sample_type)
-                    .ok_or_else(|| format!("the driver's sample format ({}) is not supported", { ci.sample_type }))?;
+                    .ok_or_else(|| format!("its sample format ({}) is not supported", { ci.sample_type }))?;
                 me.in_types.push((ty, text(&ci.name)));
                 infos.push(BufferInfo { is_input: 1, channel: c as i32, buffers: [std::ptr::null_mut(); 2] });
             }
-            if play {
-                for &c in &REAMP {
-                    let mut ci =
-                        ChannelInfo { channel: c as i32, is_input: 0, is_active: 0, channel_group: 0, sample_type: 0, name: [0; 32] };
-                    (v.get_channel_info)(p, &mut ci);
-                    let ty = SampleType::from_asio(ci.sample_type)
-                        .ok_or_else(|| format!("the driver's sample format ({}) is not supported", { ci.sample_type }))?;
-                    me.out_types.push((ty, text(&ci.name)));
-                    infos.push(BufferInfo { is_input: 0, channel: c as i32, buffers: [std::ptr::null_mut(); 2] });
-                }
+            for &c in reamp.iter().flatten() {
+                let mut ci = ChannelInfo { channel: c as i32, is_input: 0, is_active: 0, channel_group: 0, sample_type: 0, name: [0; 32] };
+                (v.get_channel_info)(p, &mut ci);
+                let ty = SampleType::from_asio(ci.sample_type)
+                    .ok_or_else(|| format!("its sample format ({}) is not supported", { ci.sample_type }))?;
+                me.out_types.push((ty, text(&ci.name)));
+                infos.push(BufferInfo { is_input: 0, channel: c as i32, buffers: [std::ptr::null_mut(); 2] });
             }
             let r = (v.create_buffers)(p, infos.as_mut_ptr(), infos.len() as i32, me.frames, &CALLBACKS);
             if r != 0 {
-                return Err(format!("the driver {name} refused its buffers (error {r}); another program may be using it"));
+                return Err(format!("it refused its buffers (error {r}); another program may be using it"));
             }
             me.created = true;
             BUF_FRAMES.store(me.frames as usize, std::sync::atomic::Ordering::Relaxed);
@@ -405,7 +419,7 @@ impl Drop for Asio {
     }
 }
 
-/// Whether the pedal has a multichannel driver registered (cheap: reads the registry only).
+/// Whether a driver for a Helix or HX pedal is registered (reads the registry only).
 pub fn available() -> bool {
-    find_driver().is_ok()
+    list_drivers().is_ok_and(|d| d.iter().any(|(_, k)| map_for(k).is_some()))
 }

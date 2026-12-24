@@ -94,11 +94,15 @@ fn listen_now(test_signal: bool, seconds: u32) -> Result<serde_json::Value, Stri
     #[cfg(all(windows, target_pointer_width = "64"))]
     let note: Option<String> = {
         use tonestrand_core::ears::session::{listen_played_pair, listen_signal_pair};
-        match crate::asio::Asio::open(!test_signal, test_signal) {
+        // The audio device's own name says which pedal is connected ("... (Line 6 HX Stomp)"), which picks the driver.
+        let hint = crate::audio::find().map(|a| a.name).unwrap_or_default();
+        match crate::asio::Asio::open(!test_signal, test_signal, &hint) {
             Ok(mut a) => {
                 let heard =
                     if test_signal { listen_signal_pair(&mut a, &mut ByHand, None)? } else { listen_played_pair(&mut a, seconds as f64)? };
-                return Ok(heard.to_json());
+                let mut out = heard.to_json();
+                out["path"] = format!("the pedal's multichannel driver '{}' (see recorded_from for the channels)", a.driver).into();
+                return Ok(out);
             }
             Err(e) if test_signal => {
                 return Err(format!(
@@ -113,6 +117,8 @@ fn listen_now(test_signal: bool, seconds: u32) -> Result<serde_json::Value, Stri
     let mut io = crate::audio::find()?;
     let heard = if test_signal { listen_signal(&mut io, &mut ByHand, None)? } else { listen_played(&mut io, seconds as f64)? };
     let mut out = heard.to_json();
+    out["path"] = "normal system audio".into();
+    out["recorded_from"] = io.description.clone().into();
     if let Some(e) = note {
         out["note"] = format!(
             "Recorded through Windows' normal audio (one channel, which one the pedal sends is not certain), without the dry-guitar comparison, because the pedal's multichannel driver could not be used: {e}"
