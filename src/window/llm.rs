@@ -60,6 +60,8 @@ pub(super) struct Llm {
     pub(super) error: Option<String>,
     /// What the last "Add to ..." click did, per app.
     pub(super) connect_notes: Vec<(String, String)>,
+    /// Drafts made for another unit than the connected one (tab id, unit): never sent to the connected pedal.
+    pub(super) foreign: std::collections::HashMap<u64, i64>,
 }
 
 fn audit_path() -> Option<std::path::PathBuf> {
@@ -138,8 +140,8 @@ impl App {
             }
             Call::GetLoadedPreset => Some(self.llm_read_preset()),
             Call::Edit { summary, ops, sources } => self.llm_edit(summary, ops, sources, &reply),
-            Call::CreateDraft { name, summary, blocks, snapshot_names, tempo_bpm, sources } => {
-                Some(self.llm_draft(name, summary, blocks, snapshot_names, *tempo_bpm, sources))
+            Call::CreateDraft { name, summary, blocks, snapshot_names, tempo_bpm, unit, sources } => {
+                Some(self.llm_draft(name, summary, blocks, snapshot_names, *tempo_bpm, unit.as_deref(), sources))
             }
         };
         if let Some(a) = answer {
@@ -191,7 +193,8 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx { cat, unit: preset.unit_for(self.unit, live), live };
+        let ctx =
+            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
         Reply::ok(engine::preset_json(preset, &ctx, &self.docs[i].name, live).to_string())
     }
 
@@ -202,7 +205,11 @@ impl App {
             Err(e) => return Some(Reply::err(e)),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Some(Reply::err("the tab is not a pedal preset")) };
-        let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, live), live };
+        let ctx = Ctx {
+            cat: &cat,
+            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
+            live,
+        };
         let plan = match engine::plan(summary, ops, sources, preset, &ctx) {
             Ok(p) => p,
             Err(e) => return Some(Reply::err(e)),
@@ -324,6 +331,7 @@ impl App {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn llm_draft(
         &mut self,
         name: &str,
@@ -331,12 +339,32 @@ impl App {
         blocks: &[BlockSpec],
         snapshot_names: &[String],
         tempo_bpm: Option<f64>,
+        unit: Option<&str>,
         sources: &[Source],
     ) -> Reply {
         let Some(cat) = self.catalog.clone() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
         // A pedal document only fits the unit it was made for (the paths, slots and Command Center differ), so the
         // starting layout must be one made for the unit ToneStrand is set to (the connected pedal's).
-        let unit = self.unit;
+        let unit = match unit {
+            None => self.unit,
+            Some(want) => {
+                let w = want.to_ascii_lowercase();
+                let hits: Vec<i64> = crate::snapshots::UNITS
+                    .iter()
+                    .filter(|(_, n)| n.to_ascii_lowercase() == w)
+                    .chain(crate::snapshots::UNITS.iter().filter(|(_, n)| n.to_ascii_lowercase().contains(&w)).take(1))
+                    .map(|(d, _)| *d)
+                    .collect();
+                match hits.first() {
+                    Some(u) => *u,
+                    None => {
+                        let all: Vec<&str> = crate::snapshots::UNITS.iter().map(|(_, n)| *n).collect();
+                        return Reply::err(format!("no unit called '{want}': use one of {}", all.join(", ")));
+                    }
+                }
+            }
+        };
+        let other_unit = unit != self.unit;
         let fits = |p: &DevicePreset| p.unit_for(unit, false) == unit;
         let device_docs: Vec<&DevicePreset> = self
             .docs
@@ -357,7 +385,9 @@ impl App {
                 Some((p, file)) => (p, Some(file)),
                 None => {
                     let unit_name = crate::units::unit_name(unit);
-                    return Reply::err(if other_unit_open {
+                    return Reply::err(if other_unit {
+                        format!("ToneStrand has no starting layout for the {unit_name}: a new preset can only start from a saved preset made for that unit, and none is open or in the backups or library. The player can open a {unit_name} preset (a .hxpreset saved from that unit); a .hlx file cannot be the start yet. Offer to make it for the unit ToneStrand is set to instead.")
+                    } else if other_unit_open {
                         format!("the open pedal preset was made for another unit than the {unit_name} ToneStrand is set to, and a new preset must start from one made for the {unit_name}: open or load a {unit_name} preset (or connect the pedal) first")
                     } else {
                         format!("no {unit_name} preset is open and none was found in ToneStrand's backups or library: open a pedal preset (or connect the pedal) first; a new preset starts from its layout")
@@ -366,7 +396,7 @@ impl App {
             },
         };
         let preset = &base;
-        let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, false), live: false };
+        let ctx = Ctx { cat: &cat, unit, live: false };
         match engine::draft(name, summary, blocks, snapshot_names, tempo_bpm, sources, preset, &ctx) {
             Ok((d, mut plan)) => {
                 if let Some(f) = &from_file {
@@ -374,6 +404,13 @@ impl App {
                 }
                 let i = self.push_llm_draft(d, name);
                 let doc_id = self.docs[i].id;
+                if other_unit {
+                    self.llm.foreign.insert(doc_id, unit);
+                    plan.notes.push(format!(
+                        "Made for the {}, not the unit ToneStrand is set to: this draft cannot be sent to the connected pedal.",
+                        crate::units::unit_name(unit)
+                    ));
+                }
                 let kind = Arc::new(self.docs[i].kind.clone());
                 self.note(LogLevel::Good, format!("Assistant made the draft '{name}'"));
                 self.llm.batches.push(Batch {
@@ -790,6 +827,7 @@ mod tests {
                 blocks: vec![BlockSpec { model: "Plate".into(), ..BlockSpec::default() }],
                 snapshot_names: vec![],
                 tempo_bpm: None,
+                unit: None,
                 sources: vec![],
             },
         );
@@ -816,6 +854,7 @@ mod tests {
                 blocks: vec![BlockSpec { model: "Test Amp".into(), ..BlockSpec::default() }],
                 snapshot_names: vec![],
                 tempo_bpm: Some(84.0),
+                unit: None,
                 sources: vec![],
             },
         );
@@ -824,6 +863,36 @@ mod tests {
         assert_eq!(a.docs.len(), 1);
         assert_eq!(std::fs::read(&file).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn draft_call(unit: Option<&str>) -> Call {
+        Call::CreateDraft {
+            name: "x".into(),
+            summary: String::new(),
+            blocks: vec![BlockSpec { model: "Test Amp".into(), ..BlockSpec::default() }],
+            snapshot_names: vec![],
+            tempo_bpm: None,
+            unit: unit.map(str::to_owned),
+            sources: vec![],
+        }
+    }
+
+    #[test]
+    fn a_draft_for_another_unit_is_asked_for_by_name_and_is_marked_unsendable() {
+        let mut a = app_with_preset();
+        let r = ask(&mut a, draft_call(Some("Moog Synth")));
+        assert!(r.is_error && r.text.contains("no unit called"), "{r:?}");
+        // The default is the unit ToneStrand is set to: not marked.
+        let r = ask(&mut a, draft_call(None));
+        assert!(!r.is_error, "{r:?}");
+        assert!(a.llm.foreign.is_empty());
+        let r = ask(&mut a, draft_call(Some("helix floor")));
+        assert!(!r.is_error, "{r:?}");
+        {
+            assert!(r.text.contains("cannot be sent"), "{}", r.text);
+            let id = a.docs.last().unwrap().id;
+            assert_eq!(a.llm.foreign.get(&id), Some(&2162689));
+        }
     }
 
     #[test]

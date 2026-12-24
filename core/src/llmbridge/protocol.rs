@@ -102,6 +102,8 @@ pub enum Call {
         snapshot_names: Vec<String>,
         /// The song's tempo; when absent the draft starts at a neutral 120 instead of the open preset's tempo.
         tempo_bpm: Option<f64>,
+        /// Another unit than the connected one, only when the player explicitly asked for it (a name from `snapshots::UNITS`).
+        unit: Option<String>,
         sources: Vec<Source>,
     },
 }
@@ -134,7 +136,7 @@ rundowns, articles and forums. ToneStrand has no web access; it only knows the p
 settings come from a source and which are your guesses, and pass them in 'sources' with an honest confidence.
 2. Call get_rig (the player's guitars, which one they are playing now, and what the pedal plays through; recommend another of their guitars when it suits a song better) and get_tone_guide (typical settings, \
 block order, fixes for 'muddy' or 'harsh'), then get_loaded_preset to see the current chain.
-The unit the preset is for (and its limits: effects, paths, footswitches, snapshots) comes with get_loaded_preset (unit_limits), every search_effects answer (for_unit) and the create_draft reply; design for that unit only.
+The unit the preset is for (and its limits: effects, paths, footswitches, snapshots) comes with get_loaded_preset (unit_limits), every search_effects answer (for_unit) and the create_draft reply; design for that unit only, unless the player explicitly asks for another unit (then pass 'unit' to create_draft; that draft cannot be sent to the connected pedal).
 3. Find effects with search_effects and describe_effect: real names, the gear each is modelled on, what it is for, each \
 knob's range. Use only effects and knobs these tools return; values are in the units describe_effect shows.
 4. Make ONE complete change with edit_preset (all steps are checked together, shown as one card, and undone with one \
@@ -361,6 +363,7 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
                 summary: summary(),
                 blocks,
                 snapshot_names,
+                unit: s(args, "unit").map(|u| text(&u, 30)),
                 tempo_bpm: args.get("tempo_bpm").and_then(Value::as_f64).filter(|b| b.is_finite()).map(|b| b.clamp(20.0, 250.0)),
                 sources: sources(args)?,
             }
@@ -430,7 +433,7 @@ pub fn tool_schemas() -> Value {
         tool("remove_block", "Shortcut for edit_preset with one 'remove' step.", json!({"slot": {"type": "integer"}}), &["slot"]),
         tool("set_param", "Shortcut for edit_preset with one 'set' step.", json!({"slot": {"type": "integer"}, "param": {"type": "string", "description": "Knob name or id from describe_effect."}, "value": {"type": ["number", "boolean"]}, "cab": {"type": "boolean", "description": "The knob is on the cab paired with the amp."}}), &["slot", "param", "value"]),
         tool("set_bypass", "Shortcut for edit_preset with one 'bypass' step.", json!({"slot": {"type": "integer"}, "enabled": {"type": "boolean"}}), &["slot", "enabled"]),
-        tool("create_draft", "Build a whole new preset from a list of effects (with footswitches and per-snapshot settings) and open it in a new tab. Nothing is sent to the pedal; the person reviews it and loads it.", json!({"name": {"type": "string", "description": "Up to 16 characters."}, "summary": {"type": "string"}, "blocks": {"type": "array", "items": {"type": "object", "properties": item, "required": ["model"]}}, "snapshot_names": {"type": "array", "items": {"type": "string"}, "description": "Up to 10 characters each."}, "tempo_bpm": {"type": "number", "description": "The song's tempo (20 to 250). Delays and tremolo that follow the tempo use it. Always set it when you know the song. Without it the draft starts at 120."}, "sources": sources_schema()}), &["name", "blocks"]),
+        tool("create_draft", "Build a whole new preset from a list of effects (with footswitches and per-snapshot settings) and open it in a new tab. Nothing is sent to the pedal; the person reviews it and loads it.", json!({"name": {"type": "string", "description": "Up to 16 characters."}, "summary": {"type": "string"}, "blocks": {"type": "array", "items": {"type": "object", "properties": item, "required": ["model"]}}, "snapshot_names": {"type": "array", "items": {"type": "string"}, "description": "Up to 10 characters each."}, "unit": {"type": "string", "description": "Leave out: the preset is made for the unit ToneStrand is set to. Only when the player explicitly asks for another unit, give its name (HX Stomp, HX Stomp XL, HX Effects, Helix Floor, Helix LT, Helix Rack); such a draft cannot be sent to the connected pedal."}, "tempo_bpm": {"type": "number", "description": "The song's tempo (20 to 250). Delays and tremolo that follow the tempo use it. Always set it when you know the song. Without it the draft starts at 120."}, "sources": sources_schema()}), &["name", "blocks"]),
     ])
 }
 
