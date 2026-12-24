@@ -166,8 +166,13 @@ pub struct Asio {
 }
 
 fn vt(obj: *mut c_void) -> &'static Vtbl {
+    // A null object or table would be a driver that did not create its object: stop with a message (the listening
+    // helper catches it and tells the assistant) instead of reading address 0.
+    assert!(!obj.is_null(), "the audio driver gave no object");
+    let table = unsafe { *(obj as *const *const Vtbl) };
+    assert!(!table.is_null(), "the audio driver gave no method table");
     // SAFETY: a COM object's first field is a pointer to its vtable, which lives as long as the object.
-    unsafe { &**(obj as *const *const Vtbl) }
+    unsafe { &*table }
 }
 
 fn wide(s: &str) -> Vec<u16> {
