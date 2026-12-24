@@ -382,7 +382,15 @@ impl Asio {
         } else {
             (None, String::new())
         };
-        Ok(Pair { wet, dry, sample_rate: self.rate, wet_from: format!("{} + {}", self.in_types[0].1, self.in_types[1].1), dry_from })
+        let played_to = self.out_types.iter().map(|t| t.1.clone()).collect::<Vec<_>>().join(" + ");
+        Ok(Pair {
+            wet,
+            dry,
+            sample_rate: self.rate,
+            wet_from: format!("{} + {}", self.in_types[0].1, self.in_types[1].1),
+            dry_from,
+            played_to,
+        })
     }
 }
 

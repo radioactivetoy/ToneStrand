@@ -24,10 +24,14 @@ pub struct ResponseReport {
     pub curve: Vec<CurvePoint>,
     /// Plain-words notes about the measurement ("the answer is very weak").
     pub notes: Vec<String>,
+    /// How clearly the recording matched what was played (about 5 or less would be chance).
+    pub match_clarity: f64,
 }
 
-/// The delay (in samples, 0 to `max_lag`) at which `recorded` best matches `played`.
-fn find_lag(played: &[f32], recorded: &[f32], max_lag: usize) -> usize {
+/// The delay (in samples, 0 to `max_lag`) at which `recorded` best matches `played`, and how clear that match is:
+/// the height of the correlation peak in units of the correlation's own spread elsewhere. Noise alone gives about 4 to 5;
+/// a real match, even a weak or distorted one, gives far more because a sweep is long.
+fn find_lag(played: &[f32], recorded: &[f32], max_lag: usize) -> (usize, f64) {
     let n = (played.len() + recorded.len()).next_power_of_two();
     let mut ar: Vec<f64> = played.iter().map(|&v| v as f64).collect();
     let mut br: Vec<f64> = recorded.iter().map(|&v| v as f64).collect();
@@ -45,12 +49,47 @@ fn find_lag(played: &[f32], recorded: &[f32], max_lag: usize) -> usize {
         ci[k] = -xi;
     }
     fft(&mut cr, &mut ci);
-    (0..=max_lag.min(recorded.len().saturating_sub(1))).max_by(|&a, &b| cr[a].total_cmp(&cr[b])).unwrap_or(0)
+    let last = max_lag.min(recorded.len().saturating_sub(1));
+    // The strongest match either way up (an amp or a cable can invert the signal).
+    let lag = (0..=last).max_by(|&a, &b| cr[a].abs().total_cmp(&cr[b].abs())).unwrap_or(0);
+    let guard = 480; // leave the peak's own neighbourhood out of the spread
+    let (mut sum, mut count) = (0.0, 0usize);
+    for (i, c) in cr.iter().enumerate().take(last + 1) {
+        if i + guard < lag || i > lag + guard {
+            sum += c * c;
+            count += 1;
+        }
+    }
+    let spread = if count > 0 { (sum / count as f64).sqrt() } else { 0.0 };
+    (lag, if spread > 0.0 { cr[lag].abs() / spread } else { 0.0 })
 }
 
-/// Compares what was played into the pedal with what came back. Both are mono at `sample_rate`; `recorded`
-/// must have started at the same moment as `played`.
+/// A match clearer than this is taken as real (noise alone stays below 6).
+const CLEAR_MATCH: f64 = 12.0;
+/// The longest believable delay through a pedal and its driver.
+const MAX_DELAY_SECONDS: f64 = 0.3;
+
+/// Compares the test sweep played into the pedal with what came back. Both are mono at `sample_rate`; `recorded`
+/// must have started at the same moment as `played`. The sweep must be clearly found in the recording, at a believable
+/// delay (up to 0.3 s); otherwise `NoMatch`, never a figure.
 pub fn analyse_response(played: &[f32], recorded: &[f32], sample_rate: u32) -> Result<ResponseReport, EarsError> {
+    respond(played, recorded, sample_rate, 1.0, |lag_s, clarity, _| clarity >= CLEAR_MATCH && lag_s <= MAX_DELAY_SECONDS)
+}
+
+/// Compares the dry guitar with the processed sound recorded at the same time (the same sound card clock, so the
+/// delay is tiny). A played phrase is not a sweep: it repeats itself, so instead of a sharp peak the two must simply
+/// be alike (correlation coefficient of at least 0.15 at a delay of up to 50 ms), which noise and unrelated sound are not.
+pub fn analyse_dry_wet(dry: &[f32], wet: &[f32], sample_rate: u32) -> Result<ResponseReport, EarsError> {
+    respond(dry, wet, sample_rate, 0.05, |lag_s, _, r| lag_s <= 0.05 && r >= 0.15)
+}
+
+fn respond(
+    played: &[f32],
+    recorded: &[f32],
+    sample_rate: u32,
+    max_lag_s: f64,
+    accept: impl Fn(f64, f64, f64) -> bool,
+) -> Result<ResponseReport, EarsError> {
     let fs = sample_rate as f64;
     if played.len() < 4096 || recorded.len() < played.len() / 2 {
         return Err(EarsError::TooShort);
@@ -59,10 +98,16 @@ pub fn analyse_response(played: &[f32], recorded: &[f32], sample_rate: u32) -> R
     if peak < 1e-5 {
         return Err(EarsError::Silent);
     }
-    let lag = find_lag(played, recorded, sample_rate as usize);
+    let (lag, clarity) = find_lag(played, recorded, (max_lag_s * fs) as usize);
     let end = (lag + played.len()).min(recorded.len());
     let got = &recorded[lag..end];
     let sent = &played[..got.len()];
+    let dot: f64 = sent.iter().zip(got).map(|(a, b)| *a as f64 * *b as f64).sum();
+    let norm = (sent.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() * got.iter().map(|v| (*v as f64).powi(2)).sum::<f64>()).sqrt();
+    let coefficient = if norm > 0.0 { dot.abs() / norm } else { 0.0 };
+    if !accept(lag as f64 / fs, clarity, coefficient) {
+        return Err(EarsError::NoMatch);
+    }
     let size = 8192;
     let (sx, sy) = (power_spectrum(sent, size), power_spectrum(got, size));
     let bin_hz = fs / size as f64;
@@ -71,7 +116,9 @@ pub fn analyse_response(played: &[f32], recorded: &[f32], sample_rate: u32) -> R
     };
     // A band where the input has (almost) no energy says nothing about the preset: leave it out.
     let top_in = BANDS.iter().map(|b| sum(&sx, b.from, b.to)).fold(0.0, f64::max);
-    let has_input = |p: f64| p > top_in * 1e-5;
+    // Only where the input really has energy (within 30 dB of its strongest band): where it has little, the output is
+    // mostly what the preset adds (harmonics, noise), and a gain there would only mislead.
+    let has_input = |p: f64| p > top_in * 1e-3;
     let bands: Vec<BandGain> = BANDS
         .iter()
         .filter(|b| has_input(sum(&sx, b.from, b.to)))
@@ -87,7 +134,7 @@ pub fn analyse_response(played: &[f32], recorded: &[f32], sample_rate: u32) -> R
     let curve = super::report::THIRD_OCTAVES
         .iter()
         .zip(tx.iter().zip(&ty))
-        .filter(|(_, (x, _))| **x > top_third * 1e-5)
+        .filter(|(_, (x, _))| **x > top_third * 1e-3)
         .map(|(&hz, (x, y))| CurvePoint { hz, db: round1(10.0 * (y.max(1e-20) / x.max(1e-20)).log10()) })
         .collect();
     let energy = |v: &[f32]| v.iter().map(|&s| (s as f64).powi(2)).sum::<f64>();
@@ -96,10 +143,14 @@ pub fn analyse_response(played: &[f32], recorded: &[f32], sample_rate: u32) -> R
     if (20.0 * (peak as f64).log10()) < -60.0 {
         notes.push("The answer is very weak; check that the preset's input is the USB signal and that the pedal's USB level is up.".into());
     }
-    if lag as f64 / fs > 0.5 {
-        notes.push("The sound took over half a second to come back; the alignment may be off.".into());
-    }
-    Ok(ResponseReport { delay_ms: round1(lag as f64 / fs * 1000.0), level_change_db: round1(level_change_db), bands, curve, notes })
+    Ok(ResponseReport {
+        delay_ms: round1(lag as f64 / fs * 1000.0),
+        level_change_db: round1(level_change_db),
+        bands,
+        curve,
+        notes,
+        match_clarity: clarity.round(),
+    })
 }
 
 #[cfg(test)]
@@ -135,6 +186,40 @@ mod tests {
         assert_eq!(r.curve.len(), 22, "a sweep has energy in every band");
     }
 
+    /// Deterministic noise, so the test does not depend on a random generator.
+    fn noise(n: usize, amp: f32) -> Vec<f32> {
+        let mut x = 0x2545F491u32;
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                amp * ((x as f32 / u32::MAX as f32) - 0.5)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_recording_without_the_sweep_is_refused_instead_of_given_a_wrong_number() {
+        let played = with_padding(&sweep(48_000, -30.0), 48_000, 0.5);
+        // Hiss and hum only, as when the sweep never entered the preset.
+        let hum: Vec<f32> =
+            noise(played.len() + 9000, 0.02).iter().enumerate().map(|(i, v)| v + 0.01 * (i as f32 * 0.0654).sin()).collect();
+        assert_eq!(analyse_response(&played, &hum, 48_000), Err(EarsError::NoMatch));
+    }
+
+    #[test]
+    fn a_weak_but_real_answer_is_still_matched_and_an_inverted_one_too() {
+        let played = with_padding(&sweep(48_000, -30.0), 48_000, 0.5);
+        let mut back = pedal(&played, 2000, -0.05); // 26 dB down, polarity flipped
+        for (v, n) in back.iter_mut().zip(noise(played.len() + 2000, 0.0005)) {
+            *v += n;
+        }
+        let r = analyse_response(&played, &back, 48_000).unwrap();
+        assert!((r.delay_ms - 41.7).abs() < 0.5, "{}", r.delay_ms);
+        assert!((r.level_change_db + 26.0).abs() < 2.0, "{}", r.level_change_db);
+    }
+
     #[test]
     fn silence_and_short_input_are_refused() {
         let played = with_padding(&sweep(48_000, -30.0), 48_000, 0.5);
@@ -166,10 +251,26 @@ mod dry_wet_tests {
     fn bands_where_the_player_gave_nothing_are_left_out() {
         let d = dry(6.0, 48_000);
         let wet: Vec<f32> = d.iter().map(|v| v * 2.0).collect();
-        let r = analyse_response(&d, &wet, 48_000).unwrap();
+        let r = analyse_dry_wet(&d, &wet, 48_000).unwrap();
         assert!((r.level_change_db - 6.0).abs() < 0.3, "{}", r.level_change_db);
         assert!(r.bands.iter().all(|b| b.name != "air" && b.name != "treble"), "{:?}", r.bands.iter().map(|b| b.name).collect::<Vec<_>>());
         assert!(r.curve.iter().all(|p| p.hz < 6000.0), "{:?}", r.curve);
         assert!(r.curve.iter().any(|p| p.hz == 250.0));
+    }
+
+    #[test]
+    fn a_distorted_and_dulled_copy_still_matches_but_unrelated_sound_does_not() {
+        let d = dry(6.0, 48_000);
+        let mut y = 0.0f32;
+        let wet: Vec<f32> = d
+            .iter()
+            .map(|v| {
+                y += 0.3 * ((v * 12.0).tanh() - y);
+                y
+            })
+            .collect();
+        assert!(analyse_dry_wet(&d, &wet, 48_000).is_ok());
+        let other: Vec<f32> = (0..d.len()).map(|i| 0.1 * ((i as f32 * 0.37).sin() * (i as f32 * 0.0011).cos())).collect();
+        assert_eq!(analyse_dry_wet(&d, &other, 48_000), Err(EarsError::NoMatch));
     }
 }

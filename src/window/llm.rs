@@ -737,7 +737,7 @@ impl App {
                 .show(ctx, |ui| {
                     ui.set_max_width(520.0);
                     if signal {
-                        ui.label("ToneStrand will play a quiet test sweep through your pedal for about 6 seconds and measure what comes back.");
+                        ui.label("ToneStrand will play a quiet test sweep through your pedal twice (about 14 seconds in all) and measure what comes back. It gives no figures unless both sweeps come back clearly and agree.");
                         ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped. Turn the volume down first if you like.").color(orange()));
                         ui.label(RichText::new("Set the preset's Input block to USB 5/6 first, or nothing goes through the preset; ToneStrand does not change it for you yet. On Windows this uses the pedal's multichannel driver.").color(muted()));
                     } else {
