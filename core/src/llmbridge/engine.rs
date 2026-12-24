@@ -1128,6 +1128,53 @@ mod tests {
     }
 
     #[test]
+    fn the_checkup_finds_a_block_that_is_never_on_and_reads_clipping_noise_and_the_curve() {
+        use super::super::checkup::{check, Checkup, Heard};
+        let c = cat();
+        let mut p = preset(&c, 1).with_snapshots_for_tests(3);
+        let kinds = |j: &Json| j["findings"].as_array().unwrap().iter().map(|f| f["kind"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let j = check(&p, &ctx(&c, false), &Checkup::default());
+        assert!(!kinds(&j).contains(&"never_heard".to_owned()), "{j}");
+        p.set_enabled(0, 0, false);
+        let j = check(&p, &ctx(&c, false), &Checkup::default());
+        assert!(kinds(&j).contains(&"never_heard".to_owned()), "{j}");
+        // A curve with a bump at 300 Hz and one at 3 kHz, loud peaks, and a noisy silence.
+        let curve: Vec<(f64, f64)> = [
+            (100.0, -6.0),
+            (200.0, -2.0),
+            (250.0, 0.0),
+            (315.0, 0.0),
+            (400.0, -2.0),
+            (500.0, -8.0),
+            (1000.0, -8.0),
+            (2000.0, -8.0),
+            (2500.0, -3.0),
+            (3150.0, -3.0),
+            (4000.0, -4.0),
+            (8000.0, -30.0),
+        ]
+        .to_vec();
+        let heard = Heard { peak_dbfs: Some(-0.2), rms_dbfs: Some(-20.0), clipping: false, curve };
+        let j = check(&p, &ctx(&c, false), &Checkup { heard: Some(heard), noise_rms_dbfs: Some(-45.0) });
+        let k = kinds(&j);
+        for want in ["clipping", "muddy", "harsh", "noise"] {
+            assert!(k.contains(&want.to_owned()), "{want} missing: {j}");
+        }
+        assert!(!k.contains(&"fizzy".to_owned()) && !k.contains(&"boomy".to_owned()), "{j}");
+        // A clean recording finds nothing.
+        let ok = Heard {
+            peak_dbfs: Some(-8.0),
+            rms_dbfs: Some(-24.0),
+            clipping: false,
+            curve: vec![(300.0, -8.0), (1000.0, -8.0), (3000.0, -9.0), (8000.0, -30.0)],
+        };
+        let mut q = preset(&c, 1);
+        q = q.with_snapshots_for_tests(3);
+        let j = check(&q, &ctx(&c, false), &Checkup { heard: Some(ok), noise_rms_dbfs: Some(-80.0) });
+        assert_eq!(j["nothing_found"], true, "{j}");
+    }
+
+    #[test]
     fn per_snapshot_changes_are_refused_on_the_live_preset() {
         let c = cat();
         let p = preset(&c, 1);

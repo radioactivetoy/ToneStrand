@@ -14,6 +14,7 @@ use serde_json::json;
 use tonestrand_core::llmbridge::{
     audit::Audit,
     channel::{self, Reply, Request, Server},
+    checkup,
     engine::{self, Change, Ctx, Plan},
     knowledge, levels,
     protocol::{BlockSpec, Call, Op, Source},
@@ -264,6 +265,7 @@ impl App {
             }
             Call::GetLoadedPreset => Some(self.llm_read_preset()),
             Call::PlanLevels(l) => Some(self.llm_plan_levels(l)),
+            Call::CheckPreset(c) => Some(self.llm_check_preset(c)),
             Call::Edit { summary, ops, sources } => self.llm_edit(summary, ops, sources, &reply),
             Call::CreateDraft { name, summary, blocks, snapshot_names, tempo_bpm, unit, sources } => {
                 Some(self.llm_draft(name, summary, blocks, snapshot_names, *tempo_bpm, unit.as_deref(), sources))
@@ -564,6 +566,19 @@ impl App {
             }
         });
         self.llm.level_measure = Some(rx);
+    }
+
+    /// A read-only check-up of the loaded preset.
+    fn llm_check_preset(&self, c: &checkup::Checkup) -> Reply {
+        let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        let (i, live) = match self.llm_target() {
+            Ok(t) => t,
+            Err(e) => return Reply::err(e),
+        };
+        let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
+        let ctx =
+            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
+        Reply::ok(checkup::check(preset, &ctx, c).to_string())
     }
 
     /// Snapshot levelling arithmetic on the loaded preset (read only).
