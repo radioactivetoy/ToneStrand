@@ -5,9 +5,11 @@
 ### Added
 
 - The assistant can listen through a ToneStrand Box whose firmware can record: the Box records a short riff of the pedal (the pedal stays connected to it) and ToneStrand fetches it in small pieces over Wi-Fi and measures it like over USB. The test signal works through the Box too (same approval, level limits and Input block switch); if the connection drops during a test, ToneStrand puts the Input block back as soon as the pedal can be reached again, and tells you if it could not.
+- A listening panel in the ToneStrand window for every listening (USB or Box): a short countdown before a recording of you, "Recording: play now" with the seconds left (from what the Box or the audio driver really reports), "You can stop playing" at the end, the fetch over Wi-Fi with progress, "Measuring", and the result or the error in plain words. A Cancel button stops it at any point and frees the clip on the Box. A listening that gets stuck now ends with an error after 150 seconds.
 
 ### Fixed
 
+- Fetching a recording from the Box is much faster: one connection, half-second pieces, and the dry guitar as a single channel (needs the newer Box firmware; older firmware still works, slowly).
 - When the pedal is connected through a ToneStrand Box, the assistant's listening tools now say that listening needs the pedal plugged into the computer by USB, instead of sending you to check sound drivers.
 
 ## 1.1.0 - 2026-12-24

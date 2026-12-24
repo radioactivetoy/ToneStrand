@@ -11,6 +11,7 @@ pub mod drivers;
 mod fft;
 pub mod input;
 mod loudness;
+pub mod progress;
 mod report;
 pub mod response;
 pub mod samples;

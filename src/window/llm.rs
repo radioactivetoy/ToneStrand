@@ -77,7 +77,7 @@ struct SnapWait {
 fn listen_via_box(host: String, token: String, paths: usize, seconds: u32) -> Result<serde_json::Value, String> {
     use tonestrand_core::ears::boxaudio;
     let dry_pair = if paths == 1 { "56" } else { "78" };
-    let mut http = boxaudio::UreqBox { host, token };
+    let mut http = boxaudio::UreqBox::new(host, token);
     boxaudio::listen_played(&mut http, dry_pair, seconds as f64)?.ok_or_else(|| VIA_BOX.to_owned())
 }
 
@@ -85,7 +85,7 @@ fn listen_via_box(host: String, token: String, paths: usize, seconds: u32) -> Re
 /// cannot record gets the plain "needs USB" answer; one that cannot play the signal says so.
 pub(super) fn listen_signal_via_box(host: String, token: String) -> Result<serde_json::Value, String> {
     use tonestrand_core::ears::boxaudio;
-    let mut http = boxaudio::UreqBox { host, token };
+    let mut http = boxaudio::UreqBox::new(host, token);
     boxaudio::listen_signal(&mut http, None, std::time::Duration::from_millis(25))?.ok_or_else(|| VIA_BOX.to_owned())
 }
 
@@ -102,6 +102,8 @@ pub(super) struct Llm {
     /// The snapshot (0-based) the player was on before the assistant's first switch of this round.
     snap_home: Option<usize>,
     pub(super) listen_ask: Option<ListenAsk>,
+    /// The listening panel: countdown, recording, fetching, measuring, and how it ended.
+    pub(super) listening: Option<super::llm_listen::Listening>,
     /// What the player last played through the pedal (seconds, frequency curve), for the tone match.
     pub(super) heard: super::llm_match::Heard,
     pub(super) match_ask: Option<super::llm_match::MatchAsk>,
@@ -227,6 +229,7 @@ impl App {
         self.llm_preset_poll(now);
         self.llm_sweep_poll();
         self.llm_restore_poll();
+        self.llm_listen_poll();
         self.llm_match_poll();
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
@@ -525,7 +528,7 @@ impl App {
         if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
         }
-        if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() {
+        if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() || self.llm.listening.as_ref().is_some_and(|l| l.busy()) {
             return Some(Reply::err("a listening request is already waiting for the player"));
         }
         let ask = ListenAsk { test_signal, seconds, reply: reply.clone(), since: Instant::now() };
@@ -549,7 +552,7 @@ impl App {
     }
 
     /// Whether the connected pedal is reached through a ToneStrand Box (which carries only editing, no audio, for now).
-    fn llm_via_box(&self) -> bool {
+    pub(super) fn llm_via_box(&self) -> bool {
         self.link.is_some() && matches!(self.last_target, Some(Target::Box { .. }))
     }
 
@@ -565,7 +568,11 @@ impl App {
         if allow5 && a.test_signal {
             self.llm_allow_five_minutes();
         }
-        self.llm_listen_go(a);
+        if a.test_signal {
+            self.llm_listen_go(a);
+        } else {
+            self.llm_listen_begin(a);
+        }
     }
 
     /// Plays or records now: a test signal goes through the Input block check and switch when a pedal is connected.
@@ -577,6 +584,10 @@ impl App {
         let ctx = self.llm.ctx.clone();
         let heard = self.llm.heard.clone();
         let via_box = self.llm_box_target();
+        if self.llm.listening.is_none() {
+            self.llm.listening = Some(super::llm_listen::Listening::new(a.test_signal, via_box.is_some(), a.seconds));
+        }
+        let outcome = self.llm_listening_sink();
         std::thread::spawn(move || {
             let out = match via_box {
                 Some((host, token, paths)) => listen_via_box(host, token, paths, a.seconds),
@@ -585,8 +596,19 @@ impl App {
             if let (false, Ok(v)) = (a.test_signal, &out) {
                 super::llm_match::remember_heard(&heard, v);
             }
+            let shown = match &out {
+                Ok(_) => Ok(()),
+                Err(e) if e == tonestrand_core::ears::progress::CANCELLED => Err("Cancelled. Nothing was measured.".to_owned()),
+                Err(e) => Err(e.clone()),
+            };
+            if let Some(o) = outcome {
+                o.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(shown);
+            }
             let _ = a.reply.send(match out {
                 Ok(v) => Reply::ok(v.to_string()),
+                Err(e) if e == tonestrand_core::ears::progress::CANCELLED => {
+                    Reply::err("the player cancelled the listening. Nothing was recorded or measured.")
+                }
                 Err(e) => Reply::err(e),
             });
             if let Some(c) = ctx {
@@ -1094,6 +1116,7 @@ impl App {
             }
         }
         self.llm_match_card(ctx);
+        self.llm_listen_panel(ctx);
         if let Some(a) = &self.llm.listen_ask {
             let mut choice = None;
             let signal = a.test_signal;
@@ -1654,6 +1677,21 @@ mod tests {
             assert!(a.llm_listen_ask(false, 5, &tx).is_none());
             assert!(a.llm_box_target().is_some());
         }
+    }
+
+    #[test]
+    fn after_the_click_a_recording_counts_down_first_and_cancel_in_the_countdown_records_nothing() {
+        let mut a = app();
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_listen_begin(ListenAsk { test_signal: false, seconds: 5, reply: tx, since: Instant::now() });
+        assert!(rx.try_recv().is_err(), "nothing is recorded during the countdown");
+        assert!(a.llm.listening.as_ref().unwrap().busy());
+        a.llm_listen_poll();
+        assert!(a.llm.listening.as_ref().unwrap().busy(), "three seconds have not passed");
+        a.llm_listen_cancel();
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("cancelled") && r.text.contains("Nothing was recorded"), "{r:?}");
+        assert!(!a.llm.listening.as_ref().unwrap().busy(), "the panel shows how it ended");
     }
 
     #[test]
