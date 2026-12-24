@@ -76,3 +76,12 @@ that do say it, like this page and the README's credits.
   connection) is built and tested with fakes (`InputRoute`), but not hooked to the pedal: for now the player sets the
   Input block, and the card says so.
 - Not covered: sound over the Box's Wi-Fi (the Box firmware does not carry audio; see the evaluation in the project thread).
+
+## Failures stay out of the window
+
+Listening runs in a helper process (`tonestrand --ears-helper test_signal|played <seconds>`, started by the window, stopped
+after 60 s). The helper prints one line of JSON. If the pedal's driver or the audio path crashes, only the helper ends and the
+assistant is told in plain words; the window and its unsaved drafts are not touched. The driver callback itself (`src/asio.rs`)
+catches panics, and its buffer logic is plain code in `core/src/ears/capture.rs`, tested including a second take and a late block
+(the first version emptied its channel list after the first take and the second take panicked inside the callback, which ended
+the whole program).

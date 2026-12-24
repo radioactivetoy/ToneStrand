@@ -97,58 +97,8 @@ pub(super) struct Llm {
     pub(super) foreign: std::collections::HashMap<u64, i64>,
 }
 
-/// Records from the pedal (or plays the sweep through it) and returns the measurements.
 #[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
-fn listen_now(test_signal: bool, seconds: u32) -> Result<serde_json::Value, String> {
-    use tonestrand_core::ears::session::{listen_played, listen_signal, InputRoute};
-    /// The player sets the Input block themselves for now: nothing is switched, so nothing needs putting back.
-    struct ByHand;
-    impl InputRoute for ByHand {
-        fn to_usb(&mut self) -> Result<(), String> {
-            Ok(())
-        }
-        fn restore(&mut self) -> Result<(), String> {
-            Ok(())
-        }
-    }
-    // On Windows the pedal's own multichannel driver comes first: it has the processed sound (USB 1/2), the dry guitar
-    // (USB 5/6) and the re-amp input. Without it, Windows' normal audio path is the fallback (one channel, no sweep).
-    #[cfg(all(windows, target_pointer_width = "64"))]
-    let note: Option<String> = {
-        use tonestrand_core::ears::session::{listen_played_pair, listen_signal_pair};
-        // The audio device's own name says which pedal is connected ("... (Line 6 HX Stomp)"), which picks the driver.
-        let hint = crate::audio::find().map(|a| a.name).unwrap_or_default();
-        match crate::asio::Asio::open(!test_signal, test_signal, &hint) {
-            Ok(mut a) => {
-                let heard =
-                    if test_signal { listen_signal_pair(&mut a, &mut ByHand, None)? } else { listen_played_pair(&mut a, seconds as f64)? };
-                let mut out = heard.to_json();
-                out["path"] = format!("the pedal's multichannel driver '{}' (see recorded_from for the channels)", a.driver).into();
-                return Ok(out);
-            }
-            Err(e) if test_signal => {
-                return Err(format!(
-                    "the test sweep needs the pedal's multichannel driver (USB 5/6 is the input that goes through the preset): {e}"
-                ))
-            }
-            Err(e) => Some(e),
-        }
-    };
-    #[cfg(not(all(windows, target_pointer_width = "64")))]
-    let note: Option<String> = None;
-    let mut io = crate::audio::find()?;
-    let heard = if test_signal { listen_signal(&mut io, &mut ByHand, None)? } else { listen_played(&mut io, seconds as f64)? };
-    let mut out = heard.to_json();
-    out["path"] = "normal system audio".into();
-    out["recorded_from"] = io.description.clone().into();
-    if let Some(e) = note {
-        out["note"] = format!(
-            "Recorded through Windows' normal audio (one channel, which one the pedal sends is not certain), without the dry-guitar comparison, because the pedal's multichannel driver could not be used: {e}"
-        )
-        .into();
-    }
-    Ok(out)
-}
+use crate::listen::listen_now;
 
 #[cfg(not(any(windows, target_os = "macos", feature = "linux-audio")))]
 fn listen_now(_: bool, _: u32) -> Result<serde_json::Value, String> {

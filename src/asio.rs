@@ -13,6 +13,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tonestrand_core::ears::capture::Capture;
 use tonestrand_core::ears::drivers::{candidates, map_for, Map};
 use tonestrand_core::ears::samples::SampleType;
 use tonestrand_core::ears::session::{Pair, PairIo};
@@ -82,52 +83,55 @@ struct Callbacks {
 
 /// What the driver's callbacks work on (they are plain functions, so it lives in a static).
 struct Engine {
-    inputs: Vec<(BufferInfo, SampleType)>,
-    outputs: Vec<(BufferInfo, SampleType)>,
-    recorded: Vec<Vec<f32>>,
-    play: Vec<f32>,
-    played: usize,
-    frames: usize,
-    target: usize,
-    done: bool,
-    missed: u32,
+    inputs: Vec<BufferInfo>,
+    outputs: Vec<BufferInfo>,
+    cap: Capture,
+    /// Set when a callback hit something it could not handle; the run then ends with an error.
+    failed: bool,
 }
 unsafe impl Send for Engine {}
 
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 static BUF_FRAMES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// The engine, also if a thread once panicked while holding it (nothing here is left half-changed that matters).
+fn engine() -> std::sync::MutexGuard<'static, Option<Engine>> {
+    ENGINE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A panic must never cross into the driver's thread (that would end the whole program), so the callback catches it.
 extern "system" fn buffer_switch(index: i32, _direct: i32) {
-    let Ok(mut g) = ENGINE.try_lock() else { return };
-    let Some(e) = g.as_mut() else { return };
-    let n = BUF_FRAMES.load(std::sync::atomic::Ordering::Relaxed);
-    let idx = (index & 1) as usize;
-    for (k, (info, ty)) in e.inputs.iter().enumerate() {
-        let p = info.buffers[idx] as *const u8;
-        let w = ty.bytes();
-        for i in 0..n {
-            if e.recorded[k].len() >= e.target {
-                break;
+    let r = std::panic::catch_unwind(|| {
+        let Ok(mut g) = ENGINE.try_lock() else { return };
+        let Some(e) = g.as_mut() else { return };
+        let n = BUF_FRAMES.load(std::sync::atomic::Ordering::Relaxed);
+        let idx = (index & 1) as usize;
+        let ins: Vec<&[u8]> = e
+            .inputs
+            .iter()
+            .zip(&e.cap.input_widths())
+            .map(|(info, w)| {
+                // SAFETY: the driver gave `n` samples of this type at this address for this callback.
+                unsafe { std::slice::from_raw_parts(info.buffers[idx] as *const u8, n * w) }
+            })
+            .collect();
+        let mut outs: Vec<&mut [u8]> = e
+            .outputs
+            .iter()
+            .zip(&e.cap.output_widths())
+            .map(|(info, w)| {
+                // SAFETY: as above, for writing.
+                unsafe { std::slice::from_raw_parts_mut(info.buffers[idx] as *mut u8, n * w) }
+            })
+            .collect();
+        e.cap.process(&ins, &mut outs, n);
+    });
+    if r.is_err() {
+        if let Ok(mut g) = ENGINE.try_lock() {
+            if let Some(e) = g.as_mut() {
+                e.failed = true;
             }
-            // SAFETY: the driver gave `n` samples of this type at this address for this callback.
-            let s = unsafe { std::slice::from_raw_parts(p.add(i * w), w) };
-            e.recorded[k].push(ty.decode(s));
         }
-    }
-    for (info, ty) in &e.outputs {
-        let p = info.buffers[idx] as *mut u8;
-        let w = ty.bytes();
-        for i in 0..n {
-            let v = e.play.get(e.played + i).copied().unwrap_or(0.0);
-            // SAFETY: as above, for writing.
-            let s = unsafe { std::slice::from_raw_parts_mut(p.add(i * w), w) };
-            ty.encode(v, s);
-        }
-    }
-    e.played += n;
-    e.frames += n;
-    if e.frames >= e.target + n {
-        e.done = true;
     }
 }
 
@@ -321,16 +325,11 @@ impl Asio {
             me.created = true;
             BUF_FRAMES.store(me.frames as usize, std::sync::atomic::Ordering::Relaxed);
             let n_in = me.in_types.len();
-            *ENGINE.lock().unwrap() = Some(Engine {
-                inputs: infos[..n_in].iter().copied().zip(me.in_types.iter().map(|t| t.0)).collect(),
-                outputs: infos[n_in..].iter().copied().zip(me.out_types.iter().map(|t| t.0)).collect(),
-                recorded: vec![Vec::new(); n_in],
-                play: Vec::new(),
-                played: 0,
-                frames: 0,
-                target: 0,
-                done: false,
-                missed: 0,
+            *engine() = Some(Engine {
+                inputs: infos[..n_in].to_vec(),
+                outputs: infos[n_in..].to_vec(),
+                cap: Capture::new(me.in_types.iter().map(|t| t.0).collect(), me.out_types.iter().map(|t| t.0).collect()),
+                failed: false,
             });
             Ok(me)
         }
@@ -340,11 +339,10 @@ impl Asio {
     fn run(&mut self, seconds: f64, play: Vec<f32>) -> Result<Vec<Vec<f32>>, String> {
         let target = (seconds * self.rate as f64) as usize;
         {
-            let mut g = ENGINE.lock().unwrap();
+            let mut g = engine();
             let e = g.as_mut().ok_or("the driver is not open")?;
-            e.recorded.iter_mut().for_each(Vec::clear);
-            e.play = play;
-            (e.played, e.frames, e.target, e.done) = (0, 0, target, false);
+            e.failed = false;
+            e.cap.start(target, play);
         }
         let v = vt(self.obj);
         // SAFETY: the driver object is alive until `drop`.
@@ -355,19 +353,21 @@ impl Asio {
         let mut done = false;
         while t0.elapsed() < Duration::from_secs_f64(seconds + 3.0) {
             std::thread::sleep(Duration::from_millis(20));
-            if ENGINE.lock().unwrap().as_ref().is_some_and(|e| e.done) {
+            if engine().as_ref().is_some_and(|e| e.cap.done() || e.failed) {
                 done = true;
                 break;
             }
         }
         unsafe { (v.stop)(self.obj) };
-        let mut g = ENGINE.lock().unwrap();
+        let mut g = engine();
         let e = g.as_mut().ok_or("the driver is not open")?;
+        if e.failed {
+            return Err("the driver sent audio in a form this program could not handle".into());
+        }
         if !done {
             return Err("the driver stopped delivering audio".into());
         }
-        let _ = e.missed;
-        Ok(std::mem::take(&mut e.recorded))
+        Ok(e.cap.take())
     }
 
     fn pair(&mut self, seconds: f64, play: Vec<f32>) -> Result<Pair, String> {
@@ -420,7 +420,7 @@ impl Drop for Asio {
                 (v.release)(self.obj);
             }
         }
-        *ENGINE.lock().unwrap() = None;
+        *engine() = None;
         if self.com {
             unsafe { CoUninitialize() };
         }
