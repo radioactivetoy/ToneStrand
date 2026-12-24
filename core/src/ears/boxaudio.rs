@@ -169,6 +169,7 @@ impl<'a> BoxRecorder<'a> {
 
     /// One channel (`"5"`, mono) or stereo pair (`"12"`) of the clip, fetched in pieces (each repeated if it fails) and given
     /// as mono. Reports the progress and stops at once when cancelled or when the time limit has passed.
+    #[cfg(test)]
     fn fetch(&mut self, id: u64, pair: &str, total: usize) -> Result<Vec<f32>, String> {
         let mut out = Vec::with_capacity(total);
         self.fetch_into(id, pair, total, &mut out)?;
