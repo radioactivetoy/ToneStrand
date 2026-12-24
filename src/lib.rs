@@ -10,6 +10,8 @@ pub mod editors;
 pub mod folders;
 pub mod icons;
 pub mod library;
+#[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
+pub mod listen;
 pub mod modelinfo;
 pub mod platform;
 pub use tonestrand_core::sha256;

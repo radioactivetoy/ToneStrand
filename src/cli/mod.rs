@@ -4,7 +4,7 @@
 use crate::{boxes, catalog, devpreset, session, wire};
 
 /// The command-line tools (everything else opens the window).
-pub const CLI_FLAGS: [&str; 27] = [
+pub const CLI_FLAGS: [&str; 28] = [
     "--mcp",
     "--export-catalog",
     "--export-focus",
@@ -32,6 +32,7 @@ pub const CLI_FLAGS: [&str; 27] = [
     "--hlx-check",
     "--list-models",
     "--find-boxes",
+    "--ears-helper",
 ];
 
 /// Set when any tool reported a problem: the program then exits with status 1 (the messages are unchanged).
@@ -233,6 +234,7 @@ const TOOLS: &[(&str, Tool)] = &[
     ("--hlx-check", hlx_check_tool),
     ("--list-models", |_, _| list_models_tool()),
     ("--find-boxes", |_, _| find_boxes_tool()),
+    ("--ears-helper", ears_helper_tool),
 ];
 
 /// Run the tool named in `args`, if any. Returns true when one ran (the program then exits).
@@ -259,6 +261,17 @@ pub fn run(args: &[String]) -> bool {
         }
     }
     true
+}
+
+/// Hidden: the window starts this to listen to the pedal (see `listen.rs`); not meant to be typed.
+fn ears_helper_tool(args: &[String], at: usize) {
+    #[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
+    crate::listen::helper_tool(args, at);
+    #[cfg(not(any(windows, target_os = "macos", feature = "linux-audio")))]
+    {
+        let _ = (args, at);
+        println!("{}", serde_json::json!({"err": "this build of ToneStrand cannot listen to the pedal's audio"}));
+    }
 }
 
 #[cfg(test)]
