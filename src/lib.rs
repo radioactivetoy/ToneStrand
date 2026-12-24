@@ -1,3 +1,5 @@
+#[cfg(all(windows, target_pointer_width = "64"))]
+pub mod asio;
 #[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
 pub mod audio;
 pub mod boxproxy;

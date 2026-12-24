@@ -9,6 +9,7 @@
 - **Assistant can look for NAM captures on TONE3000** (off until you switch it on, needs your TONE3000 sign-in). It can only search and open the search for you; you pick and download.
 
 - **Assistant ears (off until you switch it on).** It can ask ToneStrand to record you playing, or to play a quiet test sweep through the pedal, over USB, and gets back loudness and a frequency curve as numbers (never the audio). Every listening waits for your click. Windows and macOS builds; Linux needs `--features linux-audio`. Not tried on a pedal yet. See docs/EARS.md.
+- **Ears on Windows use the pedal's multichannel driver** (when installed): they record the processed sound (USB 1/2) and your dry guitar (USB 5/6) together and tell the assistant what the preset did to your own playing, and the test sweep goes into USB 5/6 (set the preset's Input block to USB 5/6 first). The old 3/4 assumption is gone. Not tried on a pedal.
 
 ## 1.0.1 - 2026-12-23
 

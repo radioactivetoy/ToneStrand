@@ -69,19 +69,25 @@ pub fn analyse_response(played: &[f32], recorded: &[f32], sample_rate: u32) -> R
     let sum = |s: &[f64], from: f64, to: f64| -> f64 {
         s.iter().enumerate().filter(|(k, _)| (*k as f64 * bin_hz) >= from && (*k as f64 * bin_hz) < to).map(|(_, p)| p).sum()
     };
+    // A band where the input has (almost) no energy says nothing about the preset: leave it out.
+    let top_in = BANDS.iter().map(|b| sum(&sx, b.from, b.to)).fold(0.0, f64::max);
+    let has_input = |p: f64| p > top_in * 1e-5;
     let bands: Vec<BandGain> = BANDS
         .iter()
+        .filter(|b| has_input(sum(&sx, b.from, b.to)))
         .map(|b| BandGain {
             name: b.name,
             from_hz: b.from,
             to_hz: b.to,
-            gain_db: 10.0 * (sum(&sy, b.from, b.to).max(1e-20) / sum(&sx, b.from, b.to).max(1e-20)).log10(),
+            gain_db: round1(10.0 * (sum(&sy, b.from, b.to).max(1e-20) / sum(&sx, b.from, b.to).max(1e-20)).log10()),
         })
         .collect();
     let (tx, ty) = (third_octave_powers(&sx, bin_hz), third_octave_powers(&sy, bin_hz));
+    let top_third = tx.iter().cloned().fold(0.0, f64::max);
     let curve = super::report::THIRD_OCTAVES
         .iter()
         .zip(tx.iter().zip(&ty))
+        .filter(|(_, (x, _))| **x > top_third * 1e-5)
         .map(|(&hz, (x, y))| CurvePoint { hz, db: round1(10.0 * (y.max(1e-20) / x.max(1e-20)).log10()) })
         .collect();
     let energy = |v: &[f32]| v.iter().map(|&s| (s as f64).powi(2)).sum::<f64>();
@@ -126,7 +132,7 @@ mod tests {
         // The curve falls with pitch too (the fake is a one-pole low-pass: -3 dB at about 1.9 kHz).
         let at = |hz: f64| r.curve.iter().find(|p| p.hz == hz).unwrap().db;
         assert!(at(200.0) > 9.0 && at(8000.0) < at(1000.0) - 6.0, "{} {} {}", at(200.0), at(1000.0), at(8000.0));
-        assert_eq!(r.curve.len(), 22);
+        assert_eq!(r.curve.len(), 22, "a sweep has energy in every band");
     }
 
     #[test]
@@ -134,5 +140,36 @@ mod tests {
         let played = with_padding(&sweep(48_000, -30.0), 48_000, 0.5);
         assert_eq!(analyse_response(&played, &vec![0.0; played.len()], 48_000), Err(EarsError::Silent));
         assert_eq!(analyse_response(&[0.1; 100], &[0.1; 100], 48_000), Err(EarsError::TooShort));
+    }
+}
+
+#[cfg(test)]
+mod dry_wet_tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    /// A guitar-like dry signal: a few strong low harmonics only (nothing above ~3 kHz).
+    fn dry(secs: f64, fs: u32) -> Vec<f32> {
+        (0..(secs * fs as f64) as usize)
+            .map(|i| {
+                let t = i as f64 / fs as f64;
+                let env = 0.5 + 0.5 * (2.0 * PI * 0.7 * t).sin();
+                (env * [(110.0, 0.5), (220.0, 0.3), (330.0, 0.2), (880.0, 0.1), (1760.0, 0.05)]
+                    .iter()
+                    .map(|(f, a)| a * (2.0 * PI * f * t).sin())
+                    .sum::<f64>()) as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bands_where_the_player_gave_nothing_are_left_out() {
+        let d = dry(6.0, 48_000);
+        let wet: Vec<f32> = d.iter().map(|v| v * 2.0).collect();
+        let r = analyse_response(&d, &wet, 48_000).unwrap();
+        assert!((r.level_change_db - 6.0).abs() < 0.3, "{}", r.level_change_db);
+        assert!(r.bands.iter().all(|b| b.name != "air" && b.name != "treble"), "{:?}", r.bands.iter().map(|b| b.name).collect::<Vec<_>>());
+        assert!(r.curve.iter().all(|p| p.hz < 6000.0), "{:?}", r.curve);
+        assert!(r.curve.iter().any(|p| p.hz == 250.0));
     }
 }

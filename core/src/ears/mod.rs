@@ -9,6 +9,7 @@ mod fft;
 mod loudness;
 mod report;
 pub mod response;
+pub mod samples;
 pub mod session;
 pub mod signal;
 

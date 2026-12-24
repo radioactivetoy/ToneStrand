@@ -89,9 +89,37 @@ fn listen_now(test_signal: bool, seconds: u32) -> Result<serde_json::Value, Stri
             Ok(())
         }
     }
+    // On Windows the pedal's own multichannel driver comes first: it has the processed sound (USB 1/2), the dry guitar
+    // (USB 5/6) and the re-amp input. Without it, Windows' normal audio path is the fallback (one channel, no sweep).
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    let note: Option<String> = {
+        use tonestrand_core::ears::session::{listen_played_pair, listen_signal_pair};
+        match crate::asio::Asio::open(!test_signal, test_signal) {
+            Ok(mut a) => {
+                let heard =
+                    if test_signal { listen_signal_pair(&mut a, &mut ByHand, None)? } else { listen_played_pair(&mut a, seconds as f64)? };
+                return Ok(heard.to_json());
+            }
+            Err(e) if test_signal => {
+                return Err(format!(
+                    "the test sweep needs the pedal's multichannel driver (USB 5/6 is the input that goes through the preset): {e}"
+                ))
+            }
+            Err(e) => Some(e),
+        }
+    };
+    #[cfg(not(all(windows, target_pointer_width = "64")))]
+    let note: Option<String> = None;
     let mut io = crate::audio::find()?;
     let heard = if test_signal { listen_signal(&mut io, &mut ByHand, None)? } else { listen_played(&mut io, seconds as f64)? };
-    Ok(heard.to_json())
+    let mut out = heard.to_json();
+    if let Some(e) = note {
+        out["note"] = format!(
+            "Recorded through Windows' normal audio (one channel, which one the pedal sends is not certain), without the dry-guitar comparison, because the pedal's multichannel driver could not be used: {e}"
+        )
+        .into();
+    }
+    Ok(out)
 }
 
 #[cfg(not(any(windows, target_os = "macos", feature = "linux-audio")))]
@@ -705,7 +733,7 @@ impl App {
                     if signal {
                         ui.label("ToneStrand will play a quiet test sweep through your pedal for about 6 seconds and measure what comes back.");
                         ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped. Turn the volume down first if you like.").color(orange()));
-                        ui.label(RichText::new("The preset's Input block must be set to the pedal's USB return for this to measure anything; ToneStrand does not change it for you yet.").color(muted()));
+                        ui.label(RichText::new("Set the preset's Input block to USB 5/6 first, or nothing goes through the preset; ToneStrand does not change it for you yet. On Windows this uses the pedal's multichannel driver.").color(muted()));
                     } else {
                         ui.label(format!("ToneStrand will record {} seconds from your pedal while you play, and measure it.", a.seconds));
                     }

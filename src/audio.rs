@@ -13,9 +13,10 @@ use tonestrand_core::ears::session::{AudioIo, Recording};
 
 /// Names the pedals show up under in the sound settings (lower case).
 const NAMES: [&str; 4] = ["helix", "hx ", "line 6", "pod go"];
-/// Which output channels (from 0) take the test signal: USB 3/4, the re-amp return, when the pedal has four or more.
-/// UNVERIFIED for each unit; the USB listing of the pedal decides.
-const PLAY_CHANNELS: [usize; 2] = [2, 3];
+/// Which output channels (from 0) take the test signal: USB 5/6, the re-amp input of the HX Stomp (the one that goes
+/// through the preset; USB 1/2 and 3/4 only play back to the outputs and skip it). Documented for the HX Stomp,
+/// not checked for other units.
+const PLAY_CHANNELS: [usize; 2] = [4, 5];
 /// Which input channels (from 0) are the pedal's main output: USB 1/2.
 const HEAR_CHANNELS: [usize; 2] = [0, 1];
 
@@ -88,7 +89,7 @@ fn output_stream<T: SizedSample + FromSample<f32> + 'static>(
 ) -> Result<Stream, String> {
     let ch = cfg.channels as usize;
     let mut at = 0usize;
-    let targets: Vec<usize> = if ch >= 4 { PLAY_CHANNELS.to_vec() } else { vec![0, 1] };
+    let targets: Vec<usize> = PLAY_CHANNELS.to_vec();
     dev.build_output_stream(
         cfg,
         move |data: &mut [T], _| {
@@ -122,6 +123,12 @@ impl PedalAudio {
                     .find(|r| r.min_sample_rate().0 <= self.rate && self.rate <= r.max_sample_rate().0)
                     .ok_or("the pedal's audio output does not run at the same rate as its input")?
                     .with_sample_rate(cpal::SampleRate(self.rate));
+                if (range.channels() as usize) <= PLAY_CHANNELS[1] {
+                    return Err(format!(
+                        "this audio path offers only {} output channels for the pedal, which play to its outputs and skip the preset. The test sweep needs USB 5/6 (the pedal's multichannel driver on Windows, or macOS).",
+                        range.channels()
+                    ));
+                }
                 let ocfg: StreamConfig = range.clone().into();
                 let s = by_format!(range.sample_format(), output_stream, out, &ocfg, Arc::new(signal.to_vec()))?;
                 s.play().map_err(|e| format!("could not start playing: {e}"))?;

@@ -68,5 +68,10 @@ autocfg = { path = "vendor/autocfg" }
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 cpal = "0.15"
 
+# Windows only: the pedal's multichannel (ASIO) driver is called through COM, written in Rust (src/asio.rs), so no C
+# compiler is needed. Same `windows` version as cpal uses, so the build has one copy.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.54", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+
 [features]
 linux-audio = ["dep:cpal"]

@@ -281,6 +281,11 @@ taken down promptly.
   trademarks of their respective owners. Those owners are not associated with Line 6 or with
   ToneStrand and have not endorsed either. The names are used only to describe the sound each
   model is designed to recall, and in this project's own words.
+- ASIO® is a registered trademark of Steinberg Media Technologies GmbH. ToneStrand's optional "ears" (the assistant
+  listening to the pedal, Windows) call the pedal's multichannel driver through that interface, using Steinberg's ASIO SDK
+  under its GPL version 3 option. See [docs/EARS.md](docs/EARS.md).
+
+  <img src="assets/logos/asio-compatible-logo.png" alt="ASIO compatible" width="120">
 - Helrig Box is the name of its makers' product and is used only to say ToneStrand works with it.
   See the box's build guide at [box.helrig.com](https://box.helrig.com/), its repository
   [maveric1977/helrig-box](https://github.com/maveric1977/helrig-box), and the open-source

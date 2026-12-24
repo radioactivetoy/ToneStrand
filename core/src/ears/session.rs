@@ -38,12 +38,33 @@ impl Drop for Restore<'_> {
     }
 }
 
+/// Several channels recorded together: what came out of the pedal (processed) and, when there is one, the dry guitar.
+pub struct Pair {
+    pub wet: Vec<f32>,
+    pub dry: Option<Vec<f32>>,
+    pub sample_rate: u32,
+    /// What each side was recorded from, as the driver names it (shown to the assistant so a wrong channel is visible).
+    pub wet_from: String,
+    pub dry_from: String,
+}
+
+/// A sound card that can record the processed and the dry guitar at once (the pedal's own multichannel driver).
+pub trait PairIo {
+    fn sample_rate(&self) -> u32;
+    /// Records both for `seconds`.
+    fn record_pair(&mut self, seconds: f64) -> Result<Pair, String>;
+    /// Plays `signal` into the pedal's re-amp input and records what comes back (the dry side is not used).
+    fn play_and_record_pair(&mut self, signal: &[f32]) -> Result<Pair, String>;
+}
+
 #[derive(Debug)]
 pub enum Heard {
     /// You playing: what the recording sounds like.
     Played(EarsReport),
     /// The test signal: what the preset did to it, and what came back.
     Signal { response: ResponseReport, heard: EarsReport },
+    /// You playing, recorded processed and dry together: what the preset did to your own playing.
+    PlayedDry { response: ResponseReport, heard: EarsReport, wet_from: String, dry_from: String },
 }
 
 impl Heard {
@@ -53,6 +74,9 @@ impl Heard {
         match self {
             Heard::Played(r) => json!({"how": "played", "heard": r,
                 "next": "These are measurements of what the player played. LUFS compares between calls; the curve is relative to its loudest band. Say what you see and what you would change; the player judges how it sounds."}),
+            Heard::PlayedDry { response, heard, wet_from, dry_from } => json!({"how": "played", "heard": heard,
+                "response_to_the_players_own_playing": response, "recorded_from": {"processed": wet_from, "dry_guitar": dry_from},
+                "next": "'response_to_the_players_own_playing' is what the preset did to the dry guitar the player just played (gain per third-octave band, level change). Bands where the playing had no energy are left out, so it is not a full curve. 'heard' is the processed sound's loudness and curve. If 'recorded_from' names look wrong, tell the player. Change one thing, measure again."}),
             Heard::Signal { response, heard } => json!({"how": "test_signal", "response": response, "heard": heard,
                 "next": "'response' is what the preset does to a flat test sweep (gain per third-octave band, level change). 'heard' is the loudness of what came back. Change one thing, measure again, and compare. The player judges how it sounds."}),
         }
@@ -65,6 +89,37 @@ pub const MAX_SECONDS: f64 = 15.0;
 pub fn listen_played(io: &mut dyn AudioIo, seconds: f64) -> Result<Heard, String> {
     let rec = io.record(seconds.clamp(2.0, MAX_SECONDS))?;
     analyse(&rec.samples, rec.sample_rate).map(Heard::Played).map_err(|e: EarsError| e.to_string())
+}
+
+/// Records the player on the processed and the dry channel together and compares them.
+pub fn listen_played_pair(io: &mut dyn PairIo, seconds: f64) -> Result<Heard, String> {
+    let p = io.record_pair(seconds.clamp(2.0, MAX_SECONDS))?;
+    let heard = analyse(&p.wet, p.sample_rate).map_err(|e| e.to_string())?;
+    let Some(dry) = p.dry else {
+        return Ok(Heard::Played(heard));
+    };
+    let response = analyse_response(&dry, &p.wet, p.sample_rate).map_err(|e| match e {
+        EarsError::Silent => "the dry channel is silent: is the guitar plugged in and playing?".to_owned(),
+        other => other.to_string(),
+    })?;
+    Ok(Heard::PlayedDry { response, heard, wet_from: p.wet_from, dry_from: p.dry_from })
+}
+
+/// The test sweep through a card that has the pedal's re-amp input. Same safety as `listen_signal`.
+pub fn listen_signal_pair(io: &mut dyn PairIo, route: &mut dyn InputRoute, level_dbfs: Option<f64>) -> Result<Heard, String> {
+    struct OneChannel<'a>(&'a mut dyn PairIo);
+    impl AudioIo for OneChannel<'_> {
+        fn sample_rate(&self) -> u32 {
+            self.0.sample_rate()
+        }
+        fn record(&mut self, seconds: f64) -> Result<Recording, String> {
+            self.0.record_pair(seconds).map(|p| Recording { samples: p.wet, sample_rate: p.sample_rate })
+        }
+        fn play_and_record(&mut self, signal: &[f32]) -> Result<Recording, String> {
+            self.0.play_and_record_pair(signal).map(|p| Recording { samples: p.wet, sample_rate: p.sample_rate })
+        }
+    }
+    listen_signal(&mut OneChannel(io), route, level_dbfs)
 }
 
 /// Plays the quiet sweep through the pedal and measures the answer. The route is switched to USB first and is
@@ -166,6 +221,46 @@ mod tests {
         let e = listen_signal(&mut Io { fail: false, gain: 1.0 }, &mut r, None).unwrap_err();
         assert!(e.contains("not answering"));
         assert!(log.borrow().contains(&"restore"));
+    }
+
+    struct Pairs {
+        gain: f32,
+        dry_on: bool,
+    }
+    impl PairIo for Pairs {
+        fn sample_rate(&self) -> u32 {
+            48_000
+        }
+        fn record_pair(&mut self, seconds: f64) -> Result<Pair, String> {
+            let n = (seconds * 48_000.0) as usize;
+            let dry: Vec<f32> = (0..n).map(|i| 0.2 * (i as f32 * 0.03).sin() + 0.1 * (i as f32 * 0.09).sin()).collect();
+            let wet = dry.iter().map(|v| v * self.gain).collect();
+            Ok(Pair { wet, dry: self.dry_on.then_some(dry), sample_rate: 48_000, wet_from: "USB 1".into(), dry_from: "USB 5".into() })
+        }
+        fn play_and_record_pair(&mut self, signal: &[f32]) -> Result<Pair, String> {
+            let wet = signal.iter().map(|v| v * self.gain).collect();
+            Ok(Pair { wet, dry: None, sample_rate: 48_000, wet_from: "USB 1".into(), dry_from: String::new() })
+        }
+    }
+
+    #[test]
+    fn processed_and_dry_are_compared_and_the_channel_names_are_reported() {
+        let h = listen_played_pair(&mut Pairs { gain: 2.0, dry_on: true }, 5.0).unwrap();
+        let Heard::PlayedDry { response, wet_from, dry_from, .. } = &h else { panic!("{h:?}") };
+        assert!((response.level_change_db - 6.0).abs() < 0.3, "{}", response.level_change_db);
+        assert_eq!((wet_from.as_str(), dry_from.as_str()), ("USB 1", "USB 5"));
+        assert!(h.to_json()["recorded_from"]["dry_guitar"] == "USB 5");
+        // Without a dry channel it falls back to measuring the processed sound alone.
+        assert!(matches!(listen_played_pair(&mut Pairs { gain: 1.0, dry_on: false }, 3.0).unwrap(), Heard::Played(_)));
+    }
+
+    #[test]
+    fn the_sweep_through_a_pair_card_puts_the_input_back_too() {
+        let mut r = Route::default();
+        let log = r.log.clone();
+        let h = listen_signal_pair(&mut Pairs { gain: 2.0, dry_on: false }, &mut r, None).unwrap();
+        assert!(matches!(h, Heard::Signal { .. }));
+        assert_eq!(*log.borrow().last().unwrap(), "restore");
     }
 
     #[test]
