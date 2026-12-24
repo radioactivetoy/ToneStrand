@@ -60,7 +60,7 @@ impl App {
                     run.result = Some(rx);
                     let (ctx, seconds) = (self.llm.ctx.clone(), run.seconds);
                     std::thread::spawn(move || {
-                        let _ = tx.send(crate::listen::listen_now(true, seconds));
+                        let _ = tx.send(super::llm::listen_now(true, seconds));
                         if let Some(c) = ctx {
                             c.request_repaint();
                         }

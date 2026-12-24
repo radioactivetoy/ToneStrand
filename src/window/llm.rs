@@ -80,10 +80,10 @@ pub(super) struct Llm {
 }
 
 #[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
-use crate::listen::listen_now;
+pub(super) use crate::listen::listen_now;
 
 #[cfg(not(any(windows, target_os = "macos", feature = "linux-audio")))]
-fn listen_now(_: bool, _: u32) -> Result<serde_json::Value, String> {
+pub(super) fn listen_now(_: bool, _: u32) -> Result<serde_json::Value, String> {
     Err("this build of ToneStrand cannot listen to the pedal's audio".into())
 }
 
