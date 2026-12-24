@@ -113,6 +113,7 @@ impl App {
     }
 
     fn on_disconnected(&mut self, why: String) {
+        self.llm_pedal_lost();
         self.busy = None;
         self.link = None;
         self.connected = None;

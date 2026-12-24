@@ -216,6 +216,8 @@ impl eframe::App for App {
                 self.settings.save();
             }
         }
+        // The assistant's own changes to the pedal (Input block, snapshot, preset) are put back before the link closes.
+        self.llm_stop();
         // Let a write in progress finish (the thread takes Disconnect after its current
         // command) rather than cutting it off when the program exits.
         if let Some(link) = &mut self.link {

@@ -64,8 +64,9 @@ looper, or TONE3000 (and so none for its sign-in).
   footswitch editing beyond rename and footswitch assignment is not done.
 - The effect names are the pedal's (and the real gear from the effects list); `search_effects` ranks by words, it is not
   a fuzzy search.
-- Nothing here has been tried on a pedal. Live edits use the same commands as the editor; the caps need checking on
-  hardware before they are trusted. Say what you tried when you report a problem.
+- Tried on one HX Stomp on Windows with Claude Desktop (December 2026); nothing else. The caps (80% of a range, 30% per
+  step) are not measured on real sound. Say what you tried when you report a problem. The plain-language guide is
+  [ASSISTANT.md](ASSISTANT.md).
 - Code: `core/src/llmbridge/` (rules, engine, channel), `src/cli/mcp.rs` (`--mcp`), `src/window/llm.rs` and
   `llm_settings.rs` (app side). Design: `docs/superpowers/specs/2026-12-22-llm-mcp-bridge-design.md`.
 

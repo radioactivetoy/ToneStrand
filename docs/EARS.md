@@ -4,7 +4,7 @@ The assistant cannot hear audio. ToneStrand listens for it and gives it **number
 loudness (LUFS), peak, brightness and a third-octave frequency curve from 100 Hz to 12.5 kHz. Nothing is saved.
 Switched on under Settings > Assistant ("Let the assistant listen to my pedal"); every listening waits for a click.
 
-Not tried on a real pedal yet. What the tests cover is the measuring, with made-up signals.
+Tried on one HX Stomp on Windows (December 2026). macOS, Linux and other units are not tried. The automatic tests cover the measuring, with made-up signals.
 
 ## Two ways to measure (tool `listen_to_pedal`)
 

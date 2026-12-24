@@ -215,6 +215,18 @@ impl App {
         }
     }
 
+    /// The pedal's link ended: approvals given for this session and what was remembered about the pedal do not carry
+    /// over to whatever is connected next (a different pedal, or the same one after a power cycle).
+    pub(super) fn llm_pedal_lost(&mut self) {
+        self.llm.live_ok = false;
+        self.llm.snap_ok = false;
+        if let Some(a) = self.llm.snap_ask.take() {
+            let _ = a.reply.send(Reply::err("the pedal was disconnected. The pedal was not switched."));
+        }
+        self.llm.snap_forget();
+        self.llm.preset.forget_pedal();
+    }
+
     /// Switch the assistant off now: pending asks are declined, the listener closes. Applied changes stay (and can be undone).
     pub(super) fn llm_stop(&mut self) {
         for p in self.llm.pending.drain(..) {
@@ -929,6 +941,13 @@ impl App {
             return;
         }
         let p = self.llm.pending.remove(0);
+        // The card was made for live or for drafts; if the setting changed while it was open, it no longer applies.
+        if accept && self.llm_target().map(|(_, live)| live).ok() != Some(p.live) {
+            let _ = p.reply.send(Reply::err(
+                "the preset or the live/drafts setting changed while the player was deciding, so nothing was applied. Send the change again.",
+            ));
+            return;
+        }
         if !accept {
             let _ = p.reply.send(Reply::err(
                 "declined: the player chose not to apply this change. Nothing was changed. Ask what they would prefer instead.",
@@ -1368,6 +1387,30 @@ mod tests {
         a.llm_decide(true);
         let r = rx.try_recv().unwrap();
         assert!(r.is_error && r.text.contains("changed while"), "{r:?}");
+    }
+
+    #[test]
+    fn a_card_made_for_drafts_is_not_applied_after_the_setting_moves_to_live() {
+        let mut a = app_with_preset();
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[]), reply: tx });
+        assert_eq!(a.llm.pending.len(), 1);
+        a.settings.llm.mode = Mode::Live;
+        a.llm_decide(true);
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("changed while"), "{r:?}");
+        assert!(!a.llm.live_ok, "approving a stale card must not allow live editing");
+    }
+
+    #[test]
+    fn losing_the_pedal_ends_the_session_approvals() {
+        let mut a = app();
+        a.llm.live_ok = true;
+        a.llm.snap_ok = true;
+        a.llm.snap_home = Some(2);
+        a.llm_pedal_lost();
+        assert!(!a.llm.live_ok && !a.llm.snap_ok && a.llm.snap_home.is_none());
+        assert!(a.llm.preset_idle());
     }
 
     #[test]

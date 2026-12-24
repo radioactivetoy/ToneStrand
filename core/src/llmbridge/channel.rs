@@ -5,7 +5,7 @@
 //! `{"key", "tool", "args"}`, each line out `{"text", "is_error"}`. The tool list is checked here (`parse_call`)
 //! before the app sees anything: an unknown tool never reaches it.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -125,9 +125,11 @@ fn serve(stream: TcpStream, key: &str, tx: Sender<Request>, stop: &AtomicBool) {
     let mut line = String::new();
     while !stop.load(Ordering::Relaxed) {
         line.clear();
-        match reader.read_line(&mut line) {
+        // At most 1 MiB per line, so a stray program cannot make the app hold an endless line in memory.
+        match (&mut reader).take((1 << 20) + 1).read_line(&mut line) {
             Ok(0) => return,
             Ok(n) if n > 1 << 20 => return,
+            Ok(_) if !line.ends_with('\n') => return,
             Ok(_) => {}
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
             Err(_) => return,

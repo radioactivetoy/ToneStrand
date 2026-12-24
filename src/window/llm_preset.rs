@@ -38,6 +38,14 @@ pub(super) struct PresetState {
 }
 
 impl PresetState {
+    /// The pedal went away: nothing allowed or remembered for it carries over to the next connection.
+    pub(super) fn forget_pedal(&mut self) {
+        self.ask = None;
+        self.wait = None;
+        self.ok = false;
+        self.home = None;
+    }
+
     #[cfg(test)]
     pub(super) fn is_idle(&self) -> bool {
         self.ask.is_none() && self.wait.is_none() && !self.ok && self.home.is_none()

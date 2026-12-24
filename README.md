@@ -117,6 +117,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   pictures and details, like captures, and download one to your library on request. Each download keeps its creator, license and
   TONE3000 page beside it, is checked for the A2 Lite block, and can be checked later for a newer version. Powered by TONE3000
   ([docs/TONE3000.md](docs/TONE3000.md)).
+- **AI assistant** (optional, off until you switch it on): an AI app such as Claude builds and edits presets with you and can listen to the pedal over USB; every change is checked, asks where it matters, and never saves to a slot ([docs/ASSISTANT.md](docs/ASSISTANT.md)).
 - **HXtra** (optional community firmware for HX Stomp): its snapshots 4-6 shown read only ([docs/HXTRA.md](docs/HXTRA.md)).
 - Effect photos and descriptions, real-gear names (optional), effect-type icons, DSP estimate
   per path, a dark or light look (or follow the computer), and a choice of accent colour in Settings.
@@ -230,6 +231,7 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 | [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
 | [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
 | [docs/TONE3000.md](docs/TONE3000.md) | The TONE3000 capture browser: sign-in, search, download, what the API gives and what was checked live |
+| [docs/ASSISTANT.md](docs/ASSISTANT.md) | The AI assistant in plain words: switching it on, what it can and cannot do, what always asks, listening to the pedal |
 | [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md) | The AI assistant (MCP): what it can do, the safety rules, how to connect it |
 | [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
 | [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
