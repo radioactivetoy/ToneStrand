@@ -4,6 +4,7 @@
 
 ### Added
 
+- Tone match: the assistant can ask you to pick a recording of a guitar sound you like; ToneStrand measures it on your computer, compares its frequency curve with what you played through the pedal (overall level left out) and gives the assistant only the differences as numbers, with a warning when the file looks like a full mix. The audio, the file name and the folder never leave your computer.
 - On an HX Stomp the assistant's test sweep now switches the Input block to USB 5/6 itself, reads it back, and puts your own source back afterwards (also after a failure); it is never saved. The sweep card has "Allow for 5 minutes", with the time left and a Stop button in the assistant strip.
 - Before the assistant's test sweep, ToneStrand now reads the pedal's Input block and does not start the sweep when it is not on the re-amp input (USB 5/6 on a Stomp), telling the assistant what to set instead. It only reads; nothing is changed on the pedal.
 - Fixed: the assistant's test sweep could close the whole program on Windows (the second recording of the sweep hit an empty list inside the audio driver's callback). Listening now runs in a separate helper process too, so a failure in the audio path only ends that listen, not the window with your unsaved drafts.

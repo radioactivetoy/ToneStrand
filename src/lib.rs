@@ -14,6 +14,7 @@ pub mod library;
 pub mod listen;
 pub mod modelinfo;
 pub mod platform;
+pub mod refaudio;
 pub use tonestrand_core::sha256;
 pub mod theme;
 pub mod tonelib;
