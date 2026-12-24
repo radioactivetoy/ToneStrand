@@ -66,6 +66,9 @@ fn find_lag(played: &[f32], recorded: &[f32], max_lag: usize) -> (usize, f64) {
 
 /// A match clearer than this is taken as real (noise alone stays below 6).
 const CLEAR_MATCH: f64 = 12.0;
+/// How alike the dry guitar and the processed sound must be (correlation coefficient) before figures are given for playing.
+/// A riff repeats itself, so the sweep's sharp-peak "clarity" is no measure here; below this the match is too weak to trust.
+const MIN_SIMILARITY: f64 = 0.3;
 /// The longest believable delay through a pedal and its driver.
 const MAX_DELAY_SECONDS: f64 = 0.3;
 
@@ -73,14 +76,24 @@ const MAX_DELAY_SECONDS: f64 = 0.3;
 /// must have started at the same moment as `played`. The sweep must be clearly found in the recording, at a believable
 /// delay (up to 0.3 s); otherwise `NoMatch`, never a figure.
 pub fn analyse_response(played: &[f32], recorded: &[f32], sample_rate: u32) -> Result<ResponseReport, EarsError> {
-    respond(played, recorded, sample_rate, 1.0, |lag_s, clarity, _| clarity >= CLEAR_MATCH && lag_s <= MAX_DELAY_SECONDS)
+    respond(played, recorded, sample_rate, 1.0, Input::Sweep, |lag_s, clarity, _| clarity >= CLEAR_MATCH && lag_s <= MAX_DELAY_SECONDS)
 }
 
 /// Compares the dry guitar with the processed sound recorded at the same time (the same sound card clock, so the
 /// delay is tiny). A played phrase is not a sweep: it repeats itself, so instead of a sharp peak the two must simply
-/// be alike (correlation coefficient of at least 0.15 at a delay of up to 50 ms), which noise and unrelated sound are not.
+/// be alike (correlation coefficient of at least 0.3 at a delay of up to 50 ms), so that noise, unrelated sound and a match
+/// too weak to trust give no figures. Bands where the dry guitar is weak
+/// (more than 20 dB under its strongest band) are left out: there the output is mostly what a distorting preset makes up,
+/// not gain.
 pub fn analyse_dry_wet(dry: &[f32], wet: &[f32], sample_rate: u32) -> Result<ResponseReport, EarsError> {
-    respond(dry, wet, sample_rate, 0.05, |lag_s, _, r| lag_s <= 0.05 && r >= 0.15)
+    respond(dry, wet, sample_rate, 0.05, Input::Played, |lag_s, _, r| lag_s <= 0.05 && r >= MIN_SIMILARITY)
+}
+
+/// What was sent in: a test sweep (flat spectrum) or the player's own playing.
+#[derive(Clone, Copy, PartialEq)]
+enum Input {
+    Sweep,
+    Played,
 }
 
 fn respond(
@@ -88,6 +101,7 @@ fn respond(
     recorded: &[f32],
     sample_rate: u32,
     max_lag_s: f64,
+    input: Input,
     accept: impl Fn(f64, f64, f64) -> bool,
 ) -> Result<ResponseReport, EarsError> {
     let fs = sample_rate as f64;
@@ -118,7 +132,8 @@ fn respond(
     let top_in = BANDS.iter().map(|b| sum(&sx, b.from, b.to)).fold(0.0, f64::max);
     // Only where the input really has energy (within 30 dB of its strongest band): where it has little, the output is
     // mostly what the preset adds (harmonics, noise), and a gain there would only mislead.
-    let has_input = |p: f64| p > top_in * 1e-3;
+    let rel = if input == Input::Played { 1e-2 } else { 1e-3 };
+    let has_input = |p: f64| p > top_in * rel;
     let bands: Vec<BandGain> = BANDS
         .iter()
         .filter(|b| has_input(sum(&sx, b.from, b.to)))
@@ -272,5 +287,22 @@ mod dry_wet_tests {
         assert!(analyse_dry_wet(&d, &wet, 48_000).is_ok());
         let other: Vec<f32> = (0..d.len()).map(|i| 0.1 * ((i as f32 * 0.37).sin() * (i as f32 * 0.0011).cos())).collect();
         assert_eq!(analyse_dry_wet(&d, &other, 48_000), Err(EarsError::NoMatch));
+    }
+
+    #[test]
+    fn a_band_the_dry_guitar_barely_reached_is_not_given_a_gain_even_if_the_preset_fills_it() {
+        // A low riff with a trace of 3 kHz (40 dB down); a distorting preset makes plenty of 3 kHz from it.
+        let n = 48_000 * 6;
+        let d: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / 48_000.0;
+                0.3 * (2.0 * std::f32::consts::PI * 196.0 * t).sin() * (1.0 + 0.5 * (t * 3.0).sin())
+                    + 0.003 * (2.0 * std::f32::consts::PI * 3000.0 * t).sin()
+            })
+            .collect();
+        let wet: Vec<f32> = d.iter().map(|v| (v * 20.0).tanh() * 0.3).collect();
+        let r = analyse_dry_wet(&d, &wet, 48_000).unwrap();
+        assert!(r.bands.iter().all(|b| b.from_hz > 3500.0 || b.to_hz < 2000.0), "{:?}", r.bands);
+        assert!(r.curve.iter().all(|p| p.hz < 2000.0), "{:?}", r.curve);
     }
 }

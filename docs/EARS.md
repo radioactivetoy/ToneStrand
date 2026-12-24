@@ -168,6 +168,13 @@ alone. After 10 minutes it gives up and tells the player which source to set by 
 A Box whose firmware cannot record, or cannot play the test signal, answers in plain words that the pedal has to be plugged into
 the computer by USB for that.
 
+## What the answer says about the pedal
+
+Every listening answer has a `pedal` entry: the preset name, slot and snapshot that were active when it started (as ToneStrand
+knows them from the pedal link), `changed_during_listening`, and the state at the end plus a warning if it changed. Without a
+connected pedal it says it does not know. For playing, the response figures (gain per band) need the dry and processed sound
+to be alike (correlation of at least 0.3) and leave out bands where the dry guitar is more than 20 dB under its strongest band.
+
 ## The listening panel
 
 While anything listens (USB or Box), the ToneStrand window shows a panel at the top until it ends, with a Cancel button:

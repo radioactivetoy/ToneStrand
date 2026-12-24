@@ -19,11 +19,44 @@ pub(super) const LISTEN_LIMIT: Duration = Duration::from_secs(150);
 const RESULT_UP: Duration = Duration::from_secs(5);
 const ERROR_UP: Duration = Duration::from_secs(10);
 
+/// Which preset, slot and snapshot were active when the listening began, the latest seen, and whether they changed.
+#[derive(Default)]
+pub(super) struct PedalTrack {
+    pub(super) start: Option<serde_json::Value>,
+    pub(super) last: Option<serde_json::Value>,
+    pub(super) changed: bool,
+}
+
+impl PedalTrack {
+    /// What goes into the assistant's answer: the state during the listening, and a plain warning if it changed.
+    pub(super) fn to_json(&self) -> serde_json::Value {
+        let Some(start) = &self.start else {
+            return serde_json::json!({"known": false, "note": "ToneStrand is not connected to the pedal, so it does not know which preset or snapshot was active. Ask the player."});
+        };
+        let mut v = start.clone();
+        v["known"] = true.into();
+        v["changed_during_listening"] = self.changed.into();
+        if self.changed {
+            v["at_end"] = self.last.clone().unwrap_or_default();
+            v["note"] = "the preset or snapshot changed while it was listening, so this measurement mixes two sounds. Do not rely on it; ask the player to try again without switching.".into();
+        }
+        v
+    }
+
+    pub(super) fn see(&mut self, now: Option<serde_json::Value>) {
+        if now.is_some() && now != self.last {
+            self.changed |= self.last.is_some();
+            self.last = now;
+        }
+    }
+}
+
 pub(super) type Outcome = Arc<Mutex<Option<Result<(), String>>>>;
 
 pub(super) struct Listening {
     pub(super) latest: Arc<Mutex<Option<Update>>>,
     pub(super) outcome: Outcome,
+    pub(super) track: Arc<Mutex<PedalTrack>>,
     /// A test sweep (the player does not play) or a recording of the player.
     pub(super) sweep: bool,
     pub(super) via_box: bool,
@@ -41,6 +74,7 @@ impl Listening {
         Listening {
             latest: Arc::new(Mutex::new(None)),
             outcome: Arc::new(Mutex::new(None)),
+            track: Arc::new(Mutex::new(PedalTrack::default())),
             sweep,
             via_box,
             seconds,
@@ -87,6 +121,25 @@ fn lines(l: &Listening, left_to_start: Option<f64>) -> (String, String, Option<f
 }
 
 impl App {
+    /// The preset (name and slot) and snapshot the pedal has loaded now, as far as ToneStrand knows.
+    pub(super) fn llm_pedal_state(&self) -> Option<serde_json::Value> {
+        self.link.as_ref()?;
+        let c = self.current.as_ref()?;
+        let snapshot = self.docs.iter().find(|d| d.is_live()).and_then(|d| match &d.kind {
+            DocKind::Device { preset, .. } => Some(preset.current_snapshot() + 1),
+            _ => None,
+        });
+        Some(serde_json::json!({"preset": c.2, "slot": slot_label(c.1 as usize), "snapshot": snapshot}))
+    }
+
+    /// Starts watching which preset and snapshot are active (call when the recording starts).
+    pub(super) fn llm_track_start(&mut self) -> Option<Arc<Mutex<PedalTrack>>> {
+        let now = self.llm_pedal_state();
+        let l = self.llm.listening.as_mut()?;
+        *l.track.lock().unwrap_or_else(|e| e.into_inner()) = PedalTrack { start: now.clone(), last: now, changed: false };
+        Some(l.track.clone())
+    }
+
     /// A recording of the player was allowed: count down, then record. A test sweep starts at once (see `llm_start_sweep`).
     pub(super) fn llm_listen_begin(&mut self, a: ListenAsk) {
         let mut l = Listening::new(false, self.llm_via_box(), a.seconds);
@@ -139,7 +192,11 @@ impl App {
     /// Every frame the assistant is on: starts the recording when the countdown ends, stops a listening that took too long,
     /// and takes the finished panel down.
     pub(super) fn llm_listen_poll(&mut self) {
+        let now = self.llm_pedal_state();
         let Some(l) = self.llm.listening.as_mut() else { return };
+        if l.busy() && l.countdown_until.is_none() {
+            l.track.lock().unwrap_or_else(|e| e.into_inner()).see(now);
+        }
         let busy = l.busy();
         if busy && l.countdown_until.is_some_and(|t| Instant::now() >= t) {
             l.countdown_until = None;
@@ -204,5 +261,28 @@ impl App {
             self.llm_listen_cancel();
         }
         ctx.request_repaint_after(Duration::from_millis(200));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_answer_names_the_preset_and_snapshot_and_warns_when_they_changed_midway() {
+        let mut t = PedalTrack::default();
+        assert_eq!(t.to_json()["known"], false);
+        let a = json!({"preset": "Plexi Juicy", "slot": "01A", "snapshot": 1});
+        t.start = Some(a.clone());
+        t.see(Some(a.clone()));
+        let v = t.to_json();
+        assert_eq!((v["preset"].as_str(), v["slot"].as_str(), v["snapshot"].as_i64()), (Some("Plexi Juicy"), Some("01A"), Some(1)));
+        assert_eq!(v["changed_during_listening"], false);
+        t.see(Some(json!({"preset": "Plexi Juicy", "slot": "01A", "snapshot": 2})));
+        let v = t.to_json();
+        assert_eq!(v["changed_during_listening"], true);
+        assert_eq!(v["at_end"]["snapshot"], 2);
+        assert!(v["note"].as_str().unwrap().contains("changed"));
     }
 }

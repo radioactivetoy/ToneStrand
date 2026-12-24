@@ -172,6 +172,7 @@ impl App {
                     let (tx, rx) = std::sync::mpsc::channel();
                     run.result = Some(rx);
                     let _ = self.llm_listening_sink();
+                    let _ = self.llm_track_start();
                     let Some(run) = self.llm.sweep.as_mut() else { return };
                     let (ctx, seconds) = (self.llm.ctx.clone(), run.seconds);
                     let via_box = self.llm_box_target();
@@ -192,6 +193,10 @@ impl App {
                     self.note(LogLevel::Bad, "The pedal went out of reach while the assistant's test had its Input block on USB. ToneStrand will put it back when the pedal is connected again.");
                 }
                 Action::Reply(r) => {
+                    let mut r = r;
+                    if let (Ok(v), Some(l)) = (r.as_mut(), self.llm.listening.as_ref()) {
+                        v["pedal"] = l.track.lock().unwrap_or_else(|e| e.into_inner()).to_json();
+                    }
                     if let Some(run) = self.llm.sweep.take() {
                         self.llm_listening_done(r.as_ref().map(|_| ()).map_err(|e| e.clone()));
                         let _ = run.reply.send(match r {

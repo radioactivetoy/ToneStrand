@@ -588,11 +588,16 @@ impl App {
             self.llm.listening = Some(super::llm_listen::Listening::new(a.test_signal, via_box.is_some(), a.seconds));
         }
         let outcome = self.llm_listening_sink();
+        let track = self.llm_track_start();
         std::thread::spawn(move || {
-            let out = match via_box {
+            let mut out = match via_box {
                 Some((host, token, paths)) => listen_via_box(host, token, paths, a.seconds),
                 None => listen_now(a.test_signal, a.seconds),
             };
+            // Which preset and snapshot this was, so the assistant need not guess, and whether they changed midway.
+            if let (Ok(v), Some(t)) = (out.as_mut(), &track) {
+                v["pedal"] = t.lock().unwrap_or_else(|e| e.into_inner()).to_json();
+            }
             if let (false, Ok(v)) = (a.test_signal, &out) {
                 super::llm_match::remember_heard(&heard, v);
             }
