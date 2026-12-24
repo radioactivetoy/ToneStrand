@@ -814,6 +814,18 @@ impl DevicePreset {
         DevicePreset::paths_for_tests(vec![slots])
     }
 
+    /// A test document that also has `n` Command Center commands, so that it reads as made for a unit with that layout.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_commands_for_tests(mut self, n: usize) -> DevicePreset {
+        let items = (0..n).map(|_| Value::map(vec![(0, Value::int(0))])).collect();
+        let section = Value::map(vec![(0, Value::Array(items, crate::msgpack::AUTO))]);
+        if let Some(v) = self.tone.at_mut(&[key::COMMANDS]) {
+            *v = section;
+        }
+        DevicePreset::parse(&self.encode_checked().expect("a test document that can be sent")).unwrap()
+    }
+
     /// The same with one path per entry of `paths` (keys 0, 1, ...).
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
