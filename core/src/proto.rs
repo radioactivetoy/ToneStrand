@@ -322,13 +322,14 @@ pub fn slot_label(index: usize) -> String {
     format!("{:02}{}", index / 3 + 1, ['A', 'B', 'C'][index % 3])
 }
 
-/// Presets per bank on a unit's front panel: the full Helix units (Floor, LT, Rack) have banks A to D (32 banks of 4 in a
-/// setlist of 128; Line 6 forum), the HX Stomp A to C (42 banks of 3). The HX Stomp XL and the HX Effects are assumed to
-/// follow the Stomp and the Helix respectively; that is not confirmed.
+/// Presets per bank on a unit's front panel. Only the HX Stomp has three (A to C: 42 banks, 126 presets). The HX Stomp XL
+/// and the HX Effects have 32 banks of four (A to D, 128 presets) as the Helix units do (Line 6 user guides: "32 banks of
+/// four presets (A, B, C, and D)").
 pub fn bank_size(unit: i64) -> usize {
-    match unit {
-        2162689 | 2162692 | 2162690 | 2162693 => 4,
-        _ => 3,
+    if unit == 2162694 {
+        3
+    } else {
+        4
     }
 }
 
@@ -363,6 +364,8 @@ mod tests {
     fn slot_names_follow_the_unit_and_refuse_what_it_does_not_have() {
         assert_eq!(slot_label_for(2162694, 7), "03B");
         assert_eq!(slot_label_for(2162689, 7), "02D");
+        assert_eq!(slot_label_for(2162699, 7), "02D", "the XL has four per bank");
+        assert_eq!(slot_label_for(2162693, 4), "02A", "so has the HX Effects");
         assert_eq!(slot_index_for(2162694, "01b", 126), Some(1));
         assert_eq!(slot_index_for(2162694, " 42C ", 126), Some(125));
         assert_eq!(slot_index_for(2162694, "01D", 126), None, "a Stomp has no D");
