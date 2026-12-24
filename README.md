@@ -117,6 +117,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   pictures and details, like captures, and download one to your library on request. Each download keeps its creator, license and
   TONE3000 page beside it, is checked for the A2 Lite block, and can be checked later for a newer version. Powered by TONE3000
   ([docs/TONE3000.md](docs/TONE3000.md)).
+- **AI assistant** (optional, off until you switch it on): an AI app such as Claude builds and edits presets with you and can listen to the pedal over USB; every change is checked, asks where it matters, and never saves to a slot ([docs/ASSISTANT.md](docs/ASSISTANT.md)).
 - **HXtra** (optional community firmware for HX Stomp): its snapshots 4-6 shown read only ([docs/HXTRA.md](docs/HXTRA.md)).
 - Effect photos and descriptions, real-gear names (optional), effect-type icons, DSP estimate
   per path, a dark or light look (or follow the computer), and a choice of accent colour in Settings.
@@ -230,6 +231,8 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 | [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
 | [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
 | [docs/TONE3000.md](docs/TONE3000.md) | The TONE3000 capture browser: sign-in, search, download, what the API gives and what was checked live |
+| [docs/ASSISTANT.md](docs/ASSISTANT.md) | The AI assistant in plain words: switching it on, what it can and cannot do, what always asks, listening to the pedal |
+| [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md) | The AI assistant (MCP): what it can do, the safety rules, how to connect it |
 | [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
 | [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
 | [docs/ANDROID.md](docs/ANDROID.md) | The Android app: building, what has been tried, releasing |
@@ -280,6 +283,11 @@ taken down promptly.
   trademarks of their respective owners. Those owners are not associated with Line 6 or with
   ToneStrand and have not endorsed either. The names are used only to describe the sound each
   model is designed to recall, and in this project's own words.
+- ASIO® is a registered trademark of Steinberg Media Technologies GmbH. ToneStrand's optional "ears" (the assistant
+  listening to the pedal, Windows) call the pedal's multichannel driver through that interface, using Steinberg's ASIO SDK
+  under its GPL version 3 option. See [docs/EARS.md](docs/EARS.md).
+
+  <img src="assets/logos/asio-compatible-logo.png" alt="ASIO compatible" width="120">
 - Helrig Box is the name of its makers' product and is used only to say ToneStrand works with it.
   See the box's build guide at [box.helrig.com](https://box.helrig.com/), its repository
   [maveric1977/helrig-box](https://github.com/maveric1977/helrig-box), and the open-source

@@ -6,6 +6,7 @@ pub mod cmdtool;
 pub mod compare;
 pub mod device;
 pub mod devpreset;
+pub mod ears;
 #[cfg(test)]
 mod fakepedal;
 pub mod files;
@@ -14,6 +15,7 @@ pub mod hlx;
 pub mod hxtra;
 pub mod irs;
 pub mod irusage;
+pub mod llmbridge;
 pub mod msgpack;
 pub mod nam;
 pub mod proto;

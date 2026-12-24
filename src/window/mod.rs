@@ -37,6 +37,11 @@ mod init;
 mod irs;
 mod irusage_window;
 mod library_page;
+mod llm;
+mod llm_match;
+mod llm_preset;
+mod llm_settings;
+mod llm_sweep;
 mod picker_glue;
 mod picks;
 mod pinned;
@@ -107,6 +112,7 @@ impl eframe::App for App {
         self.poll_updates(ctx);
         self.update_notes_window(ctx);
         self.poll_t3k(ctx);
+        self.poll_llm(ctx);
         if std::mem::take(&mut self.close_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -167,6 +173,7 @@ impl eframe::App for App {
         ctx.data_mut(|d| d.remove::<egui::Rect>(egui::Id::new(BLOCK_PANEL_RECT)));
         self.central(ctx);
         self.dialogs(ctx);
+        self.llm_windows(ctx);
         self.close_dialog(ctx);
         self.slot_drop_dialog(ctx);
         self.shortcuts_window(ctx);
@@ -209,6 +216,8 @@ impl eframe::App for App {
                 self.settings.save();
             }
         }
+        // The assistant's own changes to the pedal (Input block, snapshot, preset) are put back before the link closes.
+        self.llm_stop();
         // Let a write in progress finish (the thread takes Disconnect after its current
         // command) rather than cutting it off when the program exits.
         if let Some(link) = &mut self.link {

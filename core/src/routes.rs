@@ -66,6 +66,17 @@ pub fn route_names(fam: Family, input: bool, second_path: bool) -> Vec<(i64, &'s
         .collect()
 }
 
+/// Whether an Input block set to this source carries the guitar (and Variax): on the HX Stomp only the guitar jack
+/// ("Main L/R"), on the Helix units the guitar and Variax sources. Anything else (None, a return, USB, S/PDIF, Aux...) is
+/// silent for the player's playing.
+pub fn carries_guitar(fam: Family, name: &str) -> bool {
+    if fam.paths == 1 {
+        name == "Main L/R"
+    } else {
+        name.starts_with("Multi (Guitar") || matches!(name, "Guitar" | "Variax" | "Variax Magnetics")
+    }
+}
+
 /// The name of a route value on a unit (any path), if the unit has it.
 pub fn route_name(fam: Family, input: bool, value: i64) -> Option<&'static str> {
     [false, true].into_iter().find_map(|second| route_names(fam, input, second).into_iter().find(|(v, _)| *v == value).map(|(_, n)| n))

@@ -44,6 +44,7 @@ impl App {
                 self.setlist_asked = None;
                 self.presets = p;
             }
+            Event::InputRoute(r) => self.llm_input_read(r),
             Event::Current(sl, idx, name) => self.current = Some((sl, idx, name)),
             Event::Renamed(sl, idx, name) => self.on_renamed(sl, idx, name),
             Event::ParamChanged(block, cab, index, value) => self.on_param_changed(block, cab, index, value),
@@ -112,6 +113,7 @@ impl App {
     }
 
     fn on_disconnected(&mut self, why: String) {
+        self.llm_pedal_lost();
         self.busy = None;
         self.link = None;
         self.connected = None;

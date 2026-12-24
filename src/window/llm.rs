@@ -1,0 +1,1712 @@
+//! The assistant: an AI model working with ToneStrand through MCP (`tonestrand --mcp`).
+//!
+//! The window listens on this computer only while the person has the assistant switched on (Settings > Assistant).
+//! What a call may do is decided in `tonestrand_core::llmbridge` (a closed tool list, every change checked against
+//! the effects list and the unit, level raises past a cap asking first). This file holds the rest: finding the
+//! preset being worked on, waiting for the person's click, applying through the same commands the editor uses, and
+//! undoing or flipping between before and after.
+
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+use tonestrand_core::llmbridge::{
+    audit::Audit,
+    channel::{self, Reply, Request, Server},
+    checkup,
+    engine::{self, Change, Ctx, Plan},
+    knowledge, levels,
+    protocol::{BlockSpec, Call, Op, Source},
+    Mode,
+};
+
+use super::*;
+
+/// One applied edit, kept so it can be undone and flipped.
+struct Batch {
+    doc_id: u64,
+    summary: String,
+    lines: Vec<String>,
+    sources: Vec<Source>,
+    forward: Vec<Change>,
+    inverse: Vec<Change>,
+    before: Arc<DocKind>,
+    after: Arc<DocKind>,
+    live: bool,
+    applied: bool,
+}
+
+/// An edit waiting for the person's click.
+struct Pending {
+    summary: String,
+    ops: Vec<Op>,
+    sources: Vec<Source>,
+    plan: Plan,
+    live: bool,
+    reply: Sender<Reply>,
+    since: Instant,
+}
+
+/// A request to listen to the pedal, waiting for the person's click.
+pub(super) struct ListenAsk {
+    pub(super) test_signal: bool,
+    pub(super) seconds: u32,
+    pub(super) reply: Sender<Reply>,
+    pub(super) since: Instant,
+}
+
+/// A request to switch the pedal's snapshot, waiting for the person's click (once per session).
+struct SnapAsk {
+    /// 0-based; `None`: back to where the player started.
+    target: Option<usize>,
+    reply: Sender<Reply>,
+    since: Instant,
+}
+
+/// A switch that was sent, waiting for the pedal to confirm which snapshot is active.
+struct SnapWait {
+    target: usize,
+    was: usize,
+    reply: Sender<Reply>,
+    since: Instant,
+}
+
+#[derive(Default)]
+pub(super) struct Llm {
+    pub(super) preset: super::llm_preset::PresetState,
+    snap_ask: Option<SnapAsk>,
+    snap_wait: Option<SnapWait>,
+    /// The person allowed the assistant to switch snapshots for this session.
+    snap_ok: bool,
+    /// The snapshot (0-based) the player was on before the assistant's first switch of this round.
+    snap_home: Option<usize>,
+    pub(super) listen_ask: Option<ListenAsk>,
+    /// What the player last played through the pedal (seconds, frequency curve), for the tone match.
+    pub(super) heard: super::llm_match::Heard,
+    pub(super) match_ask: Option<super::llm_match::MatchAsk>,
+    pub(super) match_run: Option<super::llm_match::MatchRun>,
+    /// The reference recording, measured (numbers only), kept for the session.
+    pub(super) reference: Option<tonestrand_core::ears::tonematch::Reference>,
+    /// The test sweep that is under way (the Input block is read, switched, listened through and put back).
+    pub(super) sweep: Option<super::llm_sweep::SweepRun>,
+    /// "Allow for 5 minutes": test signals need no click until then.
+    pub(super) allow: Option<super::llm_sweep::Allowance>,
+    pub(super) server: Option<Server>,
+    pending: Vec<Pending>,
+    batches: Vec<Batch>,
+    /// The person allowed live editing of the pedal for this session.
+    live_ok: bool,
+    /// The tab the assistant is editing in drafts mode.
+    work_doc: Option<u64>,
+    audit: Option<Audit>,
+    pub(super) error: Option<String>,
+    /// What the last "Add to ..." click did, per app.
+    pub(super) connect_notes: Vec<(String, String)>,
+    /// To wake the window when a background answer is ready.
+    pub(super) ctx: Option<egui::Context>,
+    /// Drafts made for another unit than the connected one (tab id, unit): never sent to the connected pedal.
+    pub(super) foreign: std::collections::HashMap<u64, i64>,
+    /// A measurement of the preset on the pedal, started by the player's own click (Settings > Assistant > reference).
+    pub(super) level_measure: Option<std::sync::mpsc::Receiver<Result<serde_json::Value, String>>>,
+    /// What it was started on: the preset's name and snapshot.
+    pub(super) level_from: String,
+    pub(super) level_note: String,
+}
+
+impl Llm {
+    #[cfg(test)]
+    pub(super) fn preset_idle(&self) -> bool {
+        self.preset.is_idle()
+    }
+
+    /// A switch of preset makes the snapshot we remembered meaningless.
+    pub(super) fn snap_forget(&mut self) {
+        self.snap_home = None;
+        self.snap_wait = None;
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
+pub(super) use crate::listen::listen_now;
+
+#[cfg(not(any(windows, target_os = "macos", feature = "linux-audio")))]
+pub(super) fn listen_now(_: bool, _: u32) -> Result<serde_json::Value, String> {
+    Err("this build of ToneStrand cannot listen to the pedal's audio".into())
+}
+
+fn audit_path() -> Option<std::path::PathBuf> {
+    Some(channel::config_dir()?.join("assistant-log.txt"))
+}
+
+impl App {
+    /// Start or stop listening to match the setting; answer what the assistant has asked.
+    pub(super) fn poll_llm(&mut self, ctx: &egui::Context) {
+        self.llm.ctx.get_or_insert_with(|| ctx.clone());
+        if let Some(rx) = &self.llm.level_measure {
+            if let Ok(out) = rx.try_recv() {
+                self.llm.level_measure = None;
+                match out.map(|v| v.pointer("/heard/lufs").and_then(|x| x.as_f64())) {
+                    Ok(Some(l)) => {
+                        let l = (l * 10.0).round() / 10.0;
+                        self.settings.llm.levels.target_lufs = l;
+                        self.settings.llm.levels.from =
+                            format!("measured from you playing: {}, played, processed channel", self.llm.level_from);
+                        self.settings.save();
+                        self.llm.level_note = format!("Reference set to {l} LUFS.");
+                    }
+                    Ok(None) => {
+                        self.llm.level_note =
+                            "It could not measure a loudness (too quiet or too short). Play steadily and try again.".into()
+                    }
+                    Err(e) => self.llm.level_note = e,
+                }
+            }
+        }
+        let on = self.settings.llm.enabled;
+        if on && self.llm.server.is_none() && self.llm.error.is_none() {
+            match channel::config_dir().ok_or_else(|| "no settings folder".to_owned()).and_then(|d| Server::start(&d)) {
+                Ok(s) => {
+                    self.llm.server = Some(s);
+                    self.llm.audit.get_or_insert_with(|| Audit::new(audit_path()));
+                }
+                Err(e) => self.llm.error = Some(e),
+            }
+        }
+        if !on {
+            self.llm_stop();
+        }
+        let mut requests = Vec::new();
+        if let Some(s) = &self.llm.server {
+            while let Ok(r) = s.rx.try_recv() {
+                requests.push(r);
+            }
+        }
+        for r in requests {
+            self.llm_handle(r);
+        }
+        // Asked and not answered for too long: the assistant is told, and the card goes away.
+        let now = Instant::now();
+        let mut i = 0;
+        while i < self.llm.pending.len() {
+            if now.duration_since(self.llm.pending[i].since) > channel::ANSWER_WAIT {
+                let p = self.llm.pending.remove(i);
+                let _ = p.reply.send(Reply::err("timed out: the player did not answer. Nothing was changed."));
+            } else {
+                i += 1;
+            }
+        }
+        if self.llm.snap_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
+            if let Some(a) = self.llm.snap_ask.take() {
+                let _ = a.reply.send(Reply::err("timed out: the player did not answer. The pedal was not switched."));
+            }
+        }
+        self.llm_snapshot_confirm(now);
+        self.llm_preset_poll(now);
+        self.llm_sweep_poll();
+        self.llm_match_poll();
+        if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
+            if let Some(a) = self.llm.listen_ask.take() {
+                let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was played or recorded."));
+            }
+        }
+        if self.llm.server.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    /// The pedal's link ended: approvals given for this session and what was remembered about the pedal do not carry
+    /// over to whatever is connected next (a different pedal, or the same one after a power cycle).
+    pub(super) fn llm_pedal_lost(&mut self) {
+        self.llm.live_ok = false;
+        self.llm.snap_ok = false;
+        if let Some(a) = self.llm.snap_ask.take() {
+            let _ = a.reply.send(Reply::err("the pedal was disconnected. The pedal was not switched."));
+        }
+        self.llm.snap_forget();
+        self.llm.preset.forget_pedal();
+    }
+
+    /// Switch the assistant off now: pending asks are declined, the listener closes. Applied changes stay (and can be undone).
+    pub(super) fn llm_stop(&mut self) {
+        for p in self.llm.pending.drain(..) {
+            let _ = p.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was changed."));
+        }
+        self.llm_sweep_stop();
+        self.llm.allow = None;
+        self.llm_match_stop();
+        if let Some(a) = self.llm.listen_ask.take() {
+            let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was played or recorded."));
+        }
+        if let Some(a) = self.llm.snap_ask.take() {
+            let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. The pedal was not switched."));
+        }
+        // Back to the snapshot the player was on, if the assistant moved it.
+        if let Some(h) = self.llm.snap_home.take() {
+            if self.link.is_some() {
+                self.send(Cmd::Snapshot(h as i64));
+            }
+        }
+        self.llm.snap_wait = None;
+        self.llm.snap_ok = false;
+        self.llm_preset_stop();
+        self.llm.server = None;
+        self.llm.live_ok = false;
+        self.llm.error = None;
+    }
+
+    pub(super) fn llm_audit_lines(&self) -> Vec<String> {
+        self.llm.audit.as_ref().map(|a| a.lines().to_vec()).unwrap_or_default()
+    }
+
+    fn llm_record(&mut self, call: &Call, outcome: &str) {
+        self.llm.audit.get_or_insert_with(|| Audit::new(audit_path())).record(call, outcome);
+    }
+
+    fn llm_handle(&mut self, r: Request) {
+        let Request { call, reply } = r;
+        let answer = match &call {
+            Call::GetRig => Some(Reply::ok(self.settings.llm.rig_json().to_string())),
+            Call::RememberTaste { note } => Some(match self.settings.llm.add_taste(note) {
+                Ok(n) => {
+                    self.settings.save();
+                    Reply::ok(json!({"saved": true, "notes_kept": n, "next": "Saved in the player's settings, where they can edit or remove it."}).to_string())
+                }
+                Err(e) => Reply::err(e),
+            }),
+            Call::SelectPreset { target } => self.llm_select_preset(target.clone(), &reply),
+            Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
+            Call::Listen { test_signal, seconds } => self.llm_listen_ask(*test_signal, *seconds, &reply),
+            Call::MatchReference { new_file } => self.llm_match_ask(*new_file, &reply),
+            Call::SearchCaptures { query, gear, limit } => {
+                if let Err(r) = self.llm_captures_allowed() {
+                    Some(r)
+                } else {
+                    let ctx = self.llm.ctx.clone();
+                    match self.t3k_assistant_search(ctx, query.clone(), gear.clone(), *limit, reply.clone()) {
+                        Ok(()) => None,
+                        Err(e) => Some(Reply::err(e)),
+                    }
+                }
+            }
+            Call::SuggestCapture { title } => Some(match self.llm_captures_allowed() {
+                Err(r) => r,
+                Ok(()) => match self.llm.ctx.clone() {
+                    Some(ctx) => match self.t3k_assistant_show(&ctx, title) {
+                        Ok(()) => Reply::ok(json!({"shown": title, "next": "TONE3000 is open in ToneStrand with that search. The player decides about the download."}).to_string()),
+                        Err(e) => Reply::err(e),
+                    },
+                    None => Reply::err("ToneStrand's window is not ready"),
+                },
+            }),
+            Call::ListSavedPresets => Some(self.llm_list_saved()),
+            Call::ReadSavedPreset { name } => Some(self.llm_read_saved(name)),
+            Call::GetToneGuide { topic } => Some(Reply::ok(knowledge::tone_guide(topic.as_deref()))),
+            Call::SearchEffects { query, category, limit } => {
+                Some(self.llm_with_catalog(|cat, unit| Ok(knowledge::search(cat, unit, query, category.as_deref(), *limit).to_string())))
+            }
+            Call::DescribeEffect { model } => {
+                Some(self.llm_with_catalog(|cat, unit| knowledge::describe(cat, unit, model).map(|v| v.to_string())))
+            }
+            Call::GetLoadedPreset => Some(self.llm_read_preset()),
+            Call::PlanLevels(l) => Some(self.llm_plan_levels(l)),
+            Call::CreateVariations { name, summary, variants, tempo_bpm, unit, sources } => {
+                Some(self.llm_variations(name, summary, variants, *tempo_bpm, unit.as_deref(), sources))
+            }
+            Call::CheckPreset(c) => Some(self.llm_check_preset(c)),
+            Call::Edit { summary, ops, sources } => self.llm_edit(summary, ops, sources, &reply),
+            Call::CreateDraft { name, summary, blocks, snapshot_names, tempo_bpm, unit, sources } => {
+                Some(self.llm_draft(name, summary, blocks, snapshot_names, *tempo_bpm, unit.as_deref(), sources))
+            }
+        };
+        if let Some(a) = answer {
+            let outcome = if a.is_error { format!("refused: {}", a.text.chars().take(80).collect::<String>()) } else { "ok".to_owned() };
+            self.llm_record(&call, &outcome);
+            let _ = reply.send(a);
+        } else {
+            self.llm_record(&call, "waiting for the player");
+        }
+    }
+
+    fn llm_with_catalog(&self, f: impl FnOnce(&Catalog, i64) -> Result<String, String>) -> Reply {
+        let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        match f(cat, self.unit) {
+            Ok(t) => Reply::ok(t),
+            Err(e) => Reply::err(e),
+        }
+    }
+
+    /// The tab a read or an edit works on, and whether it is the pedal's loaded preset.
+    fn llm_target(&self) -> Result<(usize, bool), String> {
+        match self.settings.llm.mode {
+            Mode::Live => {
+                let live = self.docs.iter().position(|d| d.is_live());
+                match (live, self.link.is_some()) {
+                    (Some(i), true) => Ok((i, true)),
+                    _ => {
+                        Err("live editing needs a connected pedal; connect it, or ask the player to switch the assistant to drafts".into())
+                    }
+                }
+            }
+            Mode::Drafts => {
+                if let Some(i) = self.llm.work_doc.and_then(|id| self.docs.iter().position(|d| d.id == id)) {
+                    return Ok((i, false));
+                }
+                let device = |d: &Doc| matches!(d.kind, DocKind::Device { .. });
+                let active = self.docs.get(self.active).filter(|d| device(d)).and(Some(self.active));
+                active.or_else(|| self.docs.iter().position(device)).map(|i| (i, false)).ok_or_else(|| {
+                    "open a pedal preset in ToneStrand first (or connect the pedal), so there is something to start from".into()
+                })
+            }
+        }
+    }
+
+    /// The saved pedal presets the assistant may read: (name, file). Backups first (newest first), then the library.
+    fn llm_saved_files(&self) -> Vec<(String, PathBuf)> {
+        let mut out: Vec<(String, PathBuf)> = Vec::new();
+        let mut add = |name: String, path: PathBuf| {
+            if !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
+                out.push((name, path));
+            }
+        };
+        for d in self.backup_dirs() {
+            for b in backups::scan_backups(&d) {
+                add(b.name.clone(), b.path);
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir(&self.library_dir) {
+            for p in rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset"))) {
+                let name = crate::files::read_name_sidecar(&p).or_else(|| p.file_stem().map(|s| s.to_string_lossy().into_owned()));
+                if let Some(n) = name {
+                    add(n, p);
+                }
+            }
+        }
+        out.truncate(200);
+        out
+    }
+
+    /// The live preset's tab and its snapshot count and current snapshot (0-based), when the pedal is connected.
+    fn llm_live_snapshots(&self) -> Result<(usize, usize, usize), String> {
+        let live = self.docs.iter().position(|d| d.is_live());
+        match (live, self.link.is_some()) {
+            (Some(i), true) => match &self.docs[i].kind {
+                DocKind::Device { preset, .. } => Ok((i, preset.snapshot_names().len(), preset.current_snapshot())),
+                _ => Err("the pedal's loaded preset is not readable".into()),
+            },
+            _ => Err("switching snapshots needs a connected pedal with its preset loaded in ToneStrand".into()),
+        }
+    }
+
+    /// The assistant asks to switch snapshots: checked, then it needs the player's click once per session.
+    fn llm_select_snapshot(&mut self, target: Option<usize>, zero: bool, reply: &Sender<Reply>) -> Option<Reply> {
+        if zero {
+            return Some(Reply::err("snapshots count from 1"));
+        }
+        let (_, count, _) = match self.llm_live_snapshots() {
+            Ok(t) => t,
+            Err(e) => return Some(Reply::err(e)),
+        };
+        let target = match target {
+            Some(t) if t >= count => return Some(Reply::err(format!("the preset has {count} snapshots (1 to {count})"))),
+            Some(t) => Some(t),
+            None => {
+                if self.llm.snap_home.is_none() {
+                    return Some(Reply::err("nothing to go back to: the assistant has not switched snapshots in this round"));
+                }
+                None
+            }
+        };
+        if self.llm.snap_ask.is_some() || self.llm.snap_wait.is_some() {
+            return Some(Reply::err("a snapshot switch is already in progress"));
+        }
+        if self.llm.snap_ok {
+            return self.llm_snapshot_go(target, reply);
+        }
+        self.llm.snap_ask = Some(SnapAsk { target, reply: reply.clone(), since: Instant::now() });
+        None
+    }
+
+    /// Send the switch and wait for the pedal to say which snapshot is active.
+    fn llm_snapshot_go(&mut self, target: Option<usize>, reply: &Sender<Reply>) -> Option<Reply> {
+        let (_, _, was) = match self.llm_live_snapshots() {
+            Ok(t) => t,
+            Err(e) => return Some(Reply::err(e)),
+        };
+        let to = match target {
+            Some(t) => {
+                self.llm.snap_home.get_or_insert(was);
+                t
+            }
+            None => self.llm.snap_home.take().unwrap_or(was),
+        };
+        if to == was {
+            return Some(Reply::ok(json!({"active_snapshot": to + 1, "already": true}).to_string()));
+        }
+        self.send(Cmd::Snapshot(to as i64));
+        self.llm.snap_wait = Some(SnapWait { target: to, was, reply: reply.clone(), since: Instant::now() });
+        None
+    }
+
+    /// Answer a sent switch once the pedal's snapshot is read back, or say it could not be confirmed.
+    fn llm_snapshot_confirm(&mut self, now: Instant) {
+        let Some(w) = &self.llm.snap_wait else { return };
+        let active = self.llm_live_snapshots().ok();
+        let done = active.is_some_and(|(_, _, cur)| cur == w.target);
+        if !done && now.duration_since(w.since) < Duration::from_secs(6) {
+            return;
+        }
+        let w = self.llm.snap_wait.take().expect("checked above");
+        let names = active.and_then(|(i, _, _)| match &self.docs[i].kind {
+            DocKind::Device { preset, .. } => Some(preset.snapshot_names()),
+            _ => None,
+        });
+        let name = names.as_ref().and_then(|n| n.get(w.target).cloned()).unwrap_or_default();
+        let home = self.llm.snap_home.map(|h| h + 1);
+        let _ = w.reply.send(if done {
+            Reply::ok(
+                json!({"active_snapshot": w.target + 1, "name": name, "was": w.was + 1, "players_starting_snapshot": home,
+                    "next": "Confirmed from the pedal. Nothing was edited or saved. When you finish, call select_snapshot with back=true."})
+                .to_string(),
+            )
+        } else {
+            Reply::err(format!(
+                "the pedal did not confirm snapshot {} within 6 seconds; check which snapshot is active with get_loaded_preset before measuring",
+                w.target + 1
+            ))
+        });
+    }
+
+    /// The player's answer to the snapshot card: allow for this session, or decline.
+    fn llm_snapshot_decide(&mut self, accept: bool) {
+        let Some(a) = self.llm.snap_ask.take() else { return };
+        if !accept {
+            let _ = a
+                .reply
+                .send(Reply::err("declined: the player chose not to let the assistant switch snapshots. The pedal was not switched."));
+            return;
+        }
+        self.llm.snap_ok = true;
+        if let Some(r) = self.llm_snapshot_go(a.target, &a.reply) {
+            let _ = a.reply.send(r);
+        }
+    }
+
+    /// The assistant asks to listen: only if the player allowed it, then it waits for their click on the card.
+    fn llm_listen_ask(&mut self, test_signal: bool, seconds: u32, reply: &Sender<Reply>) -> Option<Reply> {
+        if !self.settings.llm.listen {
+            return Some(Reply::err(
+                "the player has not allowed listening (Settings > Assistant). Ask them to switch it on, or ask them how it sounds.",
+            ));
+        }
+        if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
+            return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
+        }
+        if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() {
+            return Some(Reply::err("a listening request is already waiting for the player"));
+        }
+        let ask = ListenAsk { test_signal, seconds, reply: reply.clone(), since: Instant::now() };
+        // "Allow for 5 minutes" was given and still holds: no new click.
+        if test_signal && self.llm_allowance_ok() {
+            self.llm_listen_go(ask);
+            return None;
+        }
+        self.llm.listen_ask = Some(ask);
+        None
+    }
+
+    /// The player's answer to the listening card.
+    /// `allow5`: also let test signals through without a click for 5 minutes.
+    pub(super) fn llm_listen_decide_with(&mut self, accept: bool, allow5: bool) {
+        let Some(a) = self.llm.listen_ask.take() else { return };
+        if !accept {
+            let _ =
+                a.reply.send(Reply::err("declined: the player chose not to let ToneStrand listen now. Nothing was played or recorded."));
+            return;
+        }
+        if allow5 && a.test_signal {
+            self.llm_allow_five_minutes();
+        }
+        self.llm_listen_go(a);
+    }
+
+    /// Plays or records now: a test signal goes through the Input block check and switch when a pedal is connected.
+    pub(super) fn llm_listen_go(&mut self, a: ListenAsk) {
+        if a.test_signal && self.link.is_some() {
+            self.llm_start_sweep(a);
+            return;
+        }
+        let ctx = self.llm.ctx.clone();
+        let heard = self.llm.heard.clone();
+        std::thread::spawn(move || {
+            let out = listen_now(a.test_signal, a.seconds);
+            if let (false, Ok(v)) = (a.test_signal, &out) {
+                super::llm_match::remember_heard(&heard, v);
+            }
+            let _ = a.reply.send(match out {
+                Ok(v) => Reply::ok(v.to_string()),
+                Err(e) => Reply::err(e),
+            });
+            if let Some(c) = ctx {
+                c.request_repaint();
+            }
+        });
+    }
+
+    fn llm_captures_allowed(&self) -> Result<(), Reply> {
+        if self.settings.llm.captures {
+            Ok(())
+        } else {
+            Err(Reply::err(
+                "the player has not switched on TONE3000 capture search (Settings > Assistant). Describe the amp and its settings instead.",
+            ))
+        }
+    }
+
+    fn llm_saved_allowed(&self) -> Result<(), Reply> {
+        if self.settings.llm.read_saved {
+            Ok(())
+        } else {
+            Err(Reply::err("the player has not allowed reading their saved presets (Settings > Assistant). Ask them to switch it on, or describe the sound you want."))
+        }
+    }
+
+    fn llm_list_saved(&self) -> Reply {
+        if let Err(r) = self.llm_saved_allowed() {
+            return r;
+        }
+        let names: Vec<String> = self.llm_saved_files().into_iter().map(|(n, _)| n).collect();
+        Reply::ok(json!({"saved_presets": names, "next": "Read one with read_saved_preset. They are read only."}).to_string())
+    }
+
+    fn llm_read_saved(&self, name: &str) -> Reply {
+        if let Err(r) = self.llm_saved_allowed() {
+            return r;
+        }
+        let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        let files = self.llm_saved_files();
+        let want = name.to_ascii_lowercase();
+        let found = files.iter().find(|(n, _)| n.to_ascii_lowercase() == want).or_else(|| {
+            let hits: Vec<_> = files.iter().filter(|(n, _)| n.to_ascii_lowercase().contains(&want)).collect();
+            (hits.len() == 1).then(|| hits[0])
+        });
+        let Some((n, path)) = found else {
+            return Reply::err("no saved preset by that name (or several match): use a name from list_saved_presets");
+        };
+        let preset = match crate::files::read_capped(path, 4 << 20).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)) {
+            Ok(p) => p,
+            Err(_) => return Reply::err("that saved preset could not be read"),
+        };
+        let ctx = Ctx { cat, unit: preset.unit_for(self.unit, false), live: false };
+        Reply::ok(engine::preset_json(&preset, &ctx, n, false).to_string())
+    }
+
+    fn llm_read_preset(&self) -> Reply {
+        let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        let (i, live) = match self.llm_target() {
+            Ok(t) => t,
+            Err(e) => return Reply::err(e),
+        };
+        let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
+        let ctx =
+            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
+        Reply::ok(engine::preset_json(preset, &ctx, &self.docs[i].name, live).to_string())
+    }
+
+    /// The player asks to measure the preset on the pedal and keep it as their loudness reference.
+    pub(super) fn llm_measure_reference(&mut self) {
+        if self.llm.level_measure.is_some() {
+            return;
+        }
+        let Some(i) = self.docs.iter().position(|d| d.is_live()).filter(|_| self.link.is_some()) else {
+            self.llm.level_note = "Connect the pedal and load the preset you want as the reference first.".into();
+            return;
+        };
+        let snap = match &self.docs[i].kind {
+            DocKind::Device { preset, .. } => preset.current_snapshot() + 1,
+            _ => 1,
+        };
+        self.llm.level_from = format!("preset \"{}\", snapshot {snap}", self.docs[i].name.chars().take(40).collect::<String>());
+        self.llm.level_note = "Listening for 10 seconds: play your main rhythm part steadily.".into();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.llm.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(listen_now(false, 10));
+            if let Some(c) = ctx {
+                c.request_repaint();
+            }
+        });
+        self.llm.level_measure = Some(rx);
+    }
+
+    /// Two or three drafts of one sound, named A, B and C.
+    fn llm_variations(
+        &mut self,
+        name: &str,
+        summary: &str,
+        variants: &[(String, Vec<BlockSpec>, Vec<String>)],
+        tempo_bpm: Option<f64>,
+        unit: Option<&str>,
+        sources: &[Source],
+    ) -> Reply {
+        let mut made = Vec::new();
+        for (i, (what, blocks, snaps)) in variants.iter().enumerate() {
+            let label = ["A", "B", "C"][i.min(2)];
+            let one = format!("{name} {label}");
+            let r = self.llm_draft(&one, &format!("{summary} (version {label}: {what})"), blocks, snaps, tempo_bpm, unit, sources);
+            if r.is_error {
+                let done: Vec<String> = made.iter().filter_map(|m: &serde_json::Value| m["draft"].as_str().map(str::to_owned)).collect();
+                return Reply::err(format!(
+                    "version {label} could not be made: {} (already made and open as tabs: {})",
+                    r.text,
+                    if done.is_empty() { "none".to_owned() } else { done.join(", ") }
+                ));
+            }
+            let detail = serde_json::from_str::<serde_json::Value>(&r.text).unwrap_or(json!(r.text));
+            made.push(json!({"version": label, "draft": one, "what_differs": what, "result": detail}));
+        }
+        Reply::ok(
+            json!({"versions": made,
+                "next": "Each version is its own tab; the player flips between them. Loudness is NOT matched: tell them to turn down whichever sounds louder before judging, then ask which they prefer and why. Nothing was sent to the pedal."})
+            .to_string(),
+        )
+    }
+
+    /// A read-only check-up of the loaded preset.
+    fn llm_check_preset(&self, c: &checkup::Checkup) -> Reply {
+        let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        let (i, live) = match self.llm_target() {
+            Ok(t) => t,
+            Err(e) => return Reply::err(e),
+        };
+        let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
+        let ctx =
+            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
+        Reply::ok(checkup::check(preset, &ctx, c).to_string())
+    }
+
+    /// Snapshot levelling arithmetic on the loaded preset (read only).
+    fn llm_plan_levels(&self, l: &levels::Levels) -> Reply {
+        let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        let (i, live) = match self.llm_target() {
+            Ok(t) => t,
+            Err(e) => return Reply::err(e),
+        };
+        let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
+        let ctx =
+            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
+        match levels::plan(preset, &ctx, l) {
+            Ok(j) => Reply::ok(j.to_string()),
+            Err(e) => Reply::err(e),
+        }
+    }
+
+    fn llm_edit(&mut self, summary: &str, ops: &[Op], sources: &[Source], reply: &Sender<Reply>) -> Option<Reply> {
+        let Some(cat) = self.catalog.clone() else { return Some(Reply::err("the effects list is not loaded yet in ToneStrand")) };
+        let (i, live) = match self.llm_target() {
+            Ok(t) => t,
+            Err(e) => return Some(Reply::err(e)),
+        };
+        let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Some(Reply::err("the tab is not a pedal preset")) };
+        let ctx = Ctx {
+            cat: &cat,
+            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
+            live,
+        };
+        let plan = match engine::plan(summary, ops, sources, preset, &ctx) {
+            Ok(p) => p,
+            Err(e) => return Some(Reply::err(e)),
+        };
+        let needs = !plan.approvals.is_empty() || self.settings.llm.approve_each || (live && !self.llm.live_ok);
+        if needs {
+            self.llm.pending.push(Pending {
+                summary: summary.to_owned(),
+                ops: ops.to_vec(),
+                sources: sources.to_vec(),
+                plan,
+                live,
+                reply: reply.clone(),
+                since: Instant::now(),
+            });
+            return None;
+        }
+        Some(self.llm_apply(summary, ops, sources, &plan.lines))
+    }
+
+    /// Apply an edit that is allowed to go ahead: planned again on the preset as it is now, and only if it reads the same as what was shown.
+    fn llm_apply(&mut self, summary: &str, ops: &[Op], sources: &[Source], shown: &[String]) -> Reply {
+        let Some(cat) = self.catalog.clone() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        let (mut i, live) = match self.llm_target() {
+            Ok(t) => t,
+            Err(e) => return Reply::err(e),
+        };
+        // Drafts: the first edit starts a copy in its own tab, so the person's own preset is never touched.
+        if !live && self.llm.work_doc != Some(self.docs[i].id) {
+            i = self.llm_start_draft(i);
+        }
+        let doc_id = self.docs[i].id;
+        let before = self.docs[i].before_edit();
+        let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
+        let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, live), live };
+        let plan = match engine::plan(summary, ops, sources, preset, &ctx) {
+            Ok(p) => p,
+            Err(e) => return Reply::err(e),
+        };
+        if !shown.is_empty() && plan.lines != shown {
+            return Reply::err("the preset changed while the player was deciding, so nothing was applied. Read the preset again and send the change again.");
+        }
+        let (cmds, inverse) = match engine::apply(&plan, preset, &ctx) {
+            Ok(r) => r,
+            Err(e) => return Reply::err(e),
+        };
+        self.docs[i].dirty = !live;
+        self.track_history(i, before.clone(), None);
+        let after = Arc::new(self.docs[i].kind.clone());
+        for c in cmds {
+            self.send(c);
+        }
+        let result = json!({
+            "applied": true,
+            "where": if live { "the pedal's loaded preset (edit buffer, not saved to a slot)" } else { "a draft tab in ToneStrand (nothing sent to the pedal)" },
+            "changes": plan.lines, "notes": plan.notes,
+            "next": "Tell the player what changed, which parts are sourced and which guessed, and ask how it sounds. They can flip between before and after in ToneStrand.",
+        });
+        self.note(
+            LogLevel::Good,
+            format!("Assistant: {}", if summary.is_empty() { plan.lines.first().cloned().unwrap_or_default() } else { summary.to_owned() }),
+        );
+        self.llm.batches.push(Batch {
+            doc_id,
+            summary: summary.to_owned(),
+            lines: plan.lines,
+            sources: sources.to_vec(),
+            forward: plan.changes,
+            inverse,
+            before,
+            after,
+            live,
+            applied: true,
+        });
+        Reply::ok(result.to_string())
+    }
+
+    /// A copy of the preset in tab `src` as a new tab for the assistant to work in.
+    fn llm_start_draft(&mut self, src: usize) -> usize {
+        let DocKind::Device { preset, .. } = &self.docs[src].kind else { return src };
+        let name = self.docs[src].name.clone();
+        self.push_llm_draft(preset.clone(), &name)
+    }
+
+    fn push_llm_draft(&mut self, preset: crate::devpreset::DevicePreset, name: &str) -> usize {
+        let id = next_doc_id();
+        let short: String = name.chars().take(16).collect();
+        self.docs.push(Doc {
+            id,
+            title: format!("{short} (assistant)"),
+            name: short,
+            path: None,
+            kind: DocKind::Device { preset, origin: Origin::File },
+            dirty: true,
+            selected: None,
+            example: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+            snap: None,
+        });
+        self.llm.work_doc = Some(id);
+        self.active = self.docs.len() - 1;
+        self.view = View::Editor;
+        self.active
+    }
+
+    /// A pedal-format preset saved in the backups or the library, to start a draft from. Only read; at most a few files are tried.
+    fn llm_template_from_files(&self, fits: &dyn Fn(&DevicePreset) -> bool) -> Option<(DevicePreset, String)> {
+        let mut files: Vec<PathBuf> = self.backup_dirs().iter().flat_map(|d| backups::scan_backups(d)).map(|b| b.path).collect();
+        if let Ok(rd) = std::fs::read_dir(&self.library_dir) {
+            files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset"))));
+        }
+        files.into_iter().take(12).find_map(|p| {
+            let bytes = crate::files::read_capped(&p, 4 << 20).ok()?;
+            let preset = DevicePreset::parse(&bytes).ok().filter(|p| fits(p))?;
+            let name = p.file_stem()?.to_str()?.to_owned();
+            Some((preset, name))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn llm_draft(
+        &mut self,
+        name: &str,
+        summary: &str,
+        blocks: &[BlockSpec],
+        snapshot_names: &[String],
+        tempo_bpm: Option<f64>,
+        unit: Option<&str>,
+        sources: &[Source],
+    ) -> Reply {
+        let Some(cat) = self.catalog.clone() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
+        // A pedal document only fits the unit it was made for (the paths, slots and Command Center differ), so the
+        // starting layout must be one made for the unit ToneStrand is set to (the connected pedal's).
+        let unit = match unit {
+            None => self.unit,
+            Some(want) => {
+                let w = want.to_ascii_lowercase();
+                let hits: Vec<i64> = crate::snapshots::UNITS
+                    .iter()
+                    .filter(|(_, n)| n.to_ascii_lowercase() == w)
+                    .chain(crate::snapshots::UNITS.iter().filter(|(_, n)| n.to_ascii_lowercase().contains(&w)).take(1))
+                    .map(|(d, _)| *d)
+                    .collect();
+                match hits.first() {
+                    Some(u) => *u,
+                    None => {
+                        let all: Vec<&str> = crate::snapshots::UNITS.iter().map(|(_, n)| *n).collect();
+                        return Reply::err(format!("no unit called '{want}': use one of {}", all.join(", ")));
+                    }
+                }
+            }
+        };
+        let other_unit = unit != self.unit;
+        let fits = |p: &DevicePreset| p.unit_for(unit, false) == unit;
+        let device_docs: Vec<&DevicePreset> = self
+            .docs
+            .get(self.active)
+            .into_iter()
+            .chain(self.docs.iter())
+            .filter_map(|d| match &d.kind {
+                DocKind::Device { preset, .. } => Some(preset),
+                _ => None,
+            })
+            .collect();
+        let open = device_docs.iter().find(|p| fits(p)).map(|p| (*p).clone());
+        let other_unit_open = open.is_none() && !device_docs.is_empty();
+        // With no fitting preset open, a copy of one from the backups or the library is the starting layout.
+        let (base, from_file) = match open {
+            Some(p) => (p, None),
+            None => match self.llm_template_from_files(&fits) {
+                Some((p, file)) => (p, Some(file)),
+                None => {
+                    let unit_name = crate::units::unit_name(unit);
+                    return Reply::err(if other_unit {
+                        format!("ToneStrand has no starting layout for the {unit_name}: a new preset can only start from a saved preset made for that unit, and none is open or in the backups or library. The player can open a {unit_name} preset (a .hxpreset saved from that unit); a .hlx file cannot be the start yet. Offer to make it for the unit ToneStrand is set to instead.")
+                    } else if other_unit_open {
+                        format!("the open pedal preset was made for another unit than the {unit_name} ToneStrand is set to, and a new preset must start from one made for the {unit_name}: open or load a {unit_name} preset (or connect the pedal) first")
+                    } else {
+                        format!("no {unit_name} preset is open and none was found in ToneStrand's backups or library: open a pedal preset (or connect the pedal) first; a new preset starts from its layout")
+                    });
+                }
+            },
+        };
+        let preset = &base;
+        let ctx = Ctx { cat: &cat, unit, live: false };
+        match engine::draft(name, summary, blocks, snapshot_names, tempo_bpm, sources, preset, &ctx) {
+            Ok((d, mut plan)) => {
+                if let Some(f) = &from_file {
+                    plan.notes.push(format!("No pedal preset was open, so the draft started from a copy of the saved preset \"{f}\" (the file itself is untouched)."));
+                }
+                let i = self.push_llm_draft(d, name);
+                let doc_id = self.docs[i].id;
+                if other_unit {
+                    self.llm.foreign.insert(doc_id, unit);
+                    plan.notes.push(format!(
+                        "Made for the {}, not the unit ToneStrand is set to: this draft cannot be sent to the connected pedal.",
+                        crate::units::unit_name(unit)
+                    ));
+                }
+                let kind = Arc::new(self.docs[i].kind.clone());
+                self.note(LogLevel::Good, format!("Assistant made the draft '{name}'"));
+                self.llm.batches.push(Batch {
+                    doc_id,
+                    summary: summary.to_owned(),
+                    lines: plan.lines.clone(),
+                    sources: sources.to_vec(),
+                    forward: plan.changes,
+                    inverse: Vec::new(),
+                    before: kind.clone(),
+                    after: kind,
+                    live: false,
+                    applied: true,
+                });
+                Reply::ok(json!({"draft_opened": name, "made_for_unit": knowledge::unit_json(ctx.unit), "changes": plan.lines, "notes": plan.notes,
+                    "next": "The draft is in a new tab; nothing was sent to the pedal. Tell the player what you built, which settings are sourced and which guessed, and ask how it sounds once they load it. Further edits with edit_preset apply to this draft."}).to_string())
+            }
+            Err(e) => Reply::err(e),
+        }
+    }
+
+    /// The person's answer to the card.
+    pub(super) fn llm_decide(&mut self, accept: bool) {
+        if self.llm.pending.is_empty() {
+            return;
+        }
+        let p = self.llm.pending.remove(0);
+        // The card was made for live or for drafts; if the setting changed while it was open, it no longer applies.
+        if accept && self.llm_target().map(|(_, live)| live).ok() != Some(p.live) {
+            let _ = p.reply.send(Reply::err(
+                "the preset or the live/drafts setting changed while the player was deciding, so nothing was applied. Send the change again.",
+            ));
+            return;
+        }
+        if !accept {
+            let _ = p.reply.send(Reply::err(
+                "declined: the player chose not to apply this change. Nothing was changed. Ask what they would prefer instead.",
+            ));
+            return;
+        }
+        if p.live {
+            self.llm.live_ok = true;
+        }
+        let r = self.llm_apply(&p.summary, &p.ops, &p.sources, &p.plan.lines);
+        let _ = p.reply.send(r);
+    }
+
+    /// Flip the newest edit between before and after (the assistant cannot hear; the person can).
+    pub(super) fn llm_flip(&mut self) {
+        let Some(b) = self.llm.batches.last() else { return };
+        let (doc_id, live, applied) = (b.doc_id, b.live, b.applied);
+        let Some(i) = self.docs.iter().position(|d| d.id == doc_id) else {
+            self.note(LogLevel::Info, "The tab the assistant worked on is closed.");
+            return;
+        };
+        self.llm_set_state(i, self.llm.batches.len() - 1, live, !applied);
+    }
+
+    fn llm_set_state(&mut self, i: usize, b: usize, live: bool, apply: bool) {
+        let Some(cat) = self.catalog.clone() else { return };
+        let changes = if apply { self.llm.batches[b].forward.clone() } else { self.llm.batches[b].inverse.clone() };
+        if live {
+            if self.link.is_none() {
+                self.note(LogLevel::Info, "The pedal is not connected.");
+                return;
+            }
+            let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return };
+            let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, true), live: true };
+            match engine::run(&changes, preset, &ctx) {
+                Ok(cmds) => cmds.into_iter().for_each(|c| self.send(c)),
+                Err(e) => {
+                    self.note(LogLevel::Bad, format!("Assistant: {e}"));
+                    return;
+                }
+            }
+        } else {
+            let before = self.docs[i].before_edit();
+            let kind = if apply { self.llm.batches[b].after.clone() } else { self.llm.batches[b].before.clone() };
+            self.docs[i].kind = (*kind).clone();
+            self.docs[i].dirty = true;
+            self.track_history(i, before, None);
+        }
+        self.llm.batches[b].applied = apply;
+    }
+
+    /// Put everything the assistant changed back, newest first.
+    pub(super) fn llm_undo_all(&mut self) {
+        for b in (0..self.llm.batches.len()).rev() {
+            if !self.llm.batches[b].applied {
+                continue;
+            }
+            let (doc_id, live) = (self.llm.batches[b].doc_id, self.llm.batches[b].live);
+            if let Some(i) = self.docs.iter().position(|d| d.id == doc_id) {
+                self.llm_set_state(i, b, live, false);
+            }
+        }
+    }
+
+    /// The review card, and the strip that shows the assistant is on.
+    pub(super) fn llm_windows(&mut self, ctx: &egui::Context) {
+        if self.llm.server.is_none() && self.llm.batches.is_empty() {
+            return;
+        }
+        self.llm_preset_card(ctx);
+        if let Some(a) = &self.llm.snap_ask {
+            let mut choice = None;
+            let what = match a.target {
+                Some(t) => format!("switch your pedal to snapshot {}", t + 1),
+                None => "switch your pedal back to the snapshot you started on".to_owned(),
+            };
+            egui::Window::new("The assistant wants to switch snapshots")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    ui.label(format!("It wants to {what}, so it can compare the sound of your snapshots."));
+                    ui.label("It only selects a snapshot of the loaded preset: nothing is edited or saved.");
+                    ui.label(
+                        RichText::new("If your pedal's Snapshot Edits setting is Discard, unsaved changes in the snapshot being left are lost. Save on the pedal first if you have any.")
+                            .color(orange()),
+                    );
+                    ui.label(RichText::new("Allowing this covers the rest of this session, and it goes back to your snapshot when it finishes.").color(muted()));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "Allow for this session").clicked() {
+                            choice = Some(true);
+                        }
+                        if ui.button("Decline").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.llm_snapshot_decide(c);
+            }
+        }
+        self.llm_match_card(ctx);
+        if let Some(a) = &self.llm.listen_ask {
+            let mut choice = None;
+            let signal = a.test_signal;
+            let switches = tonestrand_core::ears::input::can_switch(self.unit) && self.link.is_some();
+            let mut five = false;
+            egui::Window::new("The assistant wants to listen to your pedal")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    if signal {
+                        ui.label("ToneStrand will play a quiet test sweep through your pedal twice (about 14 seconds in all) and measure what comes back. It gives no figures unless both sweeps come back clearly and agree.");
+                        ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped. Turn the volume down first if you like.").color(orange()));
+                        if switches {
+                            ui.label(RichText::new("ToneStrand switches the preset's Input block to USB 5/6 for the test and puts it back afterwards, so your guitar is silent meanwhile. The preset is not saved.").color(orange()));
+                        } else {
+                            ui.label(RichText::new("Set the preset's Input block to USB 5/6 first (USB 3/4 on a Helix), or nothing goes through the preset; ToneStrand does not change it on this unit. On Windows this uses the pedal's multichannel driver.").color(muted()));
+                        }
+                    } else {
+                        ui.label(format!("ToneStrand will record {} seconds from your pedal while you play, and measure it.", a.seconds));
+                    }
+                    ui.label(RichText::new("The assistant gets numbers (loudness and frequency curve), never the recording. Nothing is saved.").color(muted()));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, if signal { "Play the sweep" } else { "Start recording" }).clicked() {
+                            choice = Some(true);
+                        }
+                        if signal
+                            && ui
+                                .button("Allow for 5 minutes")
+                                .on_hover_text("Test signals at this quiet level, with the Input switch, need no click for 5 minutes. Saving and preset changes still ask. Stops early if the pedal disconnects, another preset loads or the assistant is switched off.")
+                                .clicked()
+                        {
+                            choice = Some(true);
+                            five = true;
+                        }
+                        if ui.button("Decline").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.llm_listen_decide_with(c, five);
+            }
+        }
+        if let Some(p) = self.llm.pending.first() {
+            let mut choice = None;
+            let (live, live_ok) = (p.live, self.llm.live_ok);
+            egui::Window::new("The assistant wants to change your preset")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    if !p.summary.is_empty() {
+                        ui.label(RichText::new(&p.summary).strong());
+                    }
+                    for l in &p.plan.lines {
+                        ui.label(l);
+                    }
+                    for n in &p.plan.notes {
+                        ui.label(RichText::new(n).color(muted()));
+                    }
+                    if !p.plan.approvals.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Needs your OK because:").color(orange()).strong());
+                        for a in &p.plan.approvals {
+                            ui.label(RichText::new(format!("• {a}")).color(orange()));
+                        }
+                    }
+                    if !p.sources.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Where the settings come from").strong());
+                        for s in &p.sources {
+                            let how = match s.confidence {
+                                tonestrand_core::llmbridge::protocol::Confidence::High => "sure",
+                                tonestrand_core::llmbridge::protocol::Confidence::Medium => "fairly sure",
+                                tonestrand_core::llmbridge::protocol::Confidence::Low => "a guess",
+                            };
+                            ui.label(format!("• {} — {} ({how}){}", s.claim, s.kind, s.url.as_ref().map(|u| format!(" {u}")).unwrap_or_default()));
+                        }
+                    }
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(if live {
+                            if live_ok { "This changes the preset on your pedal (not saved to a slot)." } else { "This changes the preset on your pedal, and allows live editing for this session. It is not saved to a slot." }
+                        } else {
+                            "This changes a copy in a new tab. Nothing is sent to the pedal."
+                        })
+                        .color(muted()),
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, if live && !live_ok { "Allow and apply" } else { "Apply" }).clicked() {
+                            choice = Some(true);
+                        }
+                        if ui.button("Decline").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.llm_decide(c);
+            }
+        }
+        let mut act = None;
+        let mut guitar_changed = false;
+        egui::Window::new("assistant-strip").title_bar(false).resizable(false).anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -44.0]).show(
+            ctx,
+            |ui| {
+                ui.horizontal(|ui| {
+                    theme::pill(ui, "Assistant on", accent());
+                    self.llm_allow_ui(ui);
+                    if let Some(b) = self.llm.batches.last() {
+                        ui.label(
+                            RichText::new(if b.summary.is_empty() {
+                                b.lines.first().map(String::as_str).unwrap_or("")
+                            } else {
+                                b.summary.as_str()
+                            })
+                            .color(muted()),
+                        );
+                        if ui
+                            .button(if b.applied { "Hear before" } else { "Hear after" })
+                            .on_hover_text("Flip between the preset as it was and as the assistant changed it")
+                            .clicked()
+                        {
+                            act = Some(0);
+                        }
+                        if ui.button("Undo all").on_hover_text("Put back everything the assistant changed").clicked() {
+                            act = Some(1);
+                        }
+                    }
+                    if self.settings.llm.share_rig && self.settings.llm.rig.guitars.len() > 1 {
+                        let rig = &mut self.settings.llm.rig;
+                        let now = rig.guitars.get(rig.current).map(|g| g.name.clone()).unwrap_or_default();
+                        egui::ComboBox::from_id_salt("llm-guitar").selected_text(format!("Playing: {now}")).show_ui(ui, |ui| {
+                            for (i, g) in rig.guitars.iter().enumerate() {
+                                if ui.selectable_value(&mut rig.current, i, &g.name).changed() {
+                                    guitar_changed = true;
+                                }
+                            }
+                        });
+                    }
+                    if self.llm.server.is_some() && ui.button("Stop").on_hover_text("Switch the assistant off now").clicked() {
+                        act = Some(2);
+                    }
+                });
+                if let Some(b) = self.llm.batches.last().filter(|b| !b.sources.is_empty()) {
+                    ui.collapsing("Sources", |ui| {
+                        for s in &b.sources {
+                            ui.label(format!(
+                                "• {} — {} ({:?}){}",
+                                s.claim,
+                                s.kind,
+                                s.confidence,
+                                s.url.as_ref().map(|u| format!(" {u}")).unwrap_or_default()
+                            ));
+                        }
+                    });
+                }
+            },
+        );
+        if guitar_changed {
+            self.settings.save();
+        }
+        match act {
+            Some(0) => self.llm_flip(),
+            Some(1) => self.llm_undo_all(),
+            Some(2) => {
+                self.settings.llm.enabled = false;
+                self.settings.save();
+                self.llm_stop();
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let (tx, rx) = std::sync::mpsc::channel();
+        App::bare(Settings::default(), egui::Context::default(), tx, rx, std::env::temp_dir().join("tonestrand-llm-tests-never-created"))
+    }
+
+    fn ask(app: &mut App, call: Call) -> Reply {
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.llm_handle(Request { call, reply: tx });
+        rx.try_recv().expect("an immediate answer")
+    }
+
+    use crate::devpreset::{block_slot, DevicePreset};
+
+    const MINI_UNIT: i64 = 2162944;
+
+    /// An app with a pedal preset open (an amp, then three empty slots) and the mini effects list.
+    fn app_with_preset() -> App {
+        let mut a = app();
+        let cat = Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let mut p = DevicePreset::path_for_tests((0..4).map(|_| block_slot(&cat, amp, None, true, true)).collect());
+        for i in 1..4 {
+            p.clear_slot(0, i);
+        }
+        a.unit = MINI_UNIT;
+        a.catalog = Some(Arc::new(cat));
+        a.docs.push(Doc {
+            id: next_doc_id(),
+            title: "Mine".into(),
+            name: "Mine".into(),
+            path: None,
+            kind: DocKind::Device { preset: p, origin: Origin::File },
+            dirty: false,
+            selected: None,
+            example: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+            snap: None,
+        });
+        a.active = 0;
+        a
+    }
+
+    fn add(model: &str, params: &[(&str, f64)]) -> Call {
+        Call::Edit {
+            summary: "try it".into(),
+            ops: vec![Op::Add {
+                spec: BlockSpec {
+                    model: model.into(),
+                    params: params.iter().map(|(k, v)| ((*k).into(), *v)).collect(),
+                    ..BlockSpec::default()
+                },
+                slot: None,
+            }],
+            sources: vec![],
+        }
+    }
+
+    fn encoded(a: &App, i: usize) -> Vec<u8> {
+        match &a.docs[i].kind {
+            DocKind::Device { preset, .. } => preset.encode(),
+            DocKind::Hlx { .. } => unreachable!(),
+        }
+    }
+
+    #[test]
+    fn an_edit_in_drafts_mode_goes_to_a_copy_and_never_to_the_persons_preset() {
+        let mut a = app_with_preset();
+        a.settings.llm.approve_each = false;
+        let before = encoded(&a, 0);
+        let r = ask(&mut a, add("Poly Thing", &[("Mix", 0.3)]));
+        assert!(!r.is_error, "{r:?}");
+        assert_eq!(a.docs.len(), 2, "a draft tab was made");
+        assert_eq!(encoded(&a, 0), before, "the original is untouched");
+        assert_ne!(encoded(&a, 1), before);
+        assert!(a.docs[1].title.contains("assistant"));
+    }
+
+    #[test]
+    fn with_ask_each_on_nothing_changes_until_the_person_clicks_and_decline_leaves_it() {
+        let mut a = app_with_preset();
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[]), reply: tx });
+        assert!(rx.try_recv().is_err(), "no answer yet");
+        assert_eq!(a.llm.pending.len(), 1);
+        assert_eq!(a.docs.len(), 1);
+        a.llm_decide(false);
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("declined"), "{r:?}");
+        assert_eq!(a.docs.len(), 1, "no draft was made either");
+    }
+
+    #[test]
+    fn accepting_applies_and_the_before_after_flip_and_undo_all_work() {
+        let mut a = app_with_preset();
+        let original = encoded(&a, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[("Mix", 0.3)]), reply: tx });
+        a.llm_decide(true);
+        let r = rx.try_recv().unwrap();
+        assert!(!r.is_error, "{r:?}");
+        let after = encoded(&a, 1);
+        assert_ne!(after, original);
+        a.llm_flip();
+        assert_eq!(encoded(&a, 1), original, "before");
+        a.llm_flip();
+        assert_eq!(encoded(&a, 1), after, "after");
+        a.llm_undo_all();
+        assert_eq!(encoded(&a, 1), original);
+    }
+
+    #[test]
+    fn a_raise_past_the_cap_asks_even_when_ask_each_is_off() {
+        let mut a = app_with_preset();
+        a.settings.llm.approve_each = false;
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[("Mix", 1.0)]), reply: tx });
+        assert!(rx.try_recv().is_err(), "waiting for the person");
+        assert!(!a.llm.pending[0].plan.approvals.is_empty());
+        assert_eq!(a.docs.len(), 1);
+    }
+
+    #[test]
+    fn live_editing_needs_a_connected_pedal() {
+        let mut a = app_with_preset();
+        a.settings.llm.mode = Mode::Live;
+        a.settings.llm.approve_each = false;
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(r.is_error && r.text.contains("connected pedal"), "{r:?}");
+        assert_eq!(a.docs.len(), 1);
+    }
+
+    #[test]
+    fn a_stale_card_is_not_applied() {
+        let mut a = app_with_preset();
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[]), reply: tx });
+        // The person edits the preset while the card is open: the plan no longer reads the same.
+        if let DocKind::Device { preset, .. } = &mut a.docs[0].kind {
+            preset.place_model(
+                a.catalog.as_ref().unwrap(),
+                0,
+                1,
+                a.catalog.as_ref().unwrap().number_of_symbol("TS_TestAmp").unwrap(),
+                None,
+            );
+        }
+        a.llm_decide(true);
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("changed while"), "{r:?}");
+    }
+
+    #[test]
+    fn a_card_made_for_drafts_is_not_applied_after_the_setting_moves_to_live() {
+        let mut a = app_with_preset();
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[]), reply: tx });
+        assert_eq!(a.llm.pending.len(), 1);
+        a.settings.llm.mode = Mode::Live;
+        a.llm_decide(true);
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("changed while"), "{r:?}");
+        assert!(!a.llm.live_ok, "approving a stale card must not allow live editing");
+    }
+
+    #[test]
+    fn losing_the_pedal_ends_the_session_approvals() {
+        let mut a = app();
+        a.llm.live_ok = true;
+        a.llm.snap_ok = true;
+        a.llm.snap_home = Some(2);
+        a.llm_pedal_lost();
+        assert!(!a.llm.live_ok && !a.llm.snap_ok && a.llm.snap_home.is_none());
+        assert!(a.llm.preset_idle());
+    }
+
+    #[test]
+    fn the_assistant_is_off_until_the_person_turns_it_on() {
+        let app = app();
+        assert!(!app.settings.llm.enabled);
+        assert!(app.llm.server.is_none());
+    }
+
+    #[test]
+    fn the_rig_stays_private_until_shared() {
+        let mut a = app();
+        a.settings.llm.rig.guitars.push(tonestrand_core::llmbridge::settings::Guitar { name: "Strat".into(), ..Default::default() });
+        let r = ask(&mut a, Call::GetRig);
+        assert!(!r.text.contains("Strat"));
+        a.settings.llm.share_rig = true;
+        assert!(ask(&mut a, Call::GetRig).text.contains("Strat"));
+    }
+
+    #[test]
+    fn with_nothing_open_an_edit_or_a_draft_says_what_to_do() {
+        let mut a = app();
+        let r = ask(&mut a, Call::GetLoadedPreset);
+        assert!(r.is_error);
+        let r = ask(
+            &mut a,
+            Call::CreateDraft {
+                name: "x".into(),
+                summary: String::new(),
+                blocks: vec![BlockSpec { model: "Plate".into(), ..BlockSpec::default() }],
+                snapshot_names: vec![],
+                tempo_bpm: None,
+                unit: None,
+                sources: vec![],
+            },
+        );
+        assert!(r.is_error, "{r:?}");
+        assert!(a.docs.is_empty() || a.llm.work_doc.is_none());
+    }
+
+    #[test]
+    fn with_no_preset_open_a_draft_starts_from_a_saved_one_and_leaves_the_file_alone() {
+        let mut a = app_with_preset();
+        let dir = std::env::temp_dir().join(format!("ts-llm-lib-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Saved.hxpreset");
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { unreachable!() };
+        std::fs::write(&file, preset.encode()).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        a.docs.clear();
+        a.library_dir = dir.clone();
+        let r = ask(
+            &mut a,
+            Call::CreateDraft {
+                name: "x".into(),
+                summary: String::new(),
+                blocks: vec![BlockSpec { model: "Test Amp".into(), ..BlockSpec::default() }],
+                snapshot_names: vec![],
+                tempo_bpm: Some(84.0),
+                unit: None,
+                sources: vec![],
+            },
+        );
+        assert!(!r.is_error, "{r:?}");
+        assert!(r.text.contains("Saved"), "{}", r.text);
+        assert_eq!(a.docs.len(), 1);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn draft_call(unit: Option<&str>) -> Call {
+        Call::CreateDraft {
+            name: "x".into(),
+            summary: String::new(),
+            blocks: vec![BlockSpec { model: "Test Amp".into(), ..BlockSpec::default() }],
+            snapshot_names: vec![],
+            tempo_bpm: None,
+            unit: unit.map(str::to_owned),
+            sources: vec![],
+        }
+    }
+
+    #[test]
+    fn a_draft_for_another_unit_is_asked_for_by_name_and_is_marked_unsendable() {
+        let mut a = app_with_preset();
+        let r = ask(&mut a, draft_call(Some("Moog Synth")));
+        assert!(r.is_error && r.text.contains("no unit called"), "{r:?}");
+        // The default is the unit ToneStrand is set to: not marked.
+        let r = ask(&mut a, draft_call(None));
+        assert!(!r.is_error, "{r:?}");
+        assert!(a.llm.foreign.is_empty());
+        let r = ask(&mut a, draft_call(Some("helix floor")));
+        assert!(!r.is_error, "{r:?}");
+        {
+            assert!(r.text.contains("cannot be sent"), "{}", r.text);
+            let id = a.docs.last().unwrap().id;
+            assert_eq!(a.llm.foreign.get(&id), Some(&2162689));
+        }
+    }
+
+    #[test]
+    fn saved_presets_are_read_only_and_only_when_allowed() {
+        let mut a = app_with_preset();
+        let dir = std::env::temp_dir().join(format!("ts-llm-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Pneuma Lead.hxpreset");
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { unreachable!() };
+        std::fs::write(&file, preset.encode()).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        a.library_dir = dir.clone();
+        assert!(ask(&mut a, Call::ListSavedPresets).is_error, "off by default");
+        assert!(ask(&mut a, Call::ReadSavedPreset { name: "Pneuma".into() }).is_error);
+        a.settings.llm.read_saved = true;
+        let list = ask(&mut a, Call::ListSavedPresets);
+        assert!(list.text.contains("Pneuma Lead") && !list.text.contains(&dir.display().to_string()), "{}", list.text);
+        let r = ask(&mut a, Call::ReadSavedPreset { name: "pneuma".into() });
+        assert!(!r.is_error && r.text.contains("Test Amp") && !r.text.contains(&dir.display().to_string()), "{r:?}");
+        assert!(ask(&mut a, Call::ReadSavedPreset { name: "nothing".into() }).is_error);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert_eq!(a.docs.len(), 1, "reading opens no tab");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn taste_notes_are_kept_only_when_allowed_and_come_back_in_get_rig() {
+        let mut a = app();
+        assert!(ask(&mut a, Call::RememberTaste { note: "too dark".into() }).is_error);
+        assert!(a.settings.llm.taste_notes.is_empty());
+        a.settings.llm.remember_taste = true;
+        assert!(!ask(&mut a, Call::RememberTaste { note: "too dark".into() }).is_error);
+        assert_eq!(a.settings.llm.taste_notes, vec!["too dark".to_owned()]);
+        assert!(ask(&mut a, Call::GetRig).text.contains("too dark"));
+    }
+
+    #[test]
+    fn capture_search_is_off_by_default_and_needs_the_sign_in() {
+        let mut a = app();
+        let r = ask(&mut a, Call::SearchCaptures { query: "plexi".into(), gear: None, limit: 5 });
+        assert!(r.is_error && r.text.contains("not switched on"), "{r:?}");
+        assert!(ask(&mut a, Call::SuggestCapture { title: "x".into() }).is_error);
+        a.settings.llm.captures = true;
+        let r = ask(&mut a, Call::SearchCaptures { query: "plexi".into(), gear: None, limit: 5 });
+        assert!(r.is_error && r.text.contains("not signed in"), "{r:?}");
+        assert!(!a.t3k.page_open, "nothing opens without a sign-in");
+    }
+
+    #[test]
+    fn listening_is_off_by_default_and_waits_for_the_click() {
+        let mut a = app();
+        let r = ask(&mut a, Call::Listen { test_signal: false, seconds: 5 });
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert!(a.llm.listen_ask.is_none());
+        a.settings.llm.listen = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: Call::Listen { test_signal: true, seconds: 5 }, reply: tx });
+        if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
+            assert!(rx.try_recv().is_err(), "nothing plays or records before the click");
+            assert!(a.llm.listen_ask.is_some());
+            a.llm_listen_decide_with(false, false);
+            let r = rx.try_recv().unwrap();
+            assert!(r.is_error && r.text.contains("declined"), "{r:?}");
+        } else {
+            assert!(rx.try_recv().unwrap().is_error);
+        }
+        assert!(a.llm.listen_ask.is_none());
+    }
+
+    #[test]
+    fn switching_snapshots_needs_the_pedal_and_a_valid_snapshot_and_changes_nothing_without_a_click() {
+        let mut a = app_with_preset();
+        let r = ask(&mut a, Call::SelectSnapshot { snapshot: Some(0) });
+        assert!(r.is_error && r.text.contains("from 1"), "{r:?}");
+        let r = ask(&mut a, Call::SelectSnapshot { snapshot: Some(2) });
+        assert!(r.is_error && r.text.contains("connected pedal"), "{r:?}");
+        assert!(a.llm.snap_ask.is_none() && a.llm.snap_wait.is_none() && !a.llm.snap_ok);
+        let r = ask(&mut a, Call::SelectSnapshot { snapshot: None });
+        assert!(r.is_error, "{r:?}");
+    }
+
+    #[test]
+    fn a_sweep_is_refused_when_the_input_block_is_not_on_the_reamp_input() {
+        let mut a = app();
+        a.unit = 2162689; // a unit whose Input block is set by hand
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_start_sweep(ListenAsk { test_signal: true, seconds: 6, reply: tx, since: Instant::now() });
+        a.llm_input_read(Ok(Some((0, 1)))); // the guitar input
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("USB 3/4") && r.text.contains("Nothing was played"), "{r:?}");
+        assert!(a.llm.sweep.is_none());
+    }
+
+    #[test]
+    fn five_minutes_of_allowance_ends_with_its_time_the_pedal_or_another_preset() {
+        let mut a = app();
+        assert!(!a.llm_allowance_ok());
+        a.llm_allow_five_minutes();
+        assert!(!a.llm_allowance_ok(), "no pedal link and no assistant running: it does not hold");
+        assert!(a.llm.allow.is_none());
+    }
+
+    fn guitarish(seconds: f64) -> Vec<f32> {
+        (0..(seconds * 48_000.0) as usize)
+            .map(|i| {
+                let t = i as f64 / 48_000.0;
+                let v: f64 = [110.0, 196.0, 247.0]
+                    .iter()
+                    .flat_map(|f0| (1..=30).map(move |h| (f0 * h as f64, 1.0 / h as f64 / (1.0 + (f0 * h as f64 / 2500.0).powi(2)))))
+                    .filter(|(f, _)| *f < 6000.0)
+                    .map(|(f, a)| a * (2.0 * std::f64::consts::PI * f * t + f).sin())
+                    .sum();
+                (0.1 * v) as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_tone_match_needs_a_played_measurement_and_then_a_kept_reference_answers_without_a_file() {
+        let mut a = app();
+        a.settings.llm.listen = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        if !cfg!(target_os = "android") {
+            assert!(a.llm_match_ask(false, &tx).unwrap().text.contains("listen_to_pedal"));
+        }
+        // What `listen_to_pedal how=played` answers is kept for the comparison.
+        let reference = tonestrand_core::ears::tonematch::analyse_reference(&guitarish(4.0), 48_000).unwrap();
+        let answer = json!({"how": "played", "heard": serde_json::to_value(&reference.report).unwrap()});
+        super::super::llm_match::remember_heard(&a.llm.heard, &answer);
+        assert!(a.llm.heard.lock().unwrap().is_some());
+        // No file kept: a card waits for the player, nothing is read.
+        assert!(a.llm_match_ask(false, &tx).is_none());
+        assert!(a.llm.match_ask.is_some() && rx.try_recv().is_err());
+        a.llm_match_stop();
+        assert!(rx.try_recv().unwrap().text.contains("Nothing was read"));
+        // A kept reference answers at once, with the caveats.
+        let (tx, _rx) = std::sync::mpsc::channel();
+        a.llm.reference = Some(reference);
+        *a.llm.heard.lock().unwrap() =
+            serde_json::from_value::<Vec<tonestrand_core::ears::CurvePoint>>(answer["heard"]["curve"].clone()).ok().map(|c| (4.0, c));
+        let r = a.llm_match_ask(false, &tx).unwrap();
+        assert!(!r.is_error && r.text.contains("how_far_to_trust_it") && r.text.contains("cannot_be_matched_this_way"), "{r:?}");
+    }
+
+    #[test]
+    fn variations_without_a_preset_open_are_refused_and_make_nothing() {
+        let mut a = app();
+        let blocks = vec![BlockSpec { model: "Plate".into(), ..BlockSpec::default() }];
+        let before = a.docs.len();
+        let r = ask(
+            &mut a,
+            Call::CreateVariations {
+                name: "Lead".into(),
+                summary: String::new(),
+                variants: vec![("the amp".into(), blocks.clone(), vec![]), ("the drive".into(), blocks, vec![])],
+                tempo_bpm: None,
+                unit: None,
+                sources: vec![],
+            },
+        );
+        assert!(r.is_error, "{r:?}");
+        assert_eq!(a.docs.len(), before);
+    }
+
+    #[test]
+    fn switching_presets_needs_the_pedal_and_asks_nothing_without_it() {
+        use tonestrand_core::llmbridge::protocol::PresetTarget;
+        let mut a = app_with_preset();
+        for t in [PresetTarget::List, PresetTarget::Slot(1), PresetTarget::Named("01B".into()), PresetTarget::Back] {
+            let r = ask(&mut a, Call::SelectPreset { target: t });
+            assert!(r.is_error && r.text.contains("connected pedal"), "{r:?}");
+        }
+        assert!(a.llm.preset_idle());
+    }
+
+    #[test]
+    fn a_preset_is_found_by_slot_name_or_exact_name_and_never_guessed() {
+        let mut a = app();
+        a.unit = 2162694; // HX Stomp: banks A to C
+        a.presets = ["Clean", "Lead", "Lead", "Lead Two", "Ambient", ""].iter().map(|s| s.to_string()).collect();
+        assert_eq!(a.llm_resolve_preset("01B").ok(), Some(2), "slot name");
+        assert_eq!(a.llm_resolve_preset(" 02a ").ok(), Some(4));
+        assert_eq!(a.llm_resolve_preset("ambient").ok(), Some(5), "one exact name");
+        for (text, want, slot) in [("Lead", "several presets have this name", "01C"), ("two", "no preset has exactly this name", "02A")] {
+            let r = a.llm_resolve_preset(text).expect_err("not picked");
+            assert!(r.is_error && r.text.contains(want) && r.text.contains(slot), "{text}: {r:?}");
+        }
+        let r = a.llm_resolve_preset("01D").expect_err("a Stomp has no D");
+        assert!(r.text.contains("not a slot of this unit"), "{r:?}");
+        assert!(a.llm_resolve_preset("07A").is_err(), "past the list");
+        assert!(a.llm_resolve_preset("").is_err());
+        a.unit = 2162689; // Helix: banks A to D
+        assert_eq!(a.llm_resolve_preset("01D").ok(), Some(4));
+    }
+
+    #[test]
+    fn the_tone_guide_needs_no_pedal() {
+        let mut a = app();
+        assert!(ask(&mut a, Call::GetToneGuide { topic: Some("muddy".into()) }).text.contains("Muddy"));
+    }
+}

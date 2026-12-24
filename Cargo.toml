@@ -1,6 +1,6 @@
 [package]
 name = "tonestrand"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
 description = "ToneStrand: preset editor for Helix-family pedals, over USB or through a ToneStrand Box"
 license = "GPL-3.0-or-later"
@@ -17,6 +17,7 @@ path = "src/main.rs"
 members = [".", "core"]
 
 [dependencies]
+symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "flac", "mp3", "ogg", "vorbis", "isomp4", "aac"] }
 tonestrand-core = { path = "core" }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 serde = { version = "1", features = ["derive"] }
@@ -33,6 +34,8 @@ rfd = "0.15"
 # so one binary works on X11 and on Wayland and needs no development packages to build.
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit", "x11", "wayland"] }
+# The assistant's ears (src/audio.rs) need the ALSA development package here, so they are a feature: `--features linux-audio`.
+cpal = { version = "0.15", optional = true }
 
 # Puts the ToneStrand logo in the .exe (taskbar, pinned shortcut, Explorer).
 [target.'cfg(windows)'.build-dependencies]
@@ -60,3 +63,16 @@ webbrowser = { path = "vendor/webbrowser" }
 # target folder is inside one then fails its probes). Anywhere else the upstream crate builds fine: without this line
 # `cargo check` works (the lock then moves to autocfg 1.5.1). See docs/BUILDING.md.
 autocfg = { path = "vendor/autocfg" }
+
+# Listening to the pedal's USB audio (the assistant's "ears"). Windows and macOS need nothing extra to build.
+# Linux needs the ALSA development package (libasound2-dev), so it is a feature there: `--features linux-audio`.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.15"
+
+# Windows only: the pedal's multichannel (ASIO) driver is called through COM, written in Rust (src/asio.rs), so no C
+# compiler is needed. Same `windows` version as cpal uses, so the build has one copy.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.54", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging"] }
+
+[features]
+linux-audio = ["dep:cpal"]

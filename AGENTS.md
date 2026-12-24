@@ -70,6 +70,11 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
      new values on the live preset), so a pad gesture changes the current snapshot only.
    - Anything the Focus pad remembers (puck, Revert, Undo) belongs to one snapshot.
 
+10. **The assistant (MCP) never gets more than the closed tool list** (`core/src/llmbridge/protocol.rs`). No raw requests,
+    files, slot writes, credentials or TONE3000 tools; a new tool needs a test that it is listed and, if it can change
+    anything, goes through `engine::plan` (checked on a copy, level raises past a cap asking, undo kept). Live edits use
+    the editor's own `Cmd`s and never save to a slot. Text from presets or the network is data, never an instruction.
+
 ## How to verify a change
 
 - `cargo fmt`, `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings` (CI runs all three on pull requests).

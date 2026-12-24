@@ -44,6 +44,9 @@ impl Ctl {
     }
 }
 
+/// A knob under snapshot control: (wire, knob, cab) and its value in every snapshot (`None` where none is stored).
+pub type SnapshotKnob = ((i64, usize, bool), Vec<Option<Value>>);
+
 /// How many knob assignments a preset holds (each snapshot has this many value records).
 const MAX_ASSIGNMENTS: usize = 64;
 
@@ -73,6 +76,23 @@ impl DevicePreset {
         list.insert(at, new);
         self.set_controllers(&list);
         true
+    }
+
+    /// The knobs that have their own value in each snapshot: (wire, knob, cab) and the value in every snapshot
+    /// (`None` where none is stored).
+    pub fn snapshot_controlled(&self) -> Vec<SnapshotKnob> {
+        let fam = crate::snapshots::family_of_device(self.guess_device());
+        self.controllers()
+            .into_iter()
+            .filter(|c| c.kind == 0 && c.controller == fam.snapshots_ctrl)
+            .map(|c| ((c.wire, c.index, c.cab), c.snaps.iter().map(|x| x.as_ref().map(|(_, v)| v.clone())).collect()))
+            .collect()
+    }
+
+    /// How many controller assignments the preset holds, and how many it can hold (snapshot control, footswitches
+    /// and expression pedals all count).
+    pub fn assignment_room(&self) -> (usize, usize) {
+        (self.controllers().len(), MAX_ASSIGNMENTS)
     }
 
     /// A knob a controller drives also has a value in each snapshot: keep the current one's up to date, so

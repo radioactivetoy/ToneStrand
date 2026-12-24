@@ -1,3 +1,7 @@
+#[cfg(all(windows, target_pointer_width = "64"))]
+pub mod asio;
+#[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
+pub mod audio;
 pub mod boxproxy;
 pub mod chain;
 pub mod cli;
@@ -6,8 +10,11 @@ pub mod editors;
 pub mod folders;
 pub mod icons;
 pub mod library;
+#[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
+pub mod listen;
 pub mod modelinfo;
 pub mod platform;
+pub mod refaudio;
 pub use tonestrand_core::sha256;
 pub mod theme;
 pub mod tonelib;

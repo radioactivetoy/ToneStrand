@@ -808,14 +808,65 @@ impl DevicePreset {
     }
 
     /// A made-up document whose first path (key 0) holds `slots`, with every section the offset table needs (it can be sent).
-    #[cfg(test)]
-    pub(crate) fn path_for_tests(slots: Vec<Value>) -> DevicePreset {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn path_for_tests(slots: Vec<Value>) -> DevicePreset {
         DevicePreset::paths_for_tests(vec![slots])
     }
 
+    /// A test document that also has `n` Command Center commands, so that it reads as made for a unit with that layout.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_commands_for_tests(mut self, n: usize) -> DevicePreset {
+        let items = (0..n).map(|_| Value::map(vec![(0, Value::int(0))])).collect();
+        let section = Value::map(vec![(0, Value::Array(items, crate::msgpack::AUTO))]);
+        if let Some(v) = self.tone.at_mut(&[key::COMMANDS]) {
+            *v = section;
+        }
+        DevicePreset::parse(&self.encode_checked().expect("a test document that can be sent")).unwrap()
+    }
+
+    /// An Input slot as the pedal keeps it: source `route`, noise gate off, threshold -48 dB, decay 0.1 s.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn input_slot_for_tests(route: i64) -> Value {
+        let values = vec![Value::Bool(false), Value::F32(-48.0), Value::F32(0.1)];
+        let io = Value::map(vec![(2, Value::int(3)), (3, Value::int(3)), (4, Value::Array(values, crate::msgpack::AUTO))]);
+        Value::map(vec![(key::KIND, Value::int(0)), (key::BODY, Value::map(vec![(5, Value::int(route)), (key::IO_VALUES, io)]))])
+    }
+
+    /// A test document with `n` snapshots and an empty controller table, so knobs can be put on snapshots.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_snapshots_for_tests(mut self, n: usize) -> DevicePreset {
+        let snap = |i: usize| {
+            Value::map(vec![
+                (0, Value::Bool(true)),
+                (2, Value::Array(Vec::new(), crate::msgpack::AUTO)),
+                (key::SNAPSHOT_NAME, Value::str(&format!("Snap {}\0", i + 1))),
+            ])
+        };
+        let section = Value::map(vec![
+            (key::SNAPSHOTS, Value::Array((0..n).map(snap).collect(), crate::msgpack::AUTO)),
+            (6, Value::int(0)),
+            (8, Value::int(0)),
+        ]);
+        if let Value::Map(pairs, _) = &mut self.tone {
+            for (k, v) in pairs.iter_mut() {
+                match k.as_i64() {
+                    Some(4) => *v = Value::Array((0..16).map(|_| Value::Nil).collect(), crate::msgpack::AUTO),
+                    Some(x) if x == key::SNAPSHOT_SECTION => *v = section.clone(),
+                    _ => {}
+                }
+            }
+        }
+        self
+    }
+
     /// The same with one path per entry of `paths` (keys 0, 1, ...).
-    #[cfg(test)]
-    pub(crate) fn paths_for_tests(paths: Vec<Vec<Value>>) -> DevicePreset {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn paths_for_tests(paths: Vec<Vec<Value>>) -> DevicePreset {
         let pairs = TABLE_ORDER
             .iter()
             .map(|k| {

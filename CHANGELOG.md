@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.0 - 2026-12-24
+
+The AI assistant and its ears. Nothing changes for people who leave the assistant off (it is off by default).
+
+### Added
+
+- **AI assistant (off until you switch it on in Settings > Assistant).** An AI app such as Claude can look up effects, build whole presets or variations of one sound, and edit the preset you are working on, through `tonestrand --mcp` and the open window. Its changes go to a draft copy or, if you choose, live to the pedal's edit buffer; it can never save to a slot, delete, or read your files. Every change is checked as a whole first, can be flipped between before and after, undone, or stopped. "Ask me before each change" is on by default; raising a level, gain, mix or feedback past a safe limit always asks. Switching the assistant off, closing ToneStrand or losing the pedal ends its approvals. Guide: [docs/ASSISTANT.md](docs/ASSISTANT.md).
+- "Add to Claude Desktop / Google Antigravity / OpenAI Codex" buttons that write the assistant's entry into that app's own settings file (only on your click, with a copy of the old file kept).
+- **Your rig** (several guitars, pickups, tuning, what you play through) and the unit's own limits, so presets are built for the guitar in your hands and the pedal you use. Presets for another unit only when you ask.
+- Optional extras, each its own switch: read your saved presets (read only), remember short taste notes, search NAM captures on TONE3000 (you pick and download).
+- **Ears (off until you switch it on).** The assistant can ask ToneStrand to record you playing, or to play a quiet test signal through the pedal over USB, and gets back loudness and a frequency curve as numbers (never the audio). Every recording waits for your click; the test signal can be allowed for 5 minutes. On Windows it uses the HX Stomp's own ASIO driver to record the processed sound (USB 1/2) and your dry guitar (USB 5/6) together. On an HX Stomp the test signal switches the Input block to USB 5/6 and puts your own source back afterwards (never saved). Listening runs in a helper process, so a failure in the audio driver cannot close the window with your unsaved work. macOS works through the system audio; Linux needs `--features linux-audio` (not in the downloads). See [docs/EARS.md](docs/EARS.md).
+- Assistant tools built on the ears: level your snapshots and your presets against a loudness reference (typed, or measured from a preset), a preset check-up (never-heard blocks, clipping, noise, muddy/harsh/boomy/fizzy curves), variations at one loudness, and tone match against a recording you pick (WAV, FLAC, MP3, OGG, M4A; only numbers are kept, only for the session). The assistant can switch snapshots and presets on the pedal and go back (asks once per session; refuses when there are unsaved changes it can see).
+- Writing a pedal-format preset to a slot now also checks that it was made for that unit, and refuses with both unit names.
+- Preset slot names per unit (01A...; four presets per bank on the Stomp XL and HX Effects, three on the HX Stomp).
+
+### Status
+
+Tried by the author on one HX Stomp on Windows with Claude Desktop: building and editing presets, live edits, recording the processed and dry sound over the Line 6 driver, the test signal with the Input switch, snapshot switching, and a measure-edit-measure round.
+
+**Released without being tried on a pedal:** the Input source, snapshot and preset coming back by themselves after a test signal or a comparison, stopping in the middle of a round, tone match (only generated WAV files), variations, the noise gate edit, the loudness reference, the fixes below, other units, macOS and Linux listening, the Antigravity and OpenAI buttons, and the safety limits (80% of a knob's range, 30% per step) on real sound. Use "Make drafts" first and keep backups; report what you see with Activity > Problem report.
+
+### Fixed in this release
+
+- Closing ToneStrand while the assistant has moved the Input block, snapshot or preset puts them back first.
+- The assistant's session approvals (live editing, switching snapshots and presets) end when the pedal disconnects.
+- A change card made for drafts is not applied if the Live/Drafts setting changed while it was open.
+- The local connection reads at most 1 MiB per message.
+
 ## 1.0.1 - 2026-12-23
 
 A maintenance release: fixes from the December review, a hardened TONE3000 browser, and the first release signed with the Android keys kept in a protected GitHub environment.
