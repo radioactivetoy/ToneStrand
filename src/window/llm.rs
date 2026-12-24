@@ -48,18 +48,20 @@ struct Pending {
 }
 
 /// A request to listen to the pedal, waiting for the person's click.
-struct ListenAsk {
-    test_signal: bool,
-    seconds: u32,
-    reply: Sender<Reply>,
-    since: Instant,
+pub(super) struct ListenAsk {
+    pub(super) test_signal: bool,
+    pub(super) seconds: u32,
+    pub(super) reply: Sender<Reply>,
+    pub(super) since: Instant,
 }
 
 #[derive(Default)]
 pub(super) struct Llm {
-    listen_ask: Option<ListenAsk>,
-    /// A test sweep the player allowed, waiting for the pedal to say what its Input block is set to.
-    input_check: Option<ListenAsk>,
+    pub(super) listen_ask: Option<ListenAsk>,
+    /// The test sweep that is under way (the Input block is read, switched, listened through and put back).
+    pub(super) sweep: Option<super::llm_sweep::SweepRun>,
+    /// "Allow for 5 minutes": test signals need no click until then.
+    pub(super) allow: Option<super::llm_sweep::Allowance>,
     pub(super) server: Option<Server>,
     pending: Vec<Pending>,
     batches: Vec<Batch>,
@@ -72,7 +74,7 @@ pub(super) struct Llm {
     /// What the last "Add to ..." click did, per app.
     pub(super) connect_notes: Vec<(String, String)>,
     /// To wake the window when a background answer is ready.
-    ctx: Option<egui::Context>,
+    pub(super) ctx: Option<egui::Context>,
     /// Drafts made for another unit than the connected one (tab id, unit): never sent to the connected pedal.
     pub(super) foreign: std::collections::HashMap<u64, i64>,
 }
@@ -126,9 +128,7 @@ impl App {
                 i += 1;
             }
         }
-        if self.llm.input_check.as_ref().is_some_and(|a| now.duration_since(a.since) > Duration::from_secs(8)) {
-            self.llm_input_read(Err("the pedal did not answer in time".into()));
-        }
+        self.llm_sweep_poll();
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was played or recorded."));
@@ -144,9 +144,8 @@ impl App {
         for p in self.llm.pending.drain(..) {
             let _ = p.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was changed."));
         }
-        if let Some(a) = self.llm.input_check.take() {
-            let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was played or recorded."));
-        }
+        self.llm_sweep_stop();
+        self.llm.allow = None;
         if let Some(a) = self.llm.listen_ask.take() {
             let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. Nothing was played or recorded."));
         }
@@ -288,56 +287,43 @@ impl App {
         if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
         }
-        if self.llm.listen_ask.is_some() || self.llm.input_check.is_some() {
+        if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() {
             return Some(Reply::err("a listening request is already waiting for the player"));
         }
-        self.llm.listen_ask = Some(ListenAsk { test_signal, seconds, reply: reply.clone(), since: Instant::now() });
+        let ask = ListenAsk { test_signal, seconds, reply: reply.clone(), since: Instant::now() };
+        // "Allow for 5 minutes" was given and still holds: no new click.
+        if test_signal && self.llm_allowance_ok() {
+            self.llm_listen_go(ask);
+            return None;
+        }
+        self.llm.listen_ask = Some(ask);
         None
     }
 
     /// The player's answer to the listening card.
-    pub(super) fn llm_listen_decide(&mut self, accept: bool) {
+    /// `allow5`: also let test signals through without a click for 5 minutes.
+    pub(super) fn llm_listen_decide_with(&mut self, accept: bool, allow5: bool) {
         let Some(a) = self.llm.listen_ask.take() else { return };
         if !accept {
             let _ =
                 a.reply.send(Reply::err("declined: the player chose not to let ToneStrand listen now. Nothing was played or recorded."));
             return;
         }
-        // A sweep only means something if it goes through the preset: first ask the pedal what its Input block listens to.
+        if allow5 && a.test_signal {
+            self.llm_allow_five_minutes();
+        }
+        self.llm_listen_go(a);
+    }
+
+    /// Plays or records now: a test signal goes through the Input block check and switch when a pedal is connected.
+    pub(super) fn llm_listen_go(&mut self, a: ListenAsk) {
         if a.test_signal && self.link.is_some() {
-            self.llm.input_check = Some(ListenAsk { since: Instant::now(), ..a });
-            self.send(Cmd::ReadInput);
+            self.llm_start_sweep(a);
             return;
         }
-        self.llm_listen_start(a, None);
-    }
-
-    /// The pedal's answer about its Input block: a sweep that could not reach the preset is not started.
-    pub(super) fn llm_input_read(&mut self, read: Result<Option<i64>, String>) {
-        let Some(a) = self.llm.input_check.take() else { return };
-        let check = tonestrand_core::ears::input::check(crate::snapshots::family_of_device(self.unit), read);
-        if let Some(why) = check.refusal() {
-            let _ = a.reply.send(Reply::err(why));
-            return;
-        }
-        let note = match check {
-            tonestrand_core::ears::input::InputCheck::Unknown(why) => Some(why),
-            _ => None,
-        };
-        self.llm_listen_start(a, note);
-    }
-
-    fn llm_listen_start(&mut self, a: ListenAsk, input_note: Option<String>) {
         let ctx = self.llm.ctx.clone();
         std::thread::spawn(move || {
-            let out = listen_now(a.test_signal, a.seconds).map(|mut v| {
-                if let Some(n) = input_note {
-                    v["input_block"] =
-                        format!("Not checked: {n}. The match check decided whether the sweep came through the preset.").into();
-                }
-                v
-            });
-            let _ = a.reply.send(match out {
+            let _ = a.reply.send(match listen_now(a.test_signal, a.seconds) {
                 Ok(v) => Reply::ok(v.to_string()),
                 Err(e) => Reply::err(e),
             });
@@ -719,6 +705,8 @@ impl App {
         if let Some(a) = &self.llm.listen_ask {
             let mut choice = None;
             let signal = a.test_signal;
+            let switches = tonestrand_core::ears::input::can_switch(self.unit) && self.link.is_some();
+            let mut five = false;
             egui::Window::new("The assistant wants to listen to your pedal")
                 .collapsible(false)
                 .resizable(false)
@@ -728,7 +716,11 @@ impl App {
                     if signal {
                         ui.label("ToneStrand will play a quiet test sweep through your pedal twice (about 14 seconds in all) and measure what comes back. It gives no figures unless both sweeps come back clearly and agree.");
                         ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped. Turn the volume down first if you like.").color(orange()));
-                        ui.label(RichText::new("Set the preset's Input block to USB 5/6 first, or nothing goes through the preset; ToneStrand does not change it for you yet. On Windows this uses the pedal's multichannel driver.").color(muted()));
+                        if switches {
+                            ui.label(RichText::new("ToneStrand switches the preset's Input block to USB 5/6 for the test and puts it back afterwards, so your guitar is silent meanwhile. The preset is not saved.").color(orange()));
+                        } else {
+                            ui.label(RichText::new("Set the preset's Input block to USB 5/6 first (USB 3/4 on a Helix), or nothing goes through the preset; ToneStrand does not change it on this unit. On Windows this uses the pedal's multichannel driver.").color(muted()));
+                        }
                     } else {
                         ui.label(format!("ToneStrand will record {} seconds from your pedal while you play, and measure it.", a.seconds));
                     }
@@ -738,13 +730,22 @@ impl App {
                         if theme::primary_button(ui, if signal { "Play the sweep" } else { "Start recording" }).clicked() {
                             choice = Some(true);
                         }
+                        if signal
+                            && ui
+                                .button("Allow for 5 minutes")
+                                .on_hover_text("Test signals at this quiet level, with the Input switch, need no click for 5 minutes. Saving and preset changes still ask. Stops early if the pedal disconnects, another preset loads or the assistant is switched off.")
+                                .clicked()
+                        {
+                            choice = Some(true);
+                            five = true;
+                        }
                         if ui.button("Decline").clicked() {
                             choice = Some(false);
                         }
                     });
                 });
             if let Some(c) = choice {
-                self.llm_listen_decide(c);
+                self.llm_listen_decide_with(c, five);
             }
         }
         if let Some(p) = self.llm.pending.first() {
@@ -814,6 +815,7 @@ impl App {
             |ui| {
                 ui.horizontal(|ui| {
                     theme::pill(ui, "Assistant on", accent());
+                    self.llm_allow_ui(ui);
                     if let Some(b) = self.llm.batches.last() {
                         ui.label(
                             RichText::new(if b.summary.is_empty() {
@@ -1193,7 +1195,7 @@ mod tests {
         if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             assert!(rx.try_recv().is_err(), "nothing plays or records before the click");
             assert!(a.llm.listen_ask.is_some());
-            a.llm_listen_decide(false);
+            a.llm_listen_decide_with(false, false);
             let r = rx.try_recv().unwrap();
             assert!(r.is_error && r.text.contains("declined"), "{r:?}");
         } else {
@@ -1205,13 +1207,22 @@ mod tests {
     #[test]
     fn a_sweep_is_refused_when_the_input_block_is_not_on_the_reamp_input() {
         let mut a = app();
-        a.unit = 2162694; // HX Stomp
+        a.unit = 2162689; // a unit whose Input block is set by hand
         let (tx, rx) = std::sync::mpsc::channel();
-        a.llm.input_check = Some(ListenAsk { test_signal: true, seconds: 6, reply: tx, since: Instant::now() });
-        a.llm_input_read(Ok(Some(1))); // Main L/R: the guitar input
+        a.llm_start_sweep(ListenAsk { test_signal: true, seconds: 6, reply: tx, since: Instant::now() });
+        a.llm_input_read(Ok(Some((0, 1)))); // the guitar input
         let r = rx.try_recv().unwrap();
-        assert!(r.is_error && r.text.contains("Main L/R") && r.text.contains("USB 5/6") && r.text.contains("Nothing was played"), "{r:?}");
-        assert!(a.llm.input_check.is_none());
+        assert!(r.is_error && r.text.contains("USB 3/4") && r.text.contains("Nothing was played"), "{r:?}");
+        assert!(a.llm.sweep.is_none());
+    }
+
+    #[test]
+    fn five_minutes_of_allowance_ends_with_its_time_the_pedal_or_another_preset() {
+        let mut a = app();
+        assert!(!a.llm_allowance_ok());
+        a.llm_allow_five_minutes();
+        assert!(!a.llm_allowance_ok(), "no pedal link and no assistant running: it does not hold");
+        assert!(a.llm.allow.is_none());
     }
 
     #[test]

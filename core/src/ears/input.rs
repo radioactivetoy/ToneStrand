@@ -4,10 +4,21 @@ use crate::devpreset::{DevicePreset, Kind};
 use crate::routes::{route_name, route_names};
 use crate::snapshots::Family;
 
-/// The source of the first path's Input block (its route number), if the preset has one.
-pub fn input_source(d: &DevicePreset) -> Option<i64> {
+/// The first path's Input block: its address on the pedal and its source (route number), if the preset has one.
+pub fn input_source(d: &DevicePreset) -> Option<(i64, i64)> {
     let input = d.slots().into_iter().filter(|s| s.kind == Kind::Input).min_by_key(|s| s.path)?;
-    d.io_route(input.path, input.position)
+    Some((input.wire_block(), d.io_route(input.path, input.position)?))
+}
+
+/// The route number of the re-amp input on this unit's Input block.
+pub fn reamp_value(fam: Family) -> Option<i64> {
+    route_names(fam, true, false).into_iter().find(|(_, n)| *n == reamp_name(fam)).map(|(v, _)| v)
+}
+
+/// Units whose "set the Input source" command has been checked on the pedal (the HX Stomp, 2026-12-24). On others the
+/// player sets the Input block by hand.
+pub fn can_switch(unit: i64) -> bool {
+    unit == 2162694
 }
 
 /// What the re-amp input is called on this unit's Input block: USB 5/6 on a Stomp (one path), USB 3/4 on a Helix.
@@ -30,12 +41,12 @@ pub enum InputCheck {
     Unknown(String),
 }
 
-pub fn check(fam: Family, read: Result<Option<i64>, String>) -> InputCheck {
+pub fn check(fam: Family, read: Result<Option<(i64, i64)>, String>) -> InputCheck {
     let wanted = reamp_name(fam);
     let route = match read {
         Err(e) => return InputCheck::Unknown(format!("the Input block could not be read ({e})")),
         Ok(None) => return InputCheck::Unknown("the preset has no Input block that could be read".into()),
-        Ok(Some(r)) => r,
+        Ok(Some((_, r))) => r,
     };
     let Some(now) = route_name(fam, true, route) else {
         return InputCheck::Unknown(format!("the Input block has a source number this program does not know ({route})"));
@@ -74,8 +85,8 @@ mod tests {
     fn a_stomp_input_on_usb_5_6_is_ready_and_on_the_guitar_input_is_not() {
         let f = family_of_device(STOMP);
         assert_eq!(f.paths, 1);
-        assert_eq!(check(f, Ok(Some(6))), InputCheck::Ready);
-        let c = check(f, Ok(Some(1)));
+        assert_eq!(check(f, Ok(Some((0, 6)))), InputCheck::Ready);
+        let c = check(f, Ok(Some((0, 1))));
         assert_eq!(c, InputCheck::Wrong { now: "Main L/R".into(), wanted: "USB 5/6" });
         let msg = c.refusal().unwrap();
         assert!(msg.contains("Main L/R") && msg.contains("USB 5/6") && msg.contains("Nothing was played"), "{msg}");
@@ -85,15 +96,15 @@ mod tests {
     fn a_helix_wants_usb_3_4_its_own_reamp_input() {
         let f = family_of_device(FLOOR);
         assert_eq!(f.paths, 2);
-        assert_eq!(check(f, Ok(Some(14))), InputCheck::Ready, "USB 3/4");
-        assert!(matches!(check(f, Ok(Some(15))), InputCheck::Wrong { .. }), "USB 5/6 is not the Helix's re-amp input");
-        assert!(matches!(check(f, Ok(Some(1))), InputCheck::Wrong { .. }));
+        assert_eq!(check(f, Ok(Some((0, 14)))), InputCheck::Ready, "USB 3/4");
+        assert!(matches!(check(f, Ok(Some((0, 15)))), InputCheck::Wrong { .. }), "USB 5/6 is not the Helix's re-amp input");
+        assert!(matches!(check(f, Ok(Some((0, 1)))), InputCheck::Wrong { .. }));
     }
 
     #[test]
     fn what_cannot_be_judged_lets_the_sweep_run() {
         let f = family_of_device(STOMP);
-        for read in [Err("timed out".to_owned()), Ok(None), Ok(Some(99))] {
+        for read in [Err("timed out".to_owned()), Ok(None), Ok(Some((0, 99)))] {
             let c = check(f, read);
             assert!(matches!(c, InputCheck::Unknown(_)), "{c:?}");
             assert!(c.refusal().is_none());

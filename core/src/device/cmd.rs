@@ -271,8 +271,8 @@ pub enum Event {
     Connected(String),
     Failed(String),
     Disconnected(String),
-    /// The first path's Input block source as the pedal has it now (`None`: the preset has no Input block), or why it could not be read.
-    InputRoute(Result<Option<i64>, String>),
+    /// The first path's Input block (its address, its source) as the pedal has it now (`None`: the preset has no Input block), or why it could not be read.
+    InputRoute(Result<Option<(i64, i64)>, String>),
     Busy(String),
     Info(String),
     Error(String),

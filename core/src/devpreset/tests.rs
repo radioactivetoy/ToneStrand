@@ -720,9 +720,10 @@ mod lane_output_tests {
     #[test]
     fn the_input_source_is_read_from_the_first_paths_input_block() {
         let d = DevicePreset::paths_for_tests(vec![path(6, 1, 9, 0), path(1, 1, 9, 0)]);
-        assert_eq!(crate::ears::input::input_source(&d), Some(6));
+        assert_eq!(crate::ears::input::input_source(&d).map(|x| x.1), Some(6));
+        assert_eq!(crate::ears::input::input_source(&d).map(|x| x.0), Some(0), "path 0, position 0");
         let d = DevicePreset::paths_for_tests(vec![path(1, 1, 9, 0)]);
-        assert_eq!(crate::ears::input::input_source(&d), Some(1));
+        assert_eq!(crate::ears::input::input_source(&d).map(|x| x.1), Some(1));
     }
 
     #[test]
