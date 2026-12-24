@@ -7,7 +7,9 @@
 
 pub mod boxaudio;
 pub mod capture;
+pub mod compare;
 pub mod drivers;
+pub mod extras;
 mod fft;
 pub mod input;
 mod loudness;

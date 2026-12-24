@@ -1,6 +1,7 @@
 //! One listening: record, or play the test signal and record, then measure. The sound card and the pedal's
 //! routing sit behind two small traits so this logic is tested with fakes.
 
+use super::extras::{self, Extras};
 use super::report::CurvePoint;
 use super::report::{analyse, EarsError, EarsReport};
 use super::response::{analyse_dry_wet, analyse_response, BandGain, ResponseReport};
@@ -79,11 +80,18 @@ pub trait PairIo {
 #[derive(Debug)]
 pub enum Heard {
     /// You playing: what the recording sounds like.
-    Played(EarsReport),
+    Played(EarsReport, Option<Extras>),
     /// The test signal: what the preset did to it, and what came back.
     Signal { response: ResponseReport, heard: EarsReport, from: String, to: String, takes_differ_by_db: f64 },
     /// You playing, recorded processed and dry together: what the preset did to your own playing.
-    PlayedDry { response: Option<ResponseReport>, heard: EarsReport, loudness_vs_dry_lu: Option<f64>, wet_from: String, dry_from: String },
+    PlayedDry {
+        response: Option<ResponseReport>,
+        heard: EarsReport,
+        loudness_vs_dry_lu: Option<f64>,
+        extras: Option<Extras>,
+        wet_from: String,
+        dry_from: String,
+    },
 }
 
 impl Heard {
@@ -91,15 +99,17 @@ impl Heard {
     pub fn to_json(&self) -> serde_json::Value {
         use serde_json::json;
         match self {
-            Heard::Played(r) => json!({"how": "played", "heard": r,
+            Heard::Played(r, extras) => json!({"how": "played", "heard": r, "extras": extras,
                 "caution": "No dry-guitar channel was recorded, so this loudness includes how hard the player played: separately played takes can differ by a few dB from the playing alone. Treat differences under about 3 dB as unreliable, and say so.",
-                "next": "These are measurements of what the player played, from one processed channel. The curve is relative to its loudest band. Say what it was recorded from and what you see; the player judges how it sounds."}),
-            Heard::PlayedDry { response, heard, loudness_vs_dry_lu, wet_from, dry_from } => json!({"how": "played", "heard": heard,
+                "next": "These are measurements of what the player played, from one processed channel. The curve is relative to its loudest band. Say what it was recorded from and what you see; the player judges how it sounds. 'extras' has more measurements of this take: dynamics (crest and level spread, and against the dry guitar when recorded), noise (only a real figure when 'silence_found': the player left a pause), and for a processed+dry take 'distortion' (share of the processed sound where the dry guitar had nothing, and the crest change). Their notes say what they cannot tell. If 'change_since_previous_take' is present it is what moved since the earlier take: use it to judge your last edit, and check 'same_preset_and_snapshot'."}),
+            Heard::PlayedDry { response, heard, loudness_vs_dry_lu, extras, wet_from, dry_from } => {
+                json!({"how": "played", "heard": heard, "extras": extras,
                 "loudness_vs_dry_lu": loudness_vs_dry_lu,
                 "response_to_the_players_own_playing": response,
                 "response_note": if response.is_none() { "The processed sound could not be lined up with the dry guitar, so no per-band figures are given." } else { "" },
                 "recorded_from": {"processed": wet_from, "dry_guitar": dry_from},
-                "next": "'response_to_the_players_own_playing' is what the preset did to the dry guitar the player just played (gain per third-octave band, level change). Bands where the playing had no energy are left out, so it is not a full curve. 'loudness_vs_dry_lu' is the processed loudness minus the dry guitar's loudness on this same playing: compare it between snapshots or presets (raw loudness depends on how hard the player played). 'heard' is the processed sound's loudness and curve. If 'recorded_from' names look wrong, tell the player. Change one thing, measure again."}),
+                "next": "'response_to_the_players_own_playing' is what the preset did to the dry guitar the player just played (gain per third-octave band, level change). Bands where the playing had no energy are left out, so it is not a full curve. 'loudness_vs_dry_lu' is the processed loudness minus the dry guitar's loudness on this same playing: compare it between snapshots or presets (raw loudness depends on how hard the player played). 'heard' is the processed sound's loudness and curve. If 'recorded_from' names look wrong, tell the player. Change one thing, measure again."})
+            }
             Heard::Signal { response, heard, from, to, takes_differ_by_db } => {
                 json!({"how": "test_signal", "response": response, "heard": heard,
                 "played_to": to, "recorded_from": from, "two_sweeps_differed_by_db": takes_differ_by_db,
@@ -114,7 +124,9 @@ pub const MAX_SECONDS: f64 = 15.0;
 /// Records the player for `seconds` (clamped to 2..=15).
 pub fn listen_played(io: &mut dyn AudioIo, seconds: f64) -> Result<Heard, String> {
     let rec = io.record(seconds.clamp(2.0, MAX_SECONDS))?;
-    analyse(&rec.samples, rec.sample_rate).map(Heard::Played).map_err(|e: EarsError| e.to_string())
+    analyse(&rec.samples, rec.sample_rate)
+        .map(|h| Heard::Played(h, extras::measure(&rec.samples, None, rec.sample_rate)))
+        .map_err(|e: EarsError| e.to_string())
 }
 
 /// Records the player on the processed and the dry channel together and compares them.
@@ -122,7 +134,8 @@ pub fn listen_played_pair(io: &mut dyn PairIo, seconds: f64) -> Result<Heard, St
     let p = io.record_pair(seconds.clamp(2.0, MAX_SECONDS))?;
     let heard = analyse(&p.wet, p.sample_rate).map_err(|e| e.to_string())?;
     let Some(dry) = p.dry else {
-        return Ok(Heard::Played(heard));
+        let extras = extras::measure(&p.wet, None, p.sample_rate);
+        return Ok(Heard::Played(heard, extras));
     };
     let dry_heard = analyse(&dry, p.sample_rate).map_err(|e| match e {
         EarsError::Silent => "the dry channel is silent: is the guitar plugged in and playing?".to_owned(),
@@ -132,7 +145,8 @@ pub fn listen_played_pair(io: &mut dyn PairIo, seconds: f64) -> Result<Heard, St
     // No clear match between the dry and processed sound means no level figures from it, not a wrong number (the
     // loudness comparison above does not need the alignment and stays).
     let response = analyse_dry_wet(&dry, &p.wet, p.sample_rate).ok();
-    Ok(Heard::PlayedDry { response, heard, loudness_vs_dry_lu, wet_from: p.wet_from, dry_from: p.dry_from })
+    let extras = extras::measure(&p.wet, Some(&dry), p.sample_rate);
+    Ok(Heard::PlayedDry { response, heard, loudness_vs_dry_lu, extras, wet_from: p.wet_from, dry_from: p.dry_from })
 }
 
 /// The test sweep through a card that has the pedal's re-amp input. Same safety as `listen_signal`.
@@ -369,7 +383,7 @@ mod tests {
         assert!((h.to_json()["loudness_vs_dry_lu"].as_f64().unwrap() - 6.0).abs() < 0.3, "{}", h.to_json());
         assert!(h.to_json()["recorded_from"]["dry_guitar"] == "USB 5");
         // Without a dry channel it falls back to measuring the processed sound alone.
-        assert!(matches!(listen_played_pair(&mut Pairs { gain: 1.0, dry_on: false }, 3.0).unwrap(), Heard::Played(_)));
+        assert!(matches!(listen_played_pair(&mut Pairs { gain: 1.0, dry_on: false }, 3.0).unwrap(), Heard::Played(..)));
     }
 
     #[test]
@@ -393,6 +407,7 @@ mod tests {
         let j = h.to_json();
         assert!(j["response_to_the_players_own_playing"].is_null() && !j["response_note"].as_str().unwrap().is_empty(), "{j}");
         assert!(j["loudness_vs_dry_lu"].is_number(), "{j}");
+        assert!(j["extras"]["dynamics"].is_object() && j["extras"]["distortion"]["added_energy_share_pct"].is_number(), "{j}");
     }
 
     #[test]
@@ -432,7 +447,7 @@ mod tests {
     #[test]
     fn a_played_clip_is_measured() {
         let h = listen_played(&mut Io::new(false, 1.0), 3.0).unwrap();
-        let Heard::Played(r) = h else { panic!() };
+        let Heard::Played(r, _) = h else { panic!() };
         assert!((r.seconds - 3.0).abs() < 0.01);
     }
 }

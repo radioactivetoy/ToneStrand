@@ -168,6 +168,16 @@ alone. After 10 minutes it gives up and tells the player which source to set by 
 A Box whose firmware cannot record, or cannot play the test signal, answers in plain words that the pedal has to be plugged into
 the computer by USB for that.
 
+## More measurements (`extras`) and the change since the last take
+
+`core/src/ears/extras.rs`, from the same samples: `dynamics` (crest and level spread of 100 ms levels while playing; against the dry
+guitar when recorded), `noise` (quietest tenth of the 100 ms blocks; a real figure only when the take has a pause 25 dB under the
+playing, `silence_found`, with hiss / hum / mixed), and `distortion` (share of the processed energy in third-octave bands where the
+dry guitar was 20 dB under its strongest, plus the crest change; needs the dry channel; no scale from number to words yet).
+`core/src/ears/compare.rs`: the answer for a second `played` take carries `change_since_previous_take` (loudness against dry,
+brightness, curve shape changes of 1.5 dB or more, dynamics, distortion, noise when both had a pause, and whether preset, slot and
+snapshot were the same). The previous take is kept in memory for the session. Not tuned on real riffs: thresholds are guesses.
+
 ## What the answer says about the pedal
 
 Every listening answer has a `pedal` entry: the preset name, slot and snapshot that were active when it started (as ToneStrand

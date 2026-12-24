@@ -106,6 +106,8 @@ pub(super) struct Llm {
     pub(super) listening: Option<super::llm_listen::Listening>,
     /// What the player last played through the pedal (seconds, frequency curve), for the tone match.
     pub(super) heard: super::llm_match::Heard,
+    /// The last `played` answer and when it came, so the next one can say what changed.
+    pub(super) last_take: std::sync::Arc<std::sync::Mutex<Option<(Instant, serde_json::Value)>>>,
     pub(super) match_ask: Option<super::llm_match::MatchAsk>,
     pub(super) match_run: Option<super::llm_match::MatchRun>,
     /// The reference recording, measured (numbers only), kept for the session.
@@ -583,6 +585,7 @@ impl App {
         }
         let ctx = self.llm.ctx.clone();
         let heard = self.llm.heard.clone();
+        let last_take = self.llm.last_take.clone();
         let via_box = self.llm_box_target();
         if self.llm.listening.is_none() {
             self.llm.listening = Some(super::llm_listen::Listening::new(a.test_signal, via_box.is_some(), a.seconds));
@@ -598,8 +601,14 @@ impl App {
             if let (Ok(v), Some(t)) = (out.as_mut(), &track) {
                 v["pedal"] = t.lock().unwrap_or_else(|e| e.into_inner()).to_json();
             }
-            if let (false, Ok(v)) = (a.test_signal, &out) {
+            if let (false, Ok(v)) = (a.test_signal, &mut out) {
                 super::llm_match::remember_heard(&heard, v);
+                // What changed since the take before (the pedal entry above is already in), then this becomes the take before.
+                let mut slot = last_take.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((at, prev)) = slot.as_ref() {
+                    v["change_since_previous_take"] = tonestrand_core::ears::compare::compare_takes(prev, v, at.elapsed().as_secs());
+                }
+                *slot = Some((Instant::now(), v.clone()));
             }
             let shown = match &out {
                 Ok(_) => Ok(()),
