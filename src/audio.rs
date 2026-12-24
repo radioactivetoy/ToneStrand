@@ -149,7 +149,12 @@ impl PedalAudio {
         drop(_ostream);
         drop(istream);
         let samples = std::mem::take(&mut *sink.lock().unwrap());
-        Ok(Recording { samples, sample_rate: self.rate })
+        Ok(Recording {
+            samples,
+            sample_rate: self.rate,
+            from: self.description.clone(),
+            to: if play.is_some() { self.name.clone() } else { String::new() },
+        })
     }
 }
 

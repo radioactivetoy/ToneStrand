@@ -31,6 +31,21 @@ Not tried on a real pedal yet. What the tests cover is the measuring, with made-
 feature there: `sudo apt install libasound2-dev`, then `cargo build --features linux-audio`. The default Linux build,
 CI and the .deb/AppImage do not include it (listening then answers "this build cannot listen").
 
+## When a run is trusted
+
+A run that can't be trusted gives **no level figures** and says why, instead of a wrong number with a warning.
+- **Sweep:** played twice. Each recording must contain the sweep clearly (the correlation peak must stand at least 12 times
+  above the correlation's own spread; noise alone stays under about 6) at a believable delay (up to 0.3 s), and the two
+  level changes must agree within 1.5 dB. Otherwise the answer says to check the Input block (USB 5/6), gates and
+  modulation (tremolo...) in the preset.
+- **Played with the dry guitar:** the processed sound must be like the dry one (correlation at least 0.15 within 50 ms),
+  else the per-band figures are left out; the loudness comparison against the dry guitar does not need alignment and stays.
+- **Bands:** a band or third-octave point is reported only where the input has energy within 30 dB of its strongest band
+  (a guitar has little above 3 kHz; the output there is mostly what an amp adds). A distorting preset's gains still
+  include the harmonics it adds.
+- Not yet checked on a real pedal: the sweep level. It is quiet (default -34 dBFS, cap -24 dBFS) and a preset with a gate
+  or an amp that expects a guitar's level may not respond to it as to a guitar.
+
 ## The HX Stomp's USB channels
 
 Documented (HX Stomp manual excerpt and the community Helix Help page, https://helixhelp.netlify.app/tips-and-guides/universal/usb-audio):

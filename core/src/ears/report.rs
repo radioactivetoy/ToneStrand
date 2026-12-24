@@ -84,6 +84,8 @@ pub enum EarsError {
     TooShort,
     Silent,
     BadRate,
+    /// Nothing in the recording matches what was played (or it matches only at an impossible delay).
+    NoMatch,
 }
 
 impl std::fmt::Display for EarsError {
@@ -92,6 +94,7 @@ impl std::fmt::Display for EarsError {
             EarsError::TooShort => "The recording is too short to measure (needs at least one second).",
             EarsError::Silent => "The recording has no sound. Check that the pedal is the input and that it is playing.",
             EarsError::BadRate => "The sample rate is not usable.",
+            EarsError::NoMatch => "Nothing in the recording matches what was played, so no levels are given.",
         })
     }
 }
