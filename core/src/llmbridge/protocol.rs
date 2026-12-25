@@ -702,14 +702,14 @@ fn sources_schema() -> Value {
 /// The tools as MCP lists them.
 pub fn tool_schemas() -> Value {
     let mut add = block_props();
-    add["slot"] = json!({"type": "integer", "description": "An empty slot number from get_loaded_preset. Default: the first empty slot after the last effect."});
+    add["slot"] = json!({"type": "integer", "description": "A slot number from get_loaded_preset. Default: the first empty slot after the last effect. If that slot holds an effect, the effects from there on move one place along into the next empty place to make room (the plan lists it); nothing is replaced or removed. With no empty place on the path it is refused."});
     let mut rep = block_props();
     rep["slot"] = json!({"type": "integer", "description": "The slot number of the effect to replace."});
     let mut item = block_props();
     item["model"]["description"] = json!("Effect name from search_effects. In a draft, blocks go in this order.");
     let mut step = block_props();
     step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "tempo", "snapshot_on", "snapshot_set", "input"],
-        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to (swaps two slots on a path). footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
+        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to (the two slots trade places; an empty slot is fine). To put a new effect between others, just 'add' it with the slot where it should sit: do not add elsewhere and move it. footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
     for (k, v) in [
         ("slot", json!({"type": "integer"})),
         ("to", json!({"type": "integer"})),

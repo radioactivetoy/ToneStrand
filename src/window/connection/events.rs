@@ -314,7 +314,19 @@ impl App {
                             && matches!(&d.kind, DocKind::Device { origin: Origin::Slot { setlist: sl, index: idx }, .. } if *sl == setlist && *idx == index)
                     })
                 };
+                let mut preset = preset;
                 if let Some(i) = existing {
+                    // The pedal keeps its running tempo outside the preset it hands over, so a copy read after our own edit says
+                    // the saved tempo. The same preset, still loaded, keeps the tempo the unit reported.
+                    if let (true, Purpose::Edit, DocKind::Device { preset: old, origin: Origin::Live { setlist: osl, index: oi } }) =
+                        (live, purpose, &self.docs[i].kind)
+                    {
+                        if (*osl, *oi) == (setlist, index) {
+                            if let Some(t) = old.tempo() {
+                                preset.set_tempo(t);
+                            }
+                        }
+                    }
                     if !live {
                         self.docs[i].undo.clear();
                         self.docs[i].redo.clear();

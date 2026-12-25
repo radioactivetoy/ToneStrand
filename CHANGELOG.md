@@ -13,6 +13,9 @@
 
 ### Fixed
 
+- **The assistant no longer loses an effect when it adds or moves one.** Two effects that trade places now go through a spare empty place (the pedal's "move block" can replace what it lands on), and an `add` into an occupied slot makes room by moving the effects along instead of being refused; with no empty place it is refused, never overwritten. The approval card lists the moves. After a live edit the assistant is told to read the pedal back and check before saying it worked.
+- After an edit from the assistant, the live tab no longer falls back to the saved tempo (120 BPM) when the pedal had reported another one.
+
 - A recording through the Box that answers "the pedal sent no audio" right after the Box restarted is tried once more before an error is shown.
 - Listening to the player no longer gives gain figures for bands where the dry guitar had little energy (a distorting preset fills them, which read as +37 dB), and gives no response figures at all unless the dry and processed sound are clearly alike.
 - Every listening answer now says which preset, slot and snapshot were active, and warns when they changed while it was listening.

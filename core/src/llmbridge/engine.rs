@@ -241,7 +241,7 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
         }
         Change::Swap { path, a, b } => {
             if ctx.live {
-                cmds.push(Cmd::MoveBlock { from: wire(*path, *a), to: wire(*path, *b) });
+                cmds.extend(swap_commands(preset, *path, *a, *b)?);
             }
             preset.swap_slots(*path, *a, *b);
             Ok(vec![Change::Swap { path: *path, a: *a, b: *b }])
@@ -321,6 +321,44 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             Ok(Vec::new())
         }
     }
+}
+
+/// The slots of a path between its Input and Output blocks (all of them when it has neither, as in tests), in order.
+fn main_lane(preset: &DevicePreset, path: i64) -> Vec<SlotView> {
+    let slots: Vec<SlotView> = preset.slots().into_iter().filter(|s| s.path == path).collect();
+    let input = slots.iter().find(|s| s.kind == Kind::Input).map(|s| s.position);
+    let output = slots.iter().find(|s| s.kind == Kind::Output).map(|s| s.position);
+    slots
+        .into_iter()
+        .filter(|s| match (input, output) {
+            (Some(a), Some(b)) => s.position > a && s.position < b,
+            _ => true,
+        })
+        .collect()
+}
+
+/// An empty place on the path's main lane that is neither `a` nor `b`.
+fn spare_slot(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Option<usize> {
+    main_lane(preset, path).into_iter().find(|s| s.kind == Kind::Empty && s.position != a && s.position != b).map(|s| s.position)
+}
+
+/// The commands that exchange two places on the pedal. The pedal's "move block" is only known to work into an EMPTY place
+/// (the editor's insert does exactly that); onto an effect it can replace what is there. So two effects trade places
+/// through a spare empty place, and an effect and an empty place are one move into the empty one.
+fn swap_commands(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Result<Vec<Cmd>, String> {
+    let (sa, sb) =
+        (slot_of(preset, path, a).ok_or("that slot does not exist")?, slot_of(preset, path, b).ok_or("that slot does not exist")?);
+    let mv = |from: usize, to: usize| Cmd::MoveBlock { from: wire(path, from), to: wire(path, to) };
+    Ok(match (sa.kind == Kind::Block, sb.kind == Kind::Block) {
+        (true, true) => {
+            let free =
+                spare_slot(preset, path, a, b).ok_or("no empty place is left to trade two effects through; remove an effect first")?;
+            vec![mv(a, free), mv(b, a), mv(free, b)]
+        }
+        (true, false) => vec![mv(a, b)],
+        (false, true) => vec![mv(b, a)],
+        (false, false) => Vec::new(),
+    })
 }
 
 /// Changes that put a slot's knob values (and on/off) back as they are now.
@@ -601,10 +639,14 @@ impl Builder<'_, '_> {
                 let target = match slot {
                     Some(g) => {
                         let s = self.slot(*g)?;
-                        if s.kind != Kind::Empty {
-                            return Err(format!("slot {g} is not empty; use 'replace' to change what is in it"));
+                        match s.kind {
+                            Kind::Empty => s,
+                            Kind::Block => {
+                                self.make_room(&s)?;
+                                self.slot(*g)?
+                            }
+                            _ => return Err(format!("slot {g} cannot hold an effect")),
                         }
-                        s
                     }
                     None => self.first_free()?,
                 };
@@ -635,6 +677,9 @@ impl Builder<'_, '_> {
                 let b = self.slot(*to)?;
                 if a.path != b.path || !matches!(b.kind, Kind::Block | Kind::Empty) {
                     return Err("a block can only swap places with another block or an empty slot on the same path".into());
+                }
+                if b.kind == Kind::Block && spare_slot(&self.sim, a.path, a.position, b.position).is_none() {
+                    return Err("no empty place is left to trade two effects through; remove an effect first".into());
                 }
                 let other = if b.kind == Kind::Block { b.model.map(|x| self.label(x)).unwrap_or_default() } else { "an empty slot".into() };
                 self.push(Change::Swap { path: a.path, a: a.position, b: b.position }, format!("Swap {} with {other}", self.label(m)))?;
@@ -682,6 +727,46 @@ impl Builder<'_, '_> {
 
     /// The first empty slot of path 0's main lane after the last effect (else the first empty one). The lower lane (the
     /// slots after the split) is only used when a slot there is named.
+    /// Opens the place of an effect for a new one by moving the effects from there on one place later, into the next empty
+    /// place (or earlier, when nothing is free after it). Nothing is replaced or removed.
+    fn make_room(&mut self, at: &SlotView) -> Result<(), String> {
+        let lane = main_lane(&self.sim, at.path);
+        let i = lane.iter().position(|s| s.position == at.position).ok_or("that slot is not on the main lane")?;
+        let run = |range: &mut dyn Iterator<Item = usize>| -> Option<usize> {
+            for k in range {
+                match lane[k].kind {
+                    Kind::Block => {}
+                    Kind::Empty => return Some(k),
+                    _ => return None,
+                }
+            }
+            None
+        };
+        let after = run(&mut (i + 1..lane.len()));
+        let before = run(&mut (0..i).rev());
+        let mut moved = Vec::new();
+        if let Some(f) = after {
+            for k in (i..f).rev() {
+                moved.push(lane[k].model.map(|m| self.label(m)).unwrap_or_default());
+                self.push(Change::Swap { path: at.path, a: lane[k].position, b: lane[k + 1].position }, String::new())?;
+            }
+            moved.reverse();
+        } else if let Some(f) = before {
+            for k in f + 1..=i {
+                moved.push(lane[k].model.map(|m| self.label(m)).unwrap_or_default());
+                self.push(Change::Swap { path: at.path, a: lane[k].position, b: lane[k - 1].position }, String::new())?;
+            }
+        } else {
+            return Err(format!(
+                "slot {} holds an effect and there is no empty place beside it to make room; remove an effect first, or use 'replace' to swap the effect in that slot for the new one",
+                at.global
+            ));
+        }
+        let dir = if after.is_some() { "later" } else { "earlier" };
+        self.plan.lines.push(format!("Move {} one place {dir} to make room in slot {} (nothing is removed)", moved.join(", "), at.global));
+        Ok(())
+    }
+
     fn first_free(&self) -> Result<SlotView, String> {
         let slots: Vec<SlotView> = self.sim.slots().into_iter().filter(|s| s.path == 0).collect();
         let input = slots.iter().find(|s| s.kind == Kind::Input).map(|s| s.position);
@@ -1092,19 +1177,118 @@ mod tests {
         assert!(e.starts_with("step 2 of 2"), "{e}");
     }
 
+    /// A pedal whose "move block" moves into the place and REPLACES what is there (the worst case the engine must not
+    /// depend on). Places hold a model number; `ADDED` stands for a block just added.
+    const ADDED: i64 = -999;
+
+    fn pedal_of(p: &DevicePreset) -> Vec<Option<i64>> {
+        p.slots().iter().map(|s| (s.kind == Kind::Block).then(|| s.model.unwrap_or(ADDED))).collect()
+    }
+
+    fn run_on_pedal(pedal: &mut [Option<i64>], cmds: &[Cmd]) {
+        for c in cmds {
+            match c {
+                Cmd::MoveBlock { from, to } => {
+                    let m = pedal[*from as usize].take();
+                    assert!(m.is_some(), "moved an empty place");
+                    pedal[*to as usize] = m;
+                }
+                Cmd::AddBlock { block, .. } => {
+                    assert!(pedal[*block as usize].is_none(), "added onto an effect");
+                    pedal[*block as usize] = Some(ADDED);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn assert_pedal_matches(pedal: &[Option<i64>], sim: &DevicePreset) {
+        for (i, s) in sim.slots().iter().enumerate() {
+            match (pedal[i], s.kind == Kind::Block) {
+                (None, false) => {}
+                (Some(m), true) => assert!(m == ADDED || Some(m) == s.model, "slot {i}: pedal {m}, preset {:?}", s.model),
+                (p, b) => panic!("slot {i}: pedal {p:?} but the preset says block={b}"),
+            }
+        }
+    }
+
+    /// Slot 0 amp, slot 1 delay, slots 2..: empty.
+    fn two_blocks(c: &Catalog, empties: usize) -> DevicePreset {
+        let mut p = preset(c, empties + 1);
+        let delay = c.number_of_symbol("TS_TestDelayStereo").unwrap();
+        p.place_model(c, 0, 1, delay, None);
+        p
+    }
+
     #[test]
-    fn adding_into_an_occupied_slot_is_refused() {
+    fn two_effects_trade_places_without_a_move_onto_an_effect() {
         let c = cat();
-        let p = preset(&c, 1);
-        let e = plan(
-            "",
-            &[Op::Add { spec: BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() }, slot: Some(0) }],
-            &[],
-            &p,
-            &ctx(&c, false),
-        )
-        .unwrap_err();
-        assert!(e.contains("not empty"), "{e}");
+        let mut p = two_blocks(&c, 2);
+        let plan = plan("", &[Op::Move { slot: 0, to: 1 }], &[], &p, &ctx(&c, true)).unwrap();
+        let mut pedal = pedal_of(&p);
+        let (cmds, _) = apply(&plan, &mut p, &ctx(&c, true)).unwrap();
+        assert_eq!(cmds.len(), 3);
+        run_on_pedal(&mut pedal, &cmds);
+        assert_pedal_matches(&pedal, &p);
+        assert_eq!(p.slot_at(0).unwrap().model, c.number_of_symbol("TS_TestDelayStereo"));
+    }
+
+    #[test]
+    fn trading_two_effects_with_no_empty_place_is_refused_not_overwritten() {
+        let c = cat();
+        let p = two_blocks(&c, 0);
+        let e = plan("", &[Op::Move { slot: 0, to: 1 }], &[], &p, &ctx(&c, true)).unwrap_err();
+        assert!(e.contains("no empty place"), "{e}");
+    }
+
+    #[test]
+    fn moving_an_effect_to_an_empty_place_is_one_move() {
+        let c = cat();
+        let mut p = two_blocks(&c, 2);
+        let plan = plan("", &[Op::Move { slot: 1, to: 3 }], &[], &p, &ctx(&c, true)).unwrap();
+        let mut pedal = pedal_of(&p);
+        let (cmds, _) = apply(&plan, &mut p, &ctx(&c, true)).unwrap();
+        assert_eq!(cmds.len(), 1);
+        run_on_pedal(&mut pedal, &cmds);
+        assert_pedal_matches(&pedal, &p);
+    }
+
+    #[test]
+    fn adding_into_an_occupied_slot_makes_room_and_removes_nothing() {
+        let c = cat();
+        let mut p = two_blocks(&c, 2);
+        let amp = c.number_of_symbol("TS_TestAmp");
+        let delay = c.number_of_symbol("TS_TestDelayStereo");
+        let add_at_1 = Op::Add { spec: BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() }, slot: Some(1) };
+        let plan = plan("", &[add_at_1], &[], &p, &ctx(&c, true)).unwrap();
+        assert!(plan.lines.iter().any(|l| l.contains("one place later") && l.contains("nothing is removed")), "{:?}", plan.lines);
+        let mut pedal = pedal_of(&p);
+        let (cmds, _) = apply(&plan, &mut p, &ctx(&c, true)).unwrap();
+        run_on_pedal(&mut pedal, &cmds);
+        assert_pedal_matches(&pedal, &p);
+        let models: Vec<_> = p.slots().iter().filter(|s| s.kind == Kind::Block).map(|s| s.model).collect();
+        assert_eq!(models, vec![amp, delay, delay], "the old delay moved along; nothing is lost");
+        assert_eq!(pedal.iter().flatten().count(), 3);
+    }
+
+    #[test]
+    fn adding_into_an_occupied_slot_with_nothing_free_after_it_moves_earlier_ones() {
+        let c = cat();
+        let mut p = preset(&c, 1);
+        let delay = c.number_of_symbol("TS_TestDelayStereo").unwrap();
+        p.place_model(&c, 0, 1, delay, None); // amp, delay: the lane is full
+        let add_at_1 = Op::Add { spec: BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() }, slot: Some(1) };
+        let e = plan("", &[add_at_1.clone()], &[], &p, &ctx(&c, true)).unwrap_err();
+        assert!(e.contains("no empty place"), "{e}");
+        let mut q = preset(&c, 2);
+        q.place_model(&c, 0, 2, delay, None); // amp, empty, delay: free before slot 2
+        let at_2 = Op::Add { spec: BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() }, slot: Some(2) };
+        let plan = plan("", &[at_2], &[], &q, &ctx(&c, true)).unwrap();
+        let mut pedal = pedal_of(&q);
+        let (cmds, _) = apply(&plan, &mut q, &ctx(&c, true)).unwrap();
+        run_on_pedal(&mut pedal, &cmds);
+        assert_pedal_matches(&pedal, &q);
+        assert_eq!(pedal.iter().flatten().count(), 3);
     }
 
     #[test]
