@@ -13,7 +13,7 @@ A bugfix release. It fixes effects being lost when an effect is dragged onto ano
 
 ### Status
 
-Dragging one effect onto another was tried on an HX Stomp with a test build. **Not yet tried on a pedal:** the assistant's add and move (trading places, making room, `shift`) and the tempo fix; they are covered by tests on a model pedal.
+Tried on an HX Stomp with a test build: dragging one effect onto another, moves through an empty place, and the refusal with a full chain (the take-out-and-put-back route kept all 8 effects and the amp's snapshot values). **Not yet tried on a pedal:** `add` making room, `move` with `shift`, `reinsert` as one step, and the tempo fix; they are covered by tests on a model pedal.
 
 ## 1.1.0 - 2026-12-24
 
