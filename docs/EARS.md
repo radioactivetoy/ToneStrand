@@ -151,7 +151,7 @@ pieces end the live fetching for that clip; what was fetched stays and the rest 
 (this is also what happens when the transfer is slower than the recording). Without the flag nothing changes.
 
 **Damaged clips.** After fetching, a clip is checked: the processed sound or the
-dry guitar is at full scale and very loud (peak at or above 0.99 and RMS at or above -9 dBFS), which is noise, not playing. Such a clip is
+dry guitar is at full scale, very loud (peak at or above 0.99 and RMS at or above -9 dBFS) and as rough as white noise (mean difference between neighbouring samples over RMS above 0.6; processed music is about 0.04, a dry guitar 0.15, the damaged Box clip 1.08), which is noise, not playing. Such a clip is
 fetched again in full after the recording (live fetching off) before it is discarded, and the second fetch is the one measured. If that is
 still damaged, the answer is a plain error and no measurements (the Box's dropout count is not a trigger, since live fetching makes it count over a hundred for a few
 milliseconds; the existing limit of 50 ms of lost audio still applies).

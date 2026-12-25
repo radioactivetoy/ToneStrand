@@ -20,13 +20,20 @@ const REPEATS: usize = 3;
 /// How long one request for a piece may take, and how long fetching a whole clip may take before it is given up.
 const PIECE_TIMEOUT: Duration = Duration::from_secs(30);
 const FETCH_LIMIT: Duration = Duration::from_secs(90);
-/// Why a fetched clip cannot be trusted, or `None`: nothing real is at full scale and that loud. A guitar through a preset
-/// peaks well under 0 dBFS, so full scale with a very high level (or a dry guitar like that) is damage, not playing.
+/// Why a fetched clip cannot be trusted, or `None`: nothing real is at full scale, that loud and as rough as white noise.
+/// A guitar through a preset peaks well under 0 dBFS. Even a very hot, distorted preset is smooth sample to sample: the mean
+/// absolute difference between neighbouring samples over the rms is 0.04 for processed music and 0.15 for a dry guitar, against
+/// 1.08 for the damaged clip from the Box, so only a ratio above `NOISE_RATIO` counts as damage.
+const NOISE_RATIO: f64 = 0.6;
 fn damaged(wet: &[f32], dry: Option<&[f32]>) -> Option<&'static str> {
     let loud_and_full_scale = |x: &[f32]| {
         let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
         let rms = (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt();
-        peak >= 0.99 && 20.0 * rms.max(1e-9).log10() >= -9.0
+        if peak < 0.99 || 20.0 * rms.max(1e-9).log10() < -9.0 {
+            return false;
+        }
+        let rough = x.windows(2).map(|w| (w[1] - w[0]).abs() as f64).sum::<f64>() / x.len().saturating_sub(1).max(1) as f64;
+        rough / rms.max(1e-9) > NOISE_RATIO
     };
     if loud_and_full_scale(wet) {
         return Some("the processed sound is at full scale and very loud, like noise");
@@ -850,6 +857,9 @@ mod tests {
     fn a_normal_loud_clip_is_not_taken_for_damage() {
         let loud: Vec<f32> = (0..48_000).map(|i| 0.9 * (i as f32 * 0.05).sin() * (if i % 4000 < 200 { 1.0 } else { 0.1 })).collect();
         assert_eq!(damaged(&loud, Some(&loud)), None);
+        // A hot, clipped but smooth preset (full scale, rms about -3 dBFS) is not noise.
+        let hot: Vec<f32> = (0..48_000).map(|i| ((i as f32 * 0.05).sin() * 3.0).clamp(-1.0, 1.0)).collect();
+        assert_eq!(damaged(&hot, Some(&hot)), None);
         let noise: Vec<f32> = (0..48_000).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect();
         assert!(damaged(&noise, None).is_some() && damaged(&loud, Some(&noise)).is_some());
     }
