@@ -9,7 +9,7 @@ use serde_json::{json, Value as Json};
 
 use crate::catalog::{format_value, Catalog, Param, DSP_BUDGET};
 use crate::device::Cmd;
-use crate::devpreset::{block_slot, DevicePreset, Kind, SlotView};
+use crate::devpreset::{block_slot, Ctl, DevicePreset, Kind, SlotView};
 use crate::msgpack::Value;
 use crate::snapshots::family_of_device;
 
@@ -156,6 +156,18 @@ pub(super) fn shown(p: &Param, v: f64) -> String {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Applying one change.
+
+impl Change {
+    /// The same change for the slot at `position` (the path is kept).
+    fn at(self, position: usize) -> Change {
+        match self {
+            Change::Param { path, cab, index, to, .. } => Change::Param { path, position, cab, index, to },
+            Change::Enable { path, on, .. } => Change::Enable { path, position, on },
+            Change::Footswitch { path, fs, .. } => Change::Footswitch { path, position, fs },
+            other => other,
+        }
+    }
+}
 
 /// Run one change on the preset. Returns the changes that undo it (read before it is applied) and, for a live preset,
 /// pushes the pedal's commands.
@@ -336,6 +348,8 @@ fn main_lane(preset: &DevicePreset, path: i64) -> Vec<SlotView> {
         })
         .collect()
 }
+
+const FULL_CHAIN_OFFER: &str = "every slot on the path is full, so the effects cannot slide without an empty place, and nothing was changed. Do not remove an effect. ASK the player whether you may take this effect out and put it back in its new place with the same knobs, on/off and footswitch (it is silent for a moment); if they agree, send the same move again with shift=true and reinsert=true.";
 
 const FULL_CHAIN: &str = "every slot on the path is full, and ToneStrand moves an effect only through an empty place (the pedal can overwrite an effect it moves onto), so nothing was changed. Tell the player plainly that one slot has to be freed first (an effect of their choice removed, or the move done by hand on the pedal). Do not remove an effect yourself to make this work.";
 
@@ -673,14 +687,14 @@ impl Builder<'_, '_> {
                     format!("{}: {}", self.label(m), if *enabled { "on" } else { "off" }),
                 )?;
             }
-            Op::Move { slot, to, shift } => {
+            Op::Move { slot, to, shift, reinsert } => {
                 let (a, m) = self.block(*slot)?;
                 let b = self.slot(*to)?;
                 if a.path != b.path || !matches!(b.kind, Kind::Block | Kind::Empty) {
                     return Err("a block can only swap places with another block or an empty slot on the same path".into());
                 }
                 if *shift && b.kind == Kind::Block && a.position != b.position {
-                    return self.shift_block(&a, &b, m);
+                    return self.shift_block(&a, &b, m, *reinsert);
                 }
                 if b.kind == Kind::Block && spare_slot(&self.sim, a.path, a.position, b.position).is_none() {
                     return Err(FULL_CHAIN.into());
@@ -773,7 +787,7 @@ impl Builder<'_, '_> {
 
     /// Puts the effect `a` at the place of `b` and slides the effects between one place along, one neighbour trade at a time
     /// (each goes through a spare empty place, see `swap_commands`). Nothing is replaced or removed.
-    fn shift_block(&mut self, a: &SlotView, b: &SlotView, model: i64) -> Result<(), String> {
+    fn shift_block(&mut self, a: &SlotView, b: &SlotView, model: i64, reinsert: bool) -> Result<(), String> {
         let lane = main_lane(&self.sim, a.path);
         let (Some(i), Some(j)) = (lane.iter().position(|s| s.position == a.position), lane.iter().position(|s| s.position == b.position))
         else {
@@ -783,9 +797,11 @@ impl Builder<'_, '_> {
         if lane[lo..=hi].iter().any(|s| !matches!(s.kind, Kind::Block | Kind::Empty)) {
             return Err("a split or merge sits between the two slots; the effects cannot slide past it".into());
         }
-        if lane.iter().all(|s| s.kind != Kind::Empty) {
-            return Err(FULL_CHAIN.into());
+        let full = lane.iter().all(|s| s.kind != Kind::Empty);
+        if full && !reinsert {
+            return Err(FULL_CHAIN_OFFER.into());
         }
+        let kept = if full { Some(self.take_out(a)?) } else { None };
         let mut slid = Vec::new();
         let ks: Vec<usize> = if j < i { (j..i).rev().collect() } else { (i..j).collect() };
         for k in ks {
@@ -795,14 +811,51 @@ impl Builder<'_, '_> {
             }
             self.push(Change::Swap { path: a.path, a: lane[k].position, b: lane[k + 1].position }, String::new())?;
         }
-        self.plan.lines.push(format!(
-            "Move {} to slot {} and slide {} one place {} (nothing is removed)",
-            self.label(model),
-            b.global,
-            slid.join(", "),
-            if j < i { "later" } else { "earlier" }
-        ));
+        let dir = if j < i { "later" } else { "earlier" };
+        if let Some(kept) = kept {
+            let (cab, restore) = (a.paired, kept);
+            self.push(Change::Place { path: a.path, position: b.position, model, cab, replacing: false }, String::new())?;
+            for c in restore {
+                self.push(c.at(b.position), String::new())?;
+            }
+            self.plan.lines.push(format!(
+                "Take out {0} and put it back in slot {1} with the same knobs, on/off and footswitch, sliding {2} one place {dir} ({0} is silent for a moment; nothing else is removed)",
+                self.label(model),
+                b.global,
+                slid.join(", ")
+            ));
+        } else {
+            self.plan.lines.push(format!(
+                "Move {} to slot {} and slide {} one place {dir} (nothing is removed)",
+                self.label(model),
+                b.global,
+                slid.join(", ")
+            ));
+        }
         Ok(())
+    }
+
+    /// Takes an effect out of the preset for putting back, and returns the changes that restore its knobs, on/off and
+    /// footswitch (at the position the first of them names). Refused when it holds settings that belong to its place.
+    fn take_out(&mut self, a: &SlotView) -> Result<Vec<Change>, String> {
+        let w = wire(a.path, a.position);
+        let name = a.model.map(|m| self.label(m)).unwrap_or_default();
+        let tied: Vec<Ctl> = self.sim.controllers().into_iter().filter(|c| c.wire == w && c.kind == 0).collect();
+        let states: Vec<Option<bool>> =
+            (0..self.sim.snapshot_names().len()).map(|s| self.sim.snapshot_enabled(s, w.max(0) as usize)).collect();
+        let differs = states.windows(2).any(|p| p[0] != p[1]);
+        if !tied.is_empty() || differs {
+            return Err(format!(
+                "{name} has {} that belong to its place and cannot be put back by ToneStrand, so it would lose them if taken out. Nothing was changed. Tell the player exactly that; they can move it by hand on the pedal, or you can leave the order as it is.",
+                if tied.is_empty() { "different on/off states in the snapshots" } else { "knobs controlled by snapshots or an expression pedal" }
+            ));
+        }
+        let mut back = restore_values(&self.sim, a);
+        if let Some(fs) = self.sim.block_footswitch(w) {
+            back.push(Change::Footswitch { path: a.path, position: a.position, fs: Some(fs) });
+        }
+        self.push(Change::Clear { path: a.path, position: a.position }, String::new())?;
+        Ok(back)
     }
 
     fn first_free(&self) -> Result<SlotView, String> {
@@ -1262,7 +1315,7 @@ mod tests {
     fn two_effects_trade_places_without_a_move_onto_an_effect() {
         let c = cat();
         let mut p = two_blocks(&c, 2);
-        let plan = plan("", &[Op::Move { slot: 0, to: 1, shift: false }], &[], &p, &ctx(&c, true)).unwrap();
+        let plan = plan("", &[Op::Move { slot: 0, to: 1, shift: false, reinsert: false }], &[], &p, &ctx(&c, true)).unwrap();
         let mut pedal = pedal_of(&p);
         let (cmds, _) = apply(&plan, &mut p, &ctx(&c, true)).unwrap();
         assert_eq!(cmds.len(), 3);
@@ -1275,7 +1328,7 @@ mod tests {
     fn trading_two_effects_with_no_empty_place_is_refused_not_overwritten() {
         let c = cat();
         let p = two_blocks(&c, 0);
-        let e = plan("", &[Op::Move { slot: 0, to: 1, shift: false }], &[], &p, &ctx(&c, true)).unwrap_err();
+        let e = plan("", &[Op::Move { slot: 0, to: 1, shift: false, reinsert: false }], &[], &p, &ctx(&c, true)).unwrap_err();
         assert!(e.contains("every slot on the path is full"), "{e}");
     }
 
@@ -1283,7 +1336,7 @@ mod tests {
     fn moving_an_effect_to_an_empty_place_is_one_move() {
         let c = cat();
         let mut p = two_blocks(&c, 2);
-        let plan = plan("", &[Op::Move { slot: 1, to: 3, shift: false }], &[], &p, &ctx(&c, true)).unwrap();
+        let plan = plan("", &[Op::Move { slot: 1, to: 3, shift: false, reinsert: false }], &[], &p, &ctx(&c, true)).unwrap();
         let mut pedal = pedal_of(&p);
         let (cmds, _) = apply(&plan, &mut p, &ctx(&c, true)).unwrap();
         assert_eq!(cmds.len(), 1);
@@ -1298,7 +1351,7 @@ mod tests {
         let mut p = preset(&c, 3); // amp, empty x3
         p.place_model(&c, 0, 1, delay, None);
         p.place_model(&c, 0, 2, delay, None);
-        let ops = [Op::Move { slot: 2, to: 0, shift: true }];
+        let ops = [Op::Move { slot: 2, to: 0, shift: true, reinsert: false }];
         let plan = plan("", &ops, &[], &p, &ctx(&c, true)).unwrap();
         assert!(plan.lines.iter().any(|l| l.contains("slide") && l.contains("nothing is removed")), "{:?}", plan.lines);
         let mut pedal = pedal_of(&p);
@@ -1310,14 +1363,43 @@ mod tests {
     }
 
     #[test]
+    fn in_a_full_chain_an_agreed_reinsert_keeps_the_knobs_and_the_off_state() {
+        let c = cat();
+        let delay = c.number_of_symbol("TS_TestDelayStereo").unwrap();
+        let amp = c.number_of_symbol("TS_TestAmp").unwrap();
+        let mut p = preset(&c, 2);
+        p.place_model(&c, 0, 1, amp, None);
+        p.place_model(&c, 0, 2, delay, None);
+        let set = [Op::Set { slot: 2, param: "Mix".into(), value: 0.3, cab: false }, Op::Bypass { slot: 2, enabled: false }];
+        let first = plan("", &set, &[], &p, &ctx(&c, false)).unwrap();
+        apply(&first, &mut p, &ctx(&c, false)).unwrap();
+        let mix = |p: &DevicePreset, at: usize| p.slot_at(at).unwrap().values[1].as_f64().unwrap();
+        let full = Op::Move { slot: 2, to: 0, shift: true, reinsert: false };
+        assert!(plan("", &[full], &[], &p, &ctx(&c, true)).is_err());
+        let ops = [Op::Move { slot: 2, to: 0, shift: true, reinsert: true }];
+        let plan = plan("", &ops, &[], &p, &ctx(&c, true)).unwrap();
+        assert!(plan.lines.iter().any(|l| l.contains("Take out") && l.contains("same knobs")), "{:?}", plan.lines);
+        let mut pedal = pedal_of(&p);
+        let (cmds, _) = apply(&plan, &mut p, &ctx(&c, true)).unwrap();
+        run_on_pedal(&mut pedal, &cmds);
+        assert_pedal_matches(&pedal, &p);
+        assert_eq!(pedal.iter().flatten().count(), 3, "nothing is lost");
+        let back = p.slot_at(0).unwrap();
+        assert_eq!(back.model, Some(delay));
+        assert_eq!(back.enabled, Some(false));
+        assert!((mix(&p, 0) - 0.3).abs() < 1e-6);
+        assert_eq!(p.slot_at(1).unwrap().model, Some(amp));
+    }
+
+    #[test]
     fn shifting_in_a_full_chain_is_refused_with_what_to_tell_the_player() {
         let c = cat();
         let delay = c.number_of_symbol("TS_TestDelayStereo").unwrap();
         let mut p = preset(&c, 2);
         p.place_model(&c, 0, 1, delay, None);
         p.place_model(&c, 0, 2, delay, None);
-        let e = plan("", &[Op::Move { slot: 2, to: 0, shift: true }], &[], &p, &ctx(&c, true)).unwrap_err();
-        assert!(e.contains("every slot on the path is full") && e.contains("Do not remove an effect yourself"), "{e}");
+        let e = plan("", &[Op::Move { slot: 2, to: 0, shift: true, reinsert: false }], &[], &p, &ctx(&c, true)).unwrap_err();
+        assert!(e.contains("every slot on the path is full") && e.contains("ASK the player") && e.contains("reinsert=true"), "{e}");
     }
 
     #[test]
