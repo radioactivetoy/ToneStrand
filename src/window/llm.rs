@@ -1146,7 +1146,7 @@ impl App {
                     ui.set_max_width(520.0);
                     if signal {
                         ui.label("ToneStrand will play a quiet test sweep through your pedal twice (about 14 seconds in all) and measure what comes back. It gives no figures unless both sweeps come back clearly and agree.");
-                        ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped. Turn the volume down first if you like.").color(orange()));
+                        ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped, but to be safe for your amp and your ears, unplug the amp and headphones from the pedal first, or turn the pedal's VOLUME knob fully down (on the HX Stomp that does not change what is recorded). Unplug anything on the Send output too: the knob may not silence it.").color(orange()));
                         if via_box {
                             ui.label(RichText::new("The sweep is played by your ToneStrand Box into the pedal's USB 5/6 and recorded there, then sent over Wi-Fi. Nothing comes out of the Box itself; the sound goes where your pedal's outputs go.").color(muted()));
                         }
