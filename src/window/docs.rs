@@ -233,6 +233,7 @@ impl App {
     pub(super) fn set_unit(&mut self, unit: i64) {
         self.unit = unit;
         crate::nam::set_unit(unit);
+        crate::proto::set_unit(unit);
         if self.connected.is_none() {
             self.settings.unit = Some(unit);
             self.settings.save();
