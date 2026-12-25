@@ -50,18 +50,7 @@ pub(super) fn strip_slot_label(stem: &str) -> &str {
 }
 
 pub(super) fn parse_slot_label(label: &str) -> Option<usize> {
-    let b = label.as_bytes();
-    if b.len() != 3 || !b[0].is_ascii_digit() || !b[1].is_ascii_digit() {
-        return None;
-    }
-    let n: usize = label[..2].parse().ok()?;
-    let letter = match b[2] {
-        b'A' => 0,
-        b'B' => 1,
-        b'C' => 2,
-        _ => return None,
-    };
-    (n >= 1).then(|| (n - 1) * 3 + letter)
+    crate::proto::parse_slot(label)
 }
 
 /// Read a backup's file name: "<slot> <name> - before overwrite <secs>.hxpreset" (made by
@@ -409,7 +398,7 @@ mod tests {
             assert_eq!(parse_slot_label(&slot_label(i)), Some(i));
         }
         assert_eq!(parse_slot_label("00A"), None);
-        assert_eq!(parse_slot_label("01D"), None);
+        assert_eq!(parse_slot_label("01D"), None, "an HX Stomp has no D presets");
         assert_eq!(parse_slot_label("1A"), None);
     }
 

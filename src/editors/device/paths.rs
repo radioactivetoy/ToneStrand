@@ -299,7 +299,7 @@ pub(super) fn chain_section(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &m
         }
         ui.add_space(6.0);
     }
-    apply_actions(ed, selected, picker, &slots, act);
+    apply_actions(ui.ctx(), ed, selected, picker, &slots, act);
 }
 
 /// Puts a split or merge slot before the main-lane position `attach`, and tells the pedal when the preset is live.
@@ -484,17 +484,29 @@ fn on_hit(
 }
 
 /// Carries out what the paths asked for.
-fn apply_actions(ed: &mut DeviceEdit, selected: &mut Option<usize>, picker: &mut Option<PickerState>, slots: &[SlotView], act: Actions) {
+fn apply_actions(
+    ctx: &egui::Context,
+    ed: &mut DeviceEdit,
+    selected: &mut Option<usize>,
+    picker: &mut Option<PickerState>,
+    slots: &[SlotView],
+    act: Actions,
+) {
     let DeviceEdit { preset, live, cmds, cat, dirty, .. } = lend(ed);
     let Actions { toggle, menu_change, menu_remove, mut drop_cell } = act;
     if let Some((from, path, pos, global)) = drop_cell.take() {
         if from.path == path && from.global != global {
-            if live {
-                cmds.push(Cmd::MoveBlock { from: 20 * from.path + from.position as i64, to: 20 * path + pos as i64 });
+            // On the pedal two effects trade through a spare place: a move onto an effect can replace it.
+            let sent = if live { crate::device::swap_commands(preset, path, from.position, pos) } else { Ok(Vec::new()) };
+            match sent {
+                Ok(list) => {
+                    cmds.extend(list);
+                    preset.swap_slots(path, from.position, pos);
+                    *selected = Some(global);
+                    *dirty = true;
+                }
+                Err(why) => note(ctx, why),
             }
-            preset.swap_slots(path, from.position, pos);
-            *selected = Some(global);
-            *dirty = true;
         }
     }
     if let Some(g) = menu_remove.filter(|g| *g < slots.len()) {

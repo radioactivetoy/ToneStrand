@@ -19,7 +19,21 @@
 - Listening to the player no longer gives gain figures for bands where the dry guitar had little energy (a distorting preset fills them, which read as +37 dB), and gives no response figures at all unless the dry and processed sound are clearly alike.
 - Every listening answer now says which preset, slot and snapshot were active, and warns when they changed while it was listening.
 - Fetching a recording from the Box is much faster: one connection, half-second pieces, and the dry guitar as a single channel (needs the newer Box firmware; older firmware still works, slowly).
+
+## 1.1.1 - 2026-12-25
+
+A bugfix release. It fixes effects being lost when an effect is dragged onto another, or added or moved by the assistant (a problem since 1.1.0). Nothing else changes.
+
+### Fixed
+
+- **Dragging an effect onto another on the pedal could lose one.** The editor sent the pedal a single "move block" onto the other effect, which can replace what it lands on. Two effects now trade places through a spare empty place of the path (three moves, each into an empty place); with no empty place nothing is sent and a note says so.
+- **The assistant no longer loses an effect when it adds or moves one.** Two effects that trade places now go through a spare empty place (the pedal's "move block" can replace what it lands on), and an `add` into an occupied slot makes room by moving the effects along instead of being refused. `move` can also slide the effects in between along (`shift`), e.g. a vibe in front of the amp; with every slot full it is refused and the assistant is told to ask you whether it may take the effect out and put it back in its new place (same knobs, on/off and footswitch; `reinsert`). It refuses on its own when the effect has snapshot or expression settings that could not be put back, and it never removes an effect to make room. After a live edit the assistant is told to read the pedal back and check before saying it worked.
+- After an edit from the assistant, the live tab no longer falls back to the saved tempo (120 BPM) when the pedal had reported another one.
 - When the pedal is connected through a ToneStrand Box, the assistant's listening tools now say that listening needs the pedal plugged into the computer by USB, instead of sending you to check sound drivers.
+
+### Status
+
+Tried on an HX Stomp with a test build: dragging one effect onto another, moves through an empty place, and the refusal with a full chain (the take-out-and-put-back route kept all 8 effects and the amp's snapshot values). **Not yet tried on a pedal:** `add` making room, `move` with `shift`, `reinsert` as one step, and the tempo fix; they are covered by tests on a model pedal.
 
 ## 1.1.0 - 2026-12-24
 
