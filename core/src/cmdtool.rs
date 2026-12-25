@@ -235,20 +235,9 @@ pub fn unit_slots(device: i64) -> Vec<CmdSlot> {
     cmdslots::unit_slots(device)
 }
 
-/// "42B" (a slot label) to the slot's index.
+/// "42B" (a slot label) to the slot's index on the pedal the editor is set for.
 pub fn slot_index(label: &str) -> Option<usize> {
-    let b = label.trim().as_bytes();
-    if b.len() != 3 || !b[0].is_ascii_digit() || !b[1].is_ascii_digit() {
-        return None;
-    }
-    let n: usize = label.trim()[..2].parse().ok()?;
-    let letter = match b[2].to_ascii_uppercase() {
-        b'A' => 0,
-        b'B' => 1,
-        b'C' => 2,
-        _ => return None,
-    };
-    (n >= 1).then(|| (n - 1) * 3 + letter)
+    crate::proto::parse_slot(label)
 }
 
 #[cfg(test)]
