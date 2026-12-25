@@ -95,9 +95,9 @@ pub fn key_options() -> Vec<(i64, String)> {
     out
 }
 
-pub fn preset_options() -> Vec<(i64, String)> {
+pub fn preset_options(unit: i64) -> Vec<(i64, String)> {
     let mut out = vec![(0, "Next".into()), (1, "Previous".into())];
-    for i in 0..126 {
+    for i in 0..crate::proto::preset_count(unit) {
         out.push(((i + 2) as i64, crate::proto::slot_label(i)));
     }
     out
@@ -285,7 +285,7 @@ pub fn specs_for(kind: SlotKind, device: i64, snap_count: usize) -> Vec<CmdSpec>
                     name: "HX Preset",
                     switch_label: "Preset",
                     momentary: false,
-                    fields: vec![FieldSpec::Choice { key: "@preset", label: "Preset", options: preset_options() }],
+                    fields: vec![FieldSpec::Choice { key: "@preset", label: "Preset", options: preset_options(device) }],
                 },
                 CmdSpec {
                     id: 15,
