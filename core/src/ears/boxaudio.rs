@@ -20,6 +20,26 @@ const REPEATS: usize = 3;
 /// How long one request for a piece may take, and how long fetching a whole clip may take before it is given up.
 const PIECE_TIMEOUT: Duration = Duration::from_secs(30);
 const FETCH_LIMIT: Duration = Duration::from_secs(90);
+/// More dropouts than this in one clip is far above the usual (2 to 5), a sign the clip may be damaged.
+const MANY_DROPOUTS: u64 = 20;
+
+/// Why a fetched clip cannot be trusted, or `None`: nothing real is at full scale and that loud. A guitar through a preset
+/// peaks well under 0 dBFS, so full scale with a very high level (or a dry guitar like that) is damage, not playing.
+fn damaged(wet: &[f32], dry: Option<&[f32]>) -> Option<&'static str> {
+    let loud_and_full_scale = |x: &[f32]| {
+        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+        let rms = (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt();
+        peak >= 0.99 && 20.0 * rms.max(1e-9).log10() >= -9.0
+    };
+    if loud_and_full_scale(wet) {
+        return Some("the processed sound is at full scale and very loud, like noise");
+    }
+    if dry.is_some_and(loud_and_full_scale) {
+        return Some("the dry guitar is at full scale and very loud, like noise");
+    }
+    None
+}
+
 /// Frames per piece fetched while the Box is still recording (half a second).
 const LIVE_PIECE_FRAMES: usize = 24_000;
 /// More audio than this missing from a clip makes it unusable (the bench lost 0 to 2 slots of 125 microseconds in 10 s).
@@ -169,7 +189,6 @@ impl<'a> BoxRecorder<'a> {
 
     /// One channel (`"5"`, mono) or stereo pair (`"12"`) of the clip, fetched in pieces (each repeated if it fails) and given
     /// as mono. Reports the progress and stops at once when cancelled or when the time limit has passed.
-    #[cfg(test)]
     fn fetch(&mut self, id: u64, pair: &str, total: usize) -> Result<Vec<f32>, String> {
         let mut out = Vec::with_capacity(total);
         self.fetch_into(id, pair, total, &mut out)?;
@@ -430,10 +449,39 @@ impl BoxRecorder<'_> {
             self.abandon(id);
             return Err(CANCELLED.into());
         }
+        let (mut wet, mut dry) = (wet, dry.and_then(Result::ok));
+        // A clip that looks broken (far more dropouts than usual, or noise at full scale) is fetched again in full, after the
+        // recording, before it is thrown away. Pieces fetched while recording are the first suspect.
+        let dropouts = status["quality"]["dropouts"].as_u64().unwrap_or(0);
+        let looks_broken = |w: &Result<Vec<f32>, String>, d: &Option<Vec<f32>>| {
+            w.as_ref().ok().and_then(|w| damaged(w, d.as_deref())).is_some() || (dropouts > MANY_DROPOUTS && w.is_ok())
+        };
+        if looks_broken(&wet, &dry) {
+            self.live = false;
+            self.fetched = 0;
+            self.deadline = Instant::now() + FETCH_LIMIT;
+            progress::report(Update::Fetching { done: 0, total: self.fetch_total });
+            let wet2 = self.fetch(id, "12", total);
+            let dry2 = wet2.as_ref().ok().filter(|_| signal_level.is_none()).map(|_| {
+                let mut d = Vec::new();
+                self.fetch_dry_into(id, total, &mut d).map(|_| d)
+            });
+            if progress::cancelled() {
+                self.abandon(id);
+                return Err(CANCELLED.into());
+            }
+            let dry2 = dry2.and_then(Result::ok);
+            if let Some(why) = wet2.as_ref().ok().and_then(|w| damaged(w, dry2.as_deref())) {
+                let _ = self.http.call("POST", &format!("/api/audio/discard?id={id}"));
+                return Err(format!(
+                    "the recording from the Box is damaged even when fetched again after it ended ({why}; the Box counted {dropouts} dropouts), so no measurements are given. Try again; if it keeps happening, move the Box closer to the router and check the pedal's USB cable."
+                ));
+            }
+            // The second fetch is the one to trust: the first one may have been damaged while it was fetched during the recording.
+            (wet, dry) = (wet2, dry2);
+        }
         let _ = self.http.call("POST", &format!("/api/audio/discard?id={id}"));
         let wet = wet?;
-        // A dry side that cannot be fetched is left out: the processed sound alone still measures.
-        let dry = dry.and_then(Result::ok);
         progress::report(Update::Measuring);
         Ok(Pair {
             wet,
@@ -529,6 +577,10 @@ mod tests {
         live: bool,
         /// Fail every piece asked for while recording (500).
         live_fails: bool,
+        /// Pieces served while recording are full-scale noise (damaged), or all pieces are.
+        corrupt_live: bool,
+        corrupt_all: bool,
+        dropouts: u64,
         /// After this many chunk requests the player presses Cancel.
         cancel_after: Option<usize>,
     }
@@ -553,6 +605,9 @@ mod tests {
                 old_firmware: false,
                 live: false,
                 live_fails: false,
+                corrupt_live: false,
+                corrupt_all: false,
+                dropouts: 0,
                 cancel_after: None,
             }
         }
@@ -613,7 +668,7 @@ mod tests {
                 return reply(
                     200,
                     serde_json::json!({"ok": true, "state": "ready", "id": 7, "seconds": 2, "frames": self.frames,
-                    "quality": {"missing_ms": self.missing_ms, "dropouts": 0, "editing_session_open": true},
+                    "quality": {"missing_ms": self.missing_ms, "dropouts": self.dropouts, "editing_session_open": true},
                     "signal": {"kind": "sweep", "level_db": self.report_level, "played": self.report_played}}),
                 );
             }
@@ -656,6 +711,13 @@ mod tests {
                         let v = (s * 8_388_607.0) as i32;
                         body.extend_from_slice(&v.to_le_bytes()[..3]);
                     }
+                }
+                if self.corrupt_all || (recording && self.corrupt_live) {
+                    // Full-scale square noise, as the damaged pieces came back from the real Box.
+                    let w = if mono { 3 } else { 6 };
+                    body = (0..frames * w)
+                        .map(|i| if (i / w) % 2 == 0 { [0xFF, 0xFF, 0x7F][i % 3] } else { [0x00, 0x00, 0x80][i % 3] })
+                        .collect();
                 }
                 return Ok(Reply { status: 200, body });
             }
@@ -743,6 +805,41 @@ mod tests {
             "{records:?}"
         );
         assert_eq!(live_requests(&f), 0, "nothing is fetched until the Box says ready: {:?}", f.calls);
+    }
+
+    #[test]
+    fn pieces_damaged_during_the_recording_are_fetched_again_after_it_and_the_answer_is_the_clean_one() {
+        let _g = serial();
+        let mut clean = Fake::new();
+        let want = run(&mut clean).unwrap().unwrap();
+        let mut f = Fake::new();
+        f.live = true;
+        f.corrupt_live = true;
+        f.dropouts = 108;
+        let v = run(&mut f).unwrap().unwrap();
+        assert_eq!(v["heard"]["lufs"], want["heard"]["lufs"], "the clean second fetch is what is measured");
+        assert!(v["heard"]["peak_dbfs"].as_f64().unwrap() < -3.0, "{v}");
+        let after_ready: Vec<&String> = f.calls.iter().skip_while(|c| !c.contains("/discard")).collect();
+        assert!(after_ready.len() <= 1, "discarded only once, after the second fetch: {:?}", f.calls);
+        assert_eq!(v["box_recording"]["dropouts"], 108, "the count is still reported");
+    }
+
+    #[test]
+    fn a_clip_that_is_still_damaged_after_the_second_fetch_gives_a_plain_error_not_numbers() {
+        let _g = serial();
+        let mut f = Fake::new();
+        f.corrupt_all = true;
+        let e = run(&mut f).unwrap_err();
+        assert!(e.contains("damaged") && e.contains("no measurements") && e.contains("closer to the router"), "{e}");
+        assert!(f.calls.last().unwrap().contains("/discard"), "{:?}", f.calls);
+    }
+
+    #[test]
+    fn a_normal_loud_clip_is_not_taken_for_damage() {
+        let loud: Vec<f32> = (0..48_000).map(|i| 0.9 * (i as f32 * 0.05).sin() * (if i % 4000 < 200 { 1.0 } else { 0.1 })).collect();
+        assert_eq!(damaged(&loud, Some(&loud)), None);
+        let noise: Vec<f32> = (0..48_000).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        assert!(damaged(&noise, None).is_some() && damaged(&loud, Some(&noise)).is_some());
     }
 
     #[test]

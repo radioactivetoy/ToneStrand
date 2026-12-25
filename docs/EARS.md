@@ -149,6 +149,12 @@ the status shows another half second, the app asks for it (`pair=12` and the dry
 409 `not_yet` for anything beyond what is recorded. The panel keeps saying "Recording" until the Box is done. Two failed live
 pieces end the live fetching for that clip; what was fetched stays and the rest comes after the recording, as without the flag
 (this is also what happens when the transfer is slower than the recording). Without the flag nothing changes.
+
+**Damaged clips.** After fetching, a clip is checked: the Box counted more than 20 dropouts (usual: 2 to 5), or the processed sound or the
+dry guitar is at full scale and very loud (peak at or above 0.99 and RMS at or above -9 dBFS), which is noise, not playing. Such a clip is
+fetched again in full after the recording (live fetching off) before it is discarded, and the second fetch is the one measured. If that is
+still damaged, the answer is a plain error and no measurements (the dropout count alone does not reject a clean second fetch; the existing
+limit of 50 ms of lost audio still does).
 The samples (24-bit, stereo) are mixed to mono and measured exactly as over USB, including the dry comparison. A clip with more
 than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording`. The card says the Box
 records and that it sends the clip over Wi-Fi.
