@@ -847,7 +847,11 @@ impl App {
             "applied": true,
             "where": if live { "the pedal's loaded preset (edit buffer, not saved to a slot)" } else { "a draft tab in ToneStrand (nothing sent to the pedal)" },
             "changes": plan.lines, "notes": plan.notes,
-            "next": "Tell the player what changed, which parts are sourced and which guessed, and ask how it sounds. They can flip between before and after in ToneStrand.",
+            "next": if live {
+                "ToneStrand has sent this to the pedal and reads the pedal back. Call get_loaded_preset again and check that every effect you expect is there, in order, with its settings, before you say it worked; if one is missing or moved, say so and do not repeat the edit blindly. Then tell the player what changed, which parts are sourced and which guessed, and ask how it sounds. They can flip between before and after in ToneStrand."
+            } else {
+                "Tell the player what changed, which parts are sourced and which guessed, and ask how it sounds. They can flip between before and after in ToneStrand."
+            },
         });
         self.note(
             LogLevel::Good,
