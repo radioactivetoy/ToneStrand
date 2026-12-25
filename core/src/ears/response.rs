@@ -24,8 +24,13 @@ pub struct ResponseReport {
     pub curve: Vec<CurvePoint>,
     /// Plain-words notes about the measurement ("the answer is very weak").
     pub notes: Vec<String>,
-    /// How clearly the recording matched what was played (about 5 or less would be chance).
-    pub match_clarity: f64,
+    /// Test sweep only: how clearly the recording matched the sweep (about 5 or less would be chance).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_clarity: Option<f64>,
+    /// The player's own playing only: how alike the dry and processed sound are (correlation, 0 to 1). A distorting or
+    /// reverberant preset lowers it without the figures being wrong; the sweep's "clarity" does not apply to a riff.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub similarity: Option<f64>,
 }
 
 /// The delay (in samples, 0 to `max_lag`) at which `recorded` best matches `played`, and how clear that match is:
@@ -155,6 +160,12 @@ fn respond(
     let energy = |v: &[f32]| v.iter().map(|&s| (s as f64).powi(2)).sum::<f64>();
     let level_change_db = 10.0 * (energy(got).max(1e-20) / energy(sent).max(1e-20)).log10();
     let mut notes = Vec::new();
+    if input == Input::Played {
+        notes.push(format!(
+            "This is what the preset did to the dry guitar of this one take. similarity {:.2} is how alike the dry and processed sound are (1 is identical): the figures are accepted from 0.3, and a distorting or reverberant preset lowers it without making them wrong. Bands where the dry guitar had little energy are left out.",
+            coefficient
+        ));
+    }
     if (20.0 * (peak as f64).log10()) < -60.0 {
         notes.push("The answer is very weak; check that the preset's input is the USB signal and that the pedal's USB level is up.".into());
     }
@@ -164,7 +175,8 @@ fn respond(
         bands,
         curve,
         notes,
-        match_clarity: clarity.round(),
+        match_clarity: (input == Input::Sweep).then(|| clarity.round()),
+        similarity: (input == Input::Played).then(|| (coefficient * 100.0).round() / 100.0),
     })
 }
 
@@ -190,6 +202,7 @@ mod tests {
         let back = pedal(&played, 1440, 4.0); // 30 ms
         let r = analyse_response(&played, &back, 48_000).unwrap();
         assert!((r.delay_ms - 30.0).abs() < 0.2, "{}", r.delay_ms);
+        assert!(r.match_clarity.is_some_and(|c| c >= 12.0) && r.similarity.is_none(), "{r:?}");
         let low = r.bands.iter().find(|b| b.name == "low").unwrap().gain_db;
         let treble = r.bands.iter().find(|b| b.name == "treble").unwrap().gain_db;
         // 4x is +12 dB; the low-pass leaves the bass near that and takes the treble well down.
@@ -284,7 +297,11 @@ mod dry_wet_tests {
                 y
             })
             .collect();
-        assert!(analyse_dry_wet(&d, &wet, 48_000).is_ok());
+        let r = analyse_dry_wet(&d, &wet, 48_000).unwrap();
+        assert!(r.similarity.is_some_and(|x| (0.3..=1.0).contains(&x)) && r.match_clarity.is_none(), "{r:?}");
+        assert!(r.notes.iter().any(|n| n.contains("similarity")), "{:?}", r.notes);
+        let j = serde_json::to_value(&r).unwrap();
+        assert!(j.get("similarity").is_some() && j.get("match_clarity").is_none(), "{j}");
         let other: Vec<f32> = (0..d.len()).map(|i| 0.1 * ((i as f32 * 0.37).sin() * (i as f32 * 0.0011).cos())).collect();
         assert_eq!(analyse_dry_wet(&d, &other, 48_000), Err(EarsError::NoMatch));
     }

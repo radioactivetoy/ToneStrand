@@ -230,7 +230,8 @@ fn average(a: &ResponseReport, b: &ResponseReport) -> ResponseReport {
             .filter_map(|x| b.curve.iter().find(|y| y.hz == x.hz).map(|y| CurvePoint { hz: x.hz, db: mid(x.db, y.db) }))
             .collect(),
         notes: a.notes.clone(),
-        match_clarity: a.match_clarity.min(b.match_clarity),
+        match_clarity: a.match_clarity.zip(b.match_clarity).map(|(x, y)| x.min(y)),
+        similarity: None,
     }
 }
 
