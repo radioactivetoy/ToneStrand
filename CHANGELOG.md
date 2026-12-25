@@ -4,6 +4,7 @@
 
 ### Added
 
+- The test sweep's approval card now suggests unplugging the amp and headphones from the pedal, or turning its VOLUME knob fully down, before the sweep plays.
 - More measurements for the assistant from the same recording of your playing: dynamics (how squashed the playing is, against your dry guitar too), noise in a pause of the take (hiss or hum), how much sound the preset added where your dry guitar had none (distortion), and what changed since the previous take, with whether the preset and snapshot were the same. Still numbers only.
 - The assistant can listen through a ToneStrand Box whose firmware can record: the Box records a short riff of the pedal (the pedal stays connected to it) and ToneStrand fetches it in small pieces over Wi-Fi and measures it like over USB. The test signal works through the Box too (same approval, level limits and Input block switch); if the connection drops during a test, ToneStrand puts the Input block back as soon as the pedal can be reached again, and tells you if it could not.
 - A listening panel in the ToneStrand window for every listening (USB or Box): a short countdown before a recording of you, "Recording: play now" with the seconds left (from what the Box or the audio driver really reports), "You can stop playing" at the end, the fetch over Wi-Fi with progress, "Measuring", and the result or the error in plain words. A Cancel button stops it at any point and frees the clip on the Box. A listening that gets stuck now ends with an error after 150 seconds.
