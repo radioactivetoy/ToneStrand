@@ -66,6 +66,10 @@ pub enum Op {
     Move {
         slot: usize,
         to: usize,
+        /// The effects between move one place along instead of the two trading places.
+        shift: bool,
+        /// With every slot full: take the effect out and put it back at `to` with the same settings (the player agreed).
+        reinsert: bool,
     },
     Footswitch {
         slot: usize,
@@ -460,7 +464,12 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
                 .and_then(Value::as_bool)
                 .ok_or_else(|| ProtocolError::Bad("'enabled' (true or false) is required".into()))?,
         },
-        "move" => Op::Move { slot: slot()?, to: need_uint(v, "to", "the slot to swap with")? },
+        "move" => Op::Move {
+            slot: slot()?,
+            to: need_uint(v, "to", "the slot to move it to")?,
+            shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
+            reinsert: v.get("reinsert").and_then(Value::as_bool).unwrap_or(false),
+        },
         "footswitch" => Op::Footswitch { slot: slot()?, fs: uint(v, "footswitch") },
         "tempo" => Op::Tempo {
             bpm: v.get("bpm").and_then(Value::as_f64).filter(|b| b.is_finite()).ok_or_else(|| ProtocolError::Bad("'bpm' (20 to 250) is required".into()))?,
@@ -702,17 +711,22 @@ fn sources_schema() -> Value {
 /// The tools as MCP lists them.
 pub fn tool_schemas() -> Value {
     let mut add = block_props();
-    add["slot"] = json!({"type": "integer", "description": "An empty slot number from get_loaded_preset. Default: the first empty slot after the last effect."});
+    add["slot"] = json!({"type": "integer", "description": "A slot number from get_loaded_preset. Default: the first empty slot after the last effect. If that slot holds an effect, the effects from there on move one place along into the next empty place to make room (the plan lists it); nothing is replaced or removed. With no empty place on the path it is refused."});
     let mut rep = block_props();
     rep["slot"] = json!({"type": "integer", "description": "The slot number of the effect to replace."});
     let mut item = block_props();
     item["model"]["description"] = json!("Effect name from search_effects. In a draft, blocks go in this order.");
     let mut step = block_props();
     step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "tempo", "snapshot_on", "snapshot_set", "input"],
-        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to (swaps two slots on a path). footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
+        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to[, shift]. Without shift the two slots trade places (an empty slot is fine). With shift=true the effect goes to 'to' and the effects between move one place along (put the vibe in front of the amp and the amp and cab slide back): this is what to use to reorder, never offer to remove an effect just to reorder. Both need ONE empty slot on the path to move through; if every slot is full the edit is refused and says so: then ASK the player whether you may take the effect out and put it back in its new place (same knobs, on/off and footswitch; it is silent for a moment), and if they agree repeat the move with shift=true and reinsert=true. It refuses by itself when the effect has snapshot or expression settings that could not be put back; then tell the player what would be lost. Never remove an effect to make room. To put a new effect between others, just 'add' it with the slot where it should sit: do not add elsewhere and move it. footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
     for (k, v) in [
         ("slot", json!({"type": "integer"})),
         ("to", json!({"type": "integer"})),
+        ("shift", json!({"type": "boolean", "description": "move: the effects between slide one place along instead of trading places."})),
+        (
+            "reinsert",
+            json!({"type": "boolean", "description": "move with shift, when every slot is full: take the effect out and put it back at the target with the same knobs, on/off and footswitch. ONLY after the player said yes to that."}),
+        ),
         ("param", json!({"type": "string"})),
         ("value", json!({"type": ["number", "boolean"]})),
         ("cab", json!({"type": "boolean"})),
