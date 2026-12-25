@@ -66,6 +66,8 @@ pub enum Op {
     Move {
         slot: usize,
         to: usize,
+        /// The effects between move one place along instead of the two trading places.
+        shift: bool,
     },
     Footswitch {
         slot: usize,
@@ -460,7 +462,11 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
                 .and_then(Value::as_bool)
                 .ok_or_else(|| ProtocolError::Bad("'enabled' (true or false) is required".into()))?,
         },
-        "move" => Op::Move { slot: slot()?, to: need_uint(v, "to", "the slot to swap with")? },
+        "move" => Op::Move {
+            slot: slot()?,
+            to: need_uint(v, "to", "the slot to move it to")?,
+            shift: v.get("shift").and_then(Value::as_bool).unwrap_or(false),
+        },
         "footswitch" => Op::Footswitch { slot: slot()?, fs: uint(v, "footswitch") },
         "tempo" => Op::Tempo {
             bpm: v.get("bpm").and_then(Value::as_f64).filter(|b| b.is_finite()).ok_or_else(|| ProtocolError::Bad("'bpm' (20 to 250) is required".into()))?,
@@ -709,10 +715,11 @@ pub fn tool_schemas() -> Value {
     item["model"]["description"] = json!("Effect name from search_effects. In a draft, blocks go in this order.");
     let mut step = block_props();
     step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "tempo", "snapshot_on", "snapshot_set", "input"],
-        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to (the two slots trade places; an empty slot is fine). To put a new effect between others, just 'add' it with the slot where it should sit: do not add elsewhere and move it. footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
+        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to[, shift]. Without shift the two slots trade places (an empty slot is fine). With shift=true the effect goes to 'to' and the effects between move one place along (put the vibe in front of the amp and the amp and cab slide back): this is what to use to reorder, never offer to remove an effect just to reorder. Both need ONE empty slot on the path to move through; if every slot is full, say plainly that the player must free one slot (or do the move by hand on the pedal), and do not remove effects yourself. To put a new effect between others, just 'add' it with the slot where it should sit: do not add elsewhere and move it. footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
     for (k, v) in [
         ("slot", json!({"type": "integer"})),
         ("to", json!({"type": "integer"})),
+        ("shift", json!({"type": "boolean", "description": "move: the effects between slide one place along instead of trading places."})),
         ("param", json!({"type": "string"})),
         ("value", json!({"type": ["number", "boolean"]})),
         ("cab", json!({"type": "boolean"})),
