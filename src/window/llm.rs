@@ -72,6 +72,9 @@ struct SnapWait {
     since: Instant,
 }
 
+/// What the assistant is told when listening is asked for while the pedal is connected through the Box.
+const VIA_BOX: &str = "cannot listen now: the pedal is connected through the ToneStrand Box, which carries only editing, not sound. Listening needs the pedal plugged into this computer by USB. Ask the player to move the pedal's USB cable from the Box to the computer, connect ToneStrand to the pedal by USB, and try again. Do not ask them to check drivers.";
+
 #[derive(Default)]
 pub(super) struct Llm {
     pub(super) preset: super::llm_preset::PresetState,
@@ -502,6 +505,9 @@ impl App {
         if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
         }
+        if self.llm_via_box() {
+            return Some(Reply::err(VIA_BOX));
+        }
         if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() {
             return Some(Reply::err("a listening request is already waiting for the player"));
         }
@@ -513,6 +519,11 @@ impl App {
         }
         self.llm.listen_ask = Some(ask);
         None
+    }
+
+    /// Whether the connected pedal is reached through a ToneStrand Box (which carries only editing, no audio, for now).
+    fn llm_via_box(&self) -> bool {
+        self.link.is_some() && matches!(self.last_target, Some(Target::Box { .. }))
     }
 
     /// The player's answer to the listening card.
@@ -1592,6 +1603,34 @@ mod tests {
         assert!(a.llm.snap_ask.is_none() && a.llm.snap_wait.is_none() && !a.llm.snap_ok);
         let r = ask(&mut a, Call::SelectSnapshot { snapshot: None });
         assert!(r.is_error, "{r:?}");
+    }
+
+    #[test]
+    fn listening_through_a_box_says_to_use_usb_not_to_check_drivers() {
+        let mut a = app();
+        a.settings.llm.listen = true;
+        a.link = Some(Link::for_tests().0);
+        a.last_target = Some(Target::Box { host: "box.invalid".into(), token: "t".into(), label: "Box".into() });
+        for test_signal in [false, true] {
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let r = a.llm_listen_ask(test_signal, 5, &tx);
+            // Without an audio build the earlier message about the build comes first; with one, this one.
+            let r = r.unwrap();
+            assert!(r.is_error);
+            if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
+                assert!(
+                    r.text.contains("Box") && r.text.contains("USB cable") && r.text.contains("Do not ask them to check drivers"),
+                    "{r:?}"
+                );
+            }
+        }
+        assert!(a.llm.listen_ask.is_none());
+        // Connected by USB the card is shown as before.
+        a.last_target = Some(Target::Usb { pid: 0x4246 });
+        let (tx, _rx) = std::sync::mpsc::channel();
+        if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
+            assert!(a.llm_listen_ask(false, 5, &tx).is_none());
+        }
     }
 
     #[test]

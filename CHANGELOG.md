@@ -1,11 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.1.1 - 2026-12-25
+
+A bugfix release. It fixes effects being lost when an effect is dragged onto another, or added or moved by the assistant (a problem since 1.1.0). Nothing else changes.
 
 ### Fixed
 
+- **Dragging an effect onto another on the pedal could lose one.** The editor sent the pedal a single "move block" onto the other effect, which can replace what it lands on. Two effects now trade places through a spare empty place of the path (three moves, each into an empty place); with no empty place nothing is sent and a note says so.
 - **The assistant no longer loses an effect when it adds or moves one.** Two effects that trade places now go through a spare empty place (the pedal's "move block" can replace what it lands on), and an `add` into an occupied slot makes room by moving the effects along instead of being refused. `move` can also slide the effects in between along (`shift`), e.g. a vibe in front of the amp; with every slot full it is refused and the assistant is told to ask you whether it may take the effect out and put it back in its new place (same knobs, on/off and footswitch; `reinsert`). It refuses on its own when the effect has snapshot or expression settings that could not be put back, and it never removes an effect to make room. After a live edit the assistant is told to read the pedal back and check before saying it worked.
 - After an edit from the assistant, the live tab no longer falls back to the saved tempo (120 BPM) when the pedal had reported another one.
+- When the pedal is connected through a ToneStrand Box, the assistant's listening tools now say that listening needs the pedal plugged into the computer by USB, instead of sending you to check sound drivers.
+
+### Status
+
+Dragging one effect onto another was tried on an HX Stomp with a test build. **Not yet tried on a pedal:** the assistant's add and move (trading places, making room, `shift`) and the tempo fix; they are covered by tests on a model pedal.
 
 ## 1.1.0 - 2026-12-24
 
@@ -40,8 +48,6 @@ Tried by the author on one HX Stomp on Windows with Claude Desktop: building and
 A maintenance release: fixes from the December review, a hardened TONE3000 browser, and the first release signed with the Android keys kept in a protected GitHub environment.
 
 ### Fixed
-
-- **Dragging an effect onto another on the pedal could lose one.** The editor sent the pedal a single "move block" onto the other effect, which can replace what it lands on. Two effects now trade places through a spare empty place of the path (three moves, each into an empty place); with no empty place nothing is sent and a note says so.
 
 - **TONE3000:** clicking into the client ID field and away no longer signs you out; only a real edit does. Redirects are followed correctly, default ports are handled, and a download's weights fingerprint is checked.
 - Loading a preset survives a pedal that changes its number before it sends the document.
