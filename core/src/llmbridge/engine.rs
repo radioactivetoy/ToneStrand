@@ -1278,7 +1278,7 @@ mod tests {
         let delay = c.number_of_symbol("TS_TestDelayStereo").unwrap();
         p.place_model(&c, 0, 1, delay, None); // amp, delay: the lane is full
         let add_at_1 = Op::Add { spec: BlockSpec { model: "Test Delay".into(), ..BlockSpec::default() }, slot: Some(1) };
-        let e = plan("", &[add_at_1.clone()], &[], &p, &ctx(&c, true)).unwrap_err();
+        let e = plan("", std::slice::from_ref(&add_at_1), &[], &p, &ctx(&c, true)).unwrap_err();
         assert!(e.contains("no empty place"), "{e}");
         let mut q = preset(&c, 2);
         q.place_model(&c, 0, 2, delay, None); // amp, empty, delay: free before slot 2
