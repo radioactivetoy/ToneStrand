@@ -241,7 +241,7 @@ impl App {
             after_save: None,
             close_requested: false,
             update: update::UpdateState::default(),
-            t3k: t3k::T3k::default(),
+            t3k: t3k::T3k::new_for_app(),
             llm: llm::Llm::default(),
             restore_all_folders: None,
             private_library: None,
