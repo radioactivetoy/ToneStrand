@@ -340,7 +340,11 @@ fn a_new_live_copy_replaces_the_live_tab_and_keeps_the_focus() {
     send_live(&mut app, "Tone", Purpose::Edit);
     assert_eq!(app.docs.len(), 2);
     assert_eq!((app.docs[1].id, app.docs[1].dirty, app.docs[1].selected), (id, false, Some(1)));
-    assert_eq!(preset(&app, 1).tempo(), Some(120.0), "the pedal's copy is shown");
+    assert_eq!(
+        preset(&app, 1).tempo(),
+        Some(99.0),
+        "the copy is the pedal's, but the tempo the unit reported stays (the copy holds the saved one)"
+    );
     assert_eq!(app.active, 0, "the person stays on the other tab");
 
     // Another preset on the pedal: the same tab, nothing selected.

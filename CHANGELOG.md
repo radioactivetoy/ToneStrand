@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The assistant no longer loses an effect when it adds or moves one.** Two effects that trade places now go through a spare empty place (the pedal's "move block" can replace what it lands on), and an `add` into an occupied slot makes room by moving the effects along instead of being refused. `move` can also slide the effects in between along (`shift`), e.g. a vibe in front of the amp; with every slot full it is refused and the assistant is told to ask you whether it may take the effect out and put it back in its new place (same knobs, on/off and footswitch; `reinsert`). It refuses on its own when the effect has snapshot or expression settings that could not be put back, and it never removes an effect to make room. After a live edit the assistant is told to read the pedal back and check before saying it worked.
+- After an edit from the assistant, the live tab no longer falls back to the saved tempo (120 BPM) when the pedal had reported another one.
+
 ## 1.1.0 - 2026-12-24
 
 The AI assistant and its ears. Nothing changes for people who leave the assistant off (it is off by default).
