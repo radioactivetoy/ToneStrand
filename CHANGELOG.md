@@ -4,6 +4,7 @@
 
 ### Added
 
+- The assistant can ask for a quieter test sweep (`level_dbfs` on `listen_to_pedal`, default -34 dBFS). ToneStrand never goes above its -24 dBFS cap, and the approval card still asks first. A sweep through the Box is no longer fetched while it records, so nothing can hold up the Box's 6-second safety check.
 - Through a ToneStrand Box whose firmware allows it, the recording is fetched while it is still being recorded, so the wait after you stop playing is shorter. If that fails, the rest is fetched after the recording as before.
 - The test sweep's approval card now suggests unplugging the amp and headphones from the pedal, or turning its VOLUME knob fully down (on the HX Stomp that does not change what is recorded), before the sweep plays; anything on the Send output should be unplugged.
 - More measurements for the assistant from the same recording of your playing: dynamics (how squashed the playing is, against your dry guitar too), noise in a pause of the take (hiss or hum), how much sound the preset added where your dry guitar had none (distortion), and what changed since the previous take, with whether the preset and snapshot were the same. Still numbers only.

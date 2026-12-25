@@ -191,6 +191,9 @@ knows them from the pedal link), `changed_during_listening`, and the state at th
 connected pedal it says it does not know. For playing, the response figures (gain per band) need the dry and processed sound
 to be alike (correlation of at least 0.3) and leave out bands where the dry guitar is more than 20 dB under its strongest band.
 
+`listen_to_pedal how=test_signal` takes an optional `level_dbfs` (peak of the sweep, default -34); the app clamps it to -24 and the
+helper process gets it as a fourth argument. Through the Box it is sent as `level_db` with one decimal.
+
 ## The listening panel
 
 While anything listens (USB or Box), the ToneStrand window shows a panel at the top until it ends, with a Cancel button:

@@ -12,10 +12,13 @@ use tonestrand_core::ears::progress;
 const HELPER_LIMIT: Duration = Duration::from_secs(60);
 
 /// Listens in a helper process and returns what it measured, or why it could not.
-pub fn listen_now(test_signal: bool, seconds: u32) -> Result<serde_json::Value, String> {
+pub fn listen_now(test_signal: bool, seconds: u32, level_dbfs: Option<f64>) -> Result<serde_json::Value, String> {
     let exe = std::env::current_exe().map_err(|e| format!("could not start the listening helper: {e}"))?;
     let mut cmd = Command::new(exe);
     cmd.arg("--ears-helper").arg(if test_signal { "test_signal" } else { "played" }).arg(seconds.to_string());
+    if let Some(l) = level_dbfs.filter(|_| test_signal) {
+        cmd.arg(l.to_string());
+    }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     {
@@ -88,8 +91,9 @@ pub(crate) fn parse_helper(code: Option<Option<i32>>, text: &str) -> Result<serd
 pub fn helper_tool(args: &[String], at: usize) {
     let test_signal = args.get(at + 1).is_some_and(|a| a == "test_signal");
     let seconds = args.get(at + 2).and_then(|s| s.parse().ok()).unwrap_or(5);
-    let r =
-        std::panic::catch_unwind(|| listen_here(test_signal, seconds)).unwrap_or_else(|_| Err("the audio path failed unexpectedly".into()));
+    let level = args.get(at + 3).and_then(|s| s.parse::<f64>().ok());
+    let r = std::panic::catch_unwind(|| listen_here(test_signal, seconds, level))
+        .unwrap_or_else(|_| Err("the audio path failed unexpectedly".into()));
     let line = match r {
         Ok(v) => serde_json::json!({"ok": v}),
         Err(e) => serde_json::json!({"err": e}),
@@ -98,7 +102,7 @@ pub fn helper_tool(args: &[String], at: usize) {
 }
 
 /// Records from the pedal (or plays the sweep through it) and returns the measurements. Runs in the helper.
-pub fn listen_here(test_signal: bool, seconds: u32) -> Result<serde_json::Value, String> {
+pub fn listen_here(test_signal: bool, seconds: u32, level_dbfs: Option<f64>) -> Result<serde_json::Value, String> {
     use tonestrand_core::ears::session::{listen_played, listen_signal, InputRoute};
     /// The player sets the Input block themselves for now: nothing is switched, so nothing needs putting back.
     struct ByHand;
@@ -119,8 +123,11 @@ pub fn listen_here(test_signal: bool, seconds: u32) -> Result<serde_json::Value,
         let hint = crate::audio::find().map(|a| a.name).unwrap_or_default();
         match crate::asio::Asio::open(!test_signal, test_signal, &hint) {
             Ok(mut a) => {
-                let heard =
-                    if test_signal { listen_signal_pair(&mut a, &mut ByHand, None)? } else { listen_played_pair(&mut a, seconds as f64)? };
+                let heard = if test_signal {
+                    listen_signal_pair(&mut a, &mut ByHand, level_dbfs)?
+                } else {
+                    listen_played_pair(&mut a, seconds as f64)?
+                };
                 let mut out = heard.to_json();
                 out["path"] = format!("the pedal's multichannel driver '{}' (see recorded_from for the channels)", a.driver).into();
                 return Ok(out);
@@ -136,7 +143,7 @@ pub fn listen_here(test_signal: bool, seconds: u32) -> Result<serde_json::Value,
     #[cfg(not(all(windows, target_pointer_width = "64")))]
     let note: Option<String> = None;
     let mut io = crate::audio::find()?;
-    let heard = if test_signal { listen_signal(&mut io, &mut ByHand, None)? } else { listen_played(&mut io, seconds as f64)? };
+    let heard = if test_signal { listen_signal(&mut io, &mut ByHand, level_dbfs)? } else { listen_played(&mut io, seconds as f64)? };
     let mut out = heard.to_json();
     out["path"] = "normal system audio".into();
     out["recorded_from"] = io.description.clone().into();

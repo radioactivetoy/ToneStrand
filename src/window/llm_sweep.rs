@@ -22,6 +22,7 @@ pub(super) struct SweepRun {
     sm: Sweep,
     reply: Sender<Reply>,
     seconds: u32,
+    level_dbfs: Option<f64>,
     /// When the last step began (for the time limits).
     wave: Instant,
     result: Option<Receiver<Result<Value, String>>>,
@@ -68,7 +69,8 @@ impl App {
     pub(super) fn llm_start_sweep(&mut self, a: ListenAsk) {
         let (sm, actions) = Sweep::start(self.unit, crate::snapshots::family_of_device(self.unit));
         self.llm_listening_for_sweep(a.seconds);
-        self.llm.sweep = Some(SweepRun { sm, reply: a.reply, seconds: a.seconds, wave: Instant::now(), result: None });
+        self.llm.sweep =
+            Some(SweepRun { sm, reply: a.reply, seconds: a.seconds, level_dbfs: a.level_dbfs, wave: Instant::now(), result: None });
         self.llm_sweep_do(actions);
     }
 
@@ -174,12 +176,12 @@ impl App {
                     let _ = self.llm_listening_sink();
                     let _ = self.llm_track_start();
                     let Some(run) = self.llm.sweep.as_mut() else { return };
-                    let (ctx, seconds) = (self.llm.ctx.clone(), run.seconds);
+                    let (ctx, seconds, level) = (self.llm.ctx.clone(), run.seconds, run.level_dbfs);
                     let via_box = self.llm_box_target();
                     std::thread::spawn(move || {
                         let _ = tx.send(match via_box {
-                            Some((host, token, _)) => super::llm::listen_signal_via_box(host, token),
-                            None => super::llm::listen_now(true, seconds),
+                            Some((host, token, _)) => super::llm::listen_signal_via_box(host, token, level),
+                            None => super::llm::listen_now(true, seconds, level),
                         });
                         if let Some(c) = ctx {
                             c.request_repaint();

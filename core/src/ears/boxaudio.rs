@@ -379,7 +379,8 @@ impl BoxRecorder<'_> {
                     let got = s["frames"].as_f64().unwrap_or(0.0) / 48_000.0;
                     if got > 0.0 {
                         progress::report(Update::Recording { seconds: secs as f64, left: (secs as f64 - got).max(0.0), run, runs });
-                        if self.live {
+                        // Not for a sweep: the Box mutes its signal when it hears nothing for 6 s, so nothing may hold up the polling.
+                        if self.live && signal_level.is_none() {
                             self.live_step(id, (got * 48_000.0) as usize, signal_level.is_none(), &mut wet_live, &mut dry_live);
                         }
                     }
@@ -727,6 +728,21 @@ mod tests {
             (b["heard"]["lufs"].clone(), b["loudness_vs_dry_lu"].clone())
         );
         assert_eq!(a["heard"]["curve"], b["heard"]["curve"]);
+    }
+
+    #[test]
+    fn a_quieter_sweep_is_asked_for_by_its_level_and_a_sweep_is_never_fetched_live() {
+        let _g = serial();
+        let mut f = Fake::new();
+        f.live = true;
+        let v = listen_signal(&mut f, Some(-40.0), Duration::ZERO).unwrap().unwrap();
+        assert_eq!(v["how"], "test_signal");
+        let records: Vec<&String> = f.calls.iter().filter(|c| c.contains("/api/audio/record")).collect();
+        assert!(
+            records.iter().all(|r| r.contains("signal=sweep") && r.contains("level_db=-40.0") && r.contains("seconds=7")),
+            "{records:?}"
+        );
+        assert_eq!(live_requests(&f), 0, "nothing is fetched until the Box says ready: {:?}", f.calls);
     }
 
     #[test]

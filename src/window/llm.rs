@@ -52,6 +52,8 @@ struct Pending {
 pub(super) struct ListenAsk {
     pub(super) test_signal: bool,
     pub(super) seconds: u32,
+    /// Test signal only: the sweep's peak level (already limited to the cap); `None` is the default level.
+    pub(super) level_dbfs: Option<f64>,
     pub(super) reply: Sender<Reply>,
     pub(super) since: Instant,
 }
@@ -83,10 +85,10 @@ fn listen_via_box(host: String, token: String, paths: usize, seconds: u32) -> Re
 
 /// The test sweep through the Box (the Input block is switched by the window, over the same Box). A Box whose firmware
 /// cannot record gets the plain "needs USB" answer; one that cannot play the signal says so.
-pub(super) fn listen_signal_via_box(host: String, token: String) -> Result<serde_json::Value, String> {
+pub(super) fn listen_signal_via_box(host: String, token: String, level_dbfs: Option<f64>) -> Result<serde_json::Value, String> {
     use tonestrand_core::ears::boxaudio;
     let mut http = boxaudio::UreqBox::new(host, token);
-    boxaudio::listen_signal(&mut http, None, std::time::Duration::from_millis(25))?.ok_or_else(|| VIA_BOX.to_owned())
+    boxaudio::listen_signal(&mut http, level_dbfs, std::time::Duration::from_millis(25))?.ok_or_else(|| VIA_BOX.to_owned())
 }
 
 /// What the assistant is told when listening is asked for while the pedal is connected through the Box.
@@ -157,7 +159,7 @@ impl Llm {
 pub(super) use crate::listen::listen_now;
 
 #[cfg(not(any(windows, target_os = "macos", feature = "linux-audio")))]
-pub(super) fn listen_now(_: bool, _: u32) -> Result<serde_json::Value, String> {
+pub(super) fn listen_now(_: bool, _: u32, _: Option<f64>) -> Result<serde_json::Value, String> {
     Err("this build of ToneStrand cannot listen to the pedal's audio".into())
 }
 
@@ -304,7 +306,7 @@ impl App {
             }),
             Call::SelectPreset { target } => self.llm_select_preset(target.clone(), &reply),
             Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
-            Call::Listen { test_signal, seconds } => self.llm_listen_ask(*test_signal, *seconds, &reply),
+            Call::Listen { test_signal, seconds, level_dbfs } => self.llm_listen_ask(*test_signal, *seconds, *level_dbfs, &reply),
             Call::MatchReference { new_file } => self.llm_match_ask(*new_file, &reply),
             Call::SearchCaptures { query, gear, limit } => {
                 if let Err(r) = self.llm_captures_allowed() {
@@ -521,7 +523,7 @@ impl App {
     }
 
     /// The assistant asks to listen: only if the player allowed it, then it waits for their click on the card.
-    fn llm_listen_ask(&mut self, test_signal: bool, seconds: u32, reply: &Sender<Reply>) -> Option<Reply> {
+    fn llm_listen_ask(&mut self, test_signal: bool, seconds: u32, level_dbfs: Option<f64>, reply: &Sender<Reply>) -> Option<Reply> {
         if !self.settings.llm.listen {
             return Some(Reply::err(
                 "the player has not allowed listening (Settings > Assistant). Ask them to switch it on, or ask them how it sounds.",
@@ -533,7 +535,8 @@ impl App {
         if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() || self.llm.listening.as_ref().is_some_and(|l| l.busy()) {
             return Some(Reply::err("a listening request is already waiting for the player"));
         }
-        let ask = ListenAsk { test_signal, seconds, reply: reply.clone(), since: Instant::now() };
+        let level_dbfs = level_dbfs.map(|l| l.min(tonestrand_core::ears::signal::MAX_LEVEL_DBFS));
+        let ask = ListenAsk { test_signal, seconds, level_dbfs, reply: reply.clone(), since: Instant::now() };
         // "Allow for 5 minutes" was given and still holds: no new click.
         if test_signal && self.llm_allowance_ok() {
             self.llm_listen_go(ask);
@@ -595,7 +598,7 @@ impl App {
         std::thread::spawn(move || {
             let mut out = match via_box {
                 Some((host, token, paths)) => listen_via_box(host, token, paths, a.seconds),
-                None => listen_now(a.test_signal, a.seconds),
+                None => listen_now(a.test_signal, a.seconds, a.level_dbfs),
             };
             // Which preset and snapshot this was, so the assistant need not guess, and whether they changed midway.
             if let (Ok(v), Some(t)) = (out.as_mut(), &track) {
@@ -709,7 +712,7 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = self.llm.ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(listen_now(false, 10));
+            let _ = tx.send(listen_now(false, 10, None));
             if let Some(c) = ctx {
                 c.request_repaint();
             }
@@ -1648,12 +1651,12 @@ mod tests {
     #[test]
     fn listening_is_off_by_default_and_waits_for_the_click() {
         let mut a = app();
-        let r = ask(&mut a, Call::Listen { test_signal: false, seconds: 5 });
+        let r = ask(&mut a, Call::Listen { test_signal: false, seconds: 5, level_dbfs: None });
         assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
         assert!(a.llm.listen_ask.is_none());
         a.settings.llm.listen = true;
         let (tx, rx) = std::sync::mpsc::channel();
-        a.llm_handle(Request { call: Call::Listen { test_signal: true, seconds: 5 }, reply: tx });
+        a.llm_handle(Request { call: Call::Listen { test_signal: true, seconds: 5, level_dbfs: None }, reply: tx });
         if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             assert!(rx.try_recv().is_err(), "nothing plays or records before the click");
             assert!(a.llm.listen_ask.is_some());
@@ -1686,10 +1689,10 @@ mod tests {
         a.last_target = Some(Target::Box { host: "box.invalid".into(), token: "t".into(), label: "Box".into() });
         if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             let (tx, _rx) = std::sync::mpsc::channel();
-            assert!(a.llm_listen_ask(true, 5, &tx).is_none());
+            assert!(a.llm_listen_ask(true, 5, None, &tx).is_none());
             assert!(a.llm.listen_ask.is_some());
             a.llm_listen_decide_with(false, false);
-            assert!(a.llm_listen_ask(false, 5, &tx).is_none());
+            assert!(a.llm_listen_ask(false, 5, None, &tx).is_none());
             assert!(a.llm_box_target().is_some());
         }
     }
@@ -1698,7 +1701,7 @@ mod tests {
     fn after_the_click_a_recording_counts_down_first_and_cancel_in_the_countdown_records_nothing() {
         let mut a = app();
         let (tx, rx) = std::sync::mpsc::channel();
-        a.llm_listen_begin(ListenAsk { test_signal: false, seconds: 5, reply: tx, since: Instant::now() });
+        a.llm_listen_begin(ListenAsk { test_signal: false, seconds: 5, level_dbfs: None, reply: tx, since: Instant::now() });
         assert!(rx.try_recv().is_err(), "nothing is recorded during the countdown");
         assert!(a.llm.listening.as_ref().unwrap().busy());
         a.llm_listen_poll();
@@ -1710,11 +1713,24 @@ mod tests {
     }
 
     #[test]
+    fn the_assistant_can_ask_for_a_quieter_sweep_but_never_a_louder_one_than_the_cap() {
+        let mut a = app();
+        a.settings.llm.listen = true;
+        let (tx, _rx) = std::sync::mpsc::channel();
+        if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
+            assert!(a.llm_listen_ask(true, 6, Some(-40.0), &tx).is_none());
+            assert_eq!(a.llm.listen_ask.take().unwrap().level_dbfs, Some(-40.0));
+            assert!(a.llm_listen_ask(true, 6, Some(-3.0), &tx).is_none());
+            assert_eq!(a.llm.listen_ask.take().unwrap().level_dbfs, Some(-24.0), "clamped to the cap");
+        }
+    }
+
+    #[test]
     fn a_sweep_is_refused_when_the_input_block_is_not_on_the_reamp_input() {
         let mut a = app();
         a.unit = 2162689; // a unit whose Input block is set by hand
         let (tx, rx) = std::sync::mpsc::channel();
-        a.llm_start_sweep(ListenAsk { test_signal: true, seconds: 6, reply: tx, since: Instant::now() });
+        a.llm_start_sweep(ListenAsk { test_signal: true, seconds: 6, level_dbfs: None, reply: tx, since: Instant::now() });
         a.llm_input_read(Ok(Some((0, 1)))); // the guitar input
         let r = rx.try_recv().unwrap();
         assert!(r.is_error && r.text.contains("USB 3/4") && r.text.contains("Nothing was played"), "{r:?}");

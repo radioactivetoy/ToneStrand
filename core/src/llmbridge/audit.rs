@@ -28,8 +28,9 @@ pub fn summarize(call: &Call) -> String {
             Some(n) => format!("select_snapshot {n}"),
             None => "select_snapshot back".into(),
         },
-        Call::Listen { test_signal, seconds } => {
-            format!("listen_to_pedal {} {seconds}s", if *test_signal { "test_signal" } else { "played" })
+        Call::Listen { test_signal, seconds, level_dbfs } => {
+            let at = level_dbfs.filter(|_| *test_signal).map(|l| format!(" at {l:.0} dBFS")).unwrap_or_default();
+            format!("listen_to_pedal {} {seconds}s{at}", if *test_signal { "test_signal" } else { "played" })
         }
         Call::MatchReference { new_file } => format!("match_reference{}", if *new_file { " new_file" } else { "" }),
         Call::SearchCaptures { query, .. } => format!("search_captures \"{}\"", short(query)),
