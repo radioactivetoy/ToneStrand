@@ -20,9 +20,6 @@ const REPEATS: usize = 3;
 /// How long one request for a piece may take, and how long fetching a whole clip may take before it is given up.
 const PIECE_TIMEOUT: Duration = Duration::from_secs(30);
 const FETCH_LIMIT: Duration = Duration::from_secs(90);
-/// More dropouts than this in one clip is far above the usual (2 to 5), a sign the clip may be damaged.
-const MANY_DROPOUTS: u64 = 20;
-
 /// Why a fetched clip cannot be trusted, or `None`: nothing real is at full scale and that loud. A guitar through a preset
 /// peaks well under 0 dBFS, so full scale with a very high level (or a dry guitar like that) is damage, not playing.
 fn damaged(wet: &[f32], dry: Option<&[f32]>) -> Option<&'static str> {
@@ -450,12 +447,12 @@ impl BoxRecorder<'_> {
             return Err(CANCELLED.into());
         }
         let (mut wet, mut dry) = (wet, dry.and_then(Result::ok));
-        // A clip that looks broken (far more dropouts than usual, or noise at full scale) is fetched again in full, after the
-        // recording, before it is thrown away. Pieces fetched while recording are the first suspect.
+        // A clip that looks like noise at full scale is fetched again in full, after the recording, before it is thrown away.
+        // Pieces fetched while recording are the first suspect. The dropout count is not a trigger: live fetching makes the
+        // Box count over a hundred of them for a few milliseconds, and lost audio itself is limited by `MAX_MISSING_MS`.
         let dropouts = status["quality"]["dropouts"].as_u64().unwrap_or(0);
-        let looks_broken = |w: &Result<Vec<f32>, String>, d: &Option<Vec<f32>>| {
-            w.as_ref().ok().and_then(|w| damaged(w, d.as_deref())).is_some() || (dropouts > MANY_DROPOUTS && w.is_ok())
-        };
+        let looks_broken =
+            |w: &Result<Vec<f32>, String>, d: &Option<Vec<f32>>| w.as_ref().ok().and_then(|w| damaged(w, d.as_deref())).is_some();
         if looks_broken(&wet, &dry) {
             self.live = false;
             self.fetched = 0;
@@ -816,12 +813,27 @@ mod tests {
         f.live = true;
         f.corrupt_live = true;
         f.dropouts = 108;
+        f.missing_ms = 5.0;
         let v = run(&mut f).unwrap().unwrap();
         assert_eq!(v["heard"]["lufs"], want["heard"]["lufs"], "the clean second fetch is what is measured");
         assert!(v["heard"]["peak_dbfs"].as_f64().unwrap() < -3.0, "{v}");
         let after_ready: Vec<&String> = f.calls.iter().skip_while(|c| !c.contains("/discard")).collect();
         assert!(after_ready.len() <= 1, "discarded only once, after the second fetch: {:?}", f.calls);
         assert_eq!(v["box_recording"]["dropouts"], 108, "the count is still reported");
+    }
+
+    #[test]
+    fn many_dropouts_of_a_few_milliseconds_with_clean_audio_do_not_cause_a_second_fetch() {
+        let _g = serial();
+        let mut f = Fake::new();
+        f.live = true;
+        f.dropouts = 150;
+        f.missing_ms = 6.0;
+        let v = run(&mut f).unwrap().unwrap();
+        assert_eq!(v["box_recording"]["dropouts"], 150);
+        let after_ready = f.calls.iter().skip_while(|c| !c.contains("/api/audio/status")).filter(|c| c.contains("/chunk")).count();
+        let all = f.calls.iter().filter(|c| c.contains("/chunk")).count();
+        assert!(all <= 2 * 96_000_usize.div_ceil(24_000) && after_ready <= all, "each piece fetched once: {:?}", f.calls);
     }
 
     #[test]
