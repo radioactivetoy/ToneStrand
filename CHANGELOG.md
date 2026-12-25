@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- The assistant no longer gets the Box's dropout count (over a hundred per clip is normal with live fetching) and so stops warning about it; it gets the lost milliseconds and whether they matter.
 - A recording from the Box that looks damaged (loud white noise at full scale) is fetched again in full after the recording before it is thrown away, and if it is still damaged the assistant gets a plain error instead of measurements.
 - The assistant's "response to your playing" figures no longer carry the test sweep's "match clarity" (a riff scores low on it even when it matches perfectly, so it was read as unreliable). They carry the similarity of the dry and processed sound instead, with a plain note.
 - A recording through the Box that answers "the pedal sent no audio" right after the Box restarted is tried once more before an error is shown.

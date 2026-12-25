@@ -48,6 +48,8 @@ fn damaged(wet: &[f32], dry: Option<&[f32]>) -> Option<&'static str> {
 const LIVE_PIECE_FRAMES: usize = 24_000;
 /// More audio than this missing from a clip makes it unusable (the bench lost 0 to 2 slots of 125 microseconds in 10 s).
 const MAX_MISSING_MS: f64 = 50.0;
+/// From this much lost audio on, the answer says so is worth mentioning (real live takes lose 1 to 7 ms).
+const LOST_AUDIO_MATTERS_MS: f64 = 10.0;
 
 pub struct Reply {
     pub status: u16,
@@ -439,7 +441,9 @@ impl BoxRecorder<'_> {
         }
         self.quality = Some(serde_json::json!({
             "recorded_seconds": status["seconds"], "lost_audio_ms": missing,
-            "dropouts": status["quality"]["dropouts"], "editing_session_open": status["quality"]["editing_session_open"],
+            "lost_audio_matters": missing > LOST_AUDIO_MATTERS_MS,
+            "note": "The Box counts a hundred or more tiny dropouts per clip when it is fetched while recording; that is normal. Only lost_audio_ms matters, and below 10 ms it is inaudible.",
+            "editing_session_open": status["quality"]["editing_session_open"],
         }));
         // A sweep is measured from the processed side alone; the dry guitar is fetched only for a riff.
         (self.fetch_total, self.deadline) = (total as u64 * channels, Instant::now() + FETCH_LIMIT);
@@ -826,7 +830,7 @@ mod tests {
         assert!(v["heard"]["peak_dbfs"].as_f64().unwrap() < -3.0, "{v}");
         let after_ready: Vec<&String> = f.calls.iter().skip_while(|c| !c.contains("/discard")).collect();
         assert!(after_ready.len() <= 1, "discarded only once, after the second fetch: {:?}", f.calls);
-        assert_eq!(v["box_recording"]["dropouts"], 108, "the count is still reported");
+        assert_eq!(v["box_recording"]["lost_audio_matters"], false, "5 ms lost is not worth a warning");
     }
 
     #[test]
@@ -837,7 +841,8 @@ mod tests {
         f.dropouts = 150;
         f.missing_ms = 6.0;
         let v = run(&mut f).unwrap().unwrap();
-        assert_eq!(v["box_recording"]["dropouts"], 150);
+        assert_eq!(v["box_recording"]["lost_audio_matters"], false);
+        assert!(v["box_recording"].get("dropouts").is_none(), "{v}");
         let after_ready = f.calls.iter().skip_while(|c| !c.contains("/api/audio/status")).filter(|c| c.contains("/chunk")).count();
         let all = f.calls.iter().filter(|c| c.contains("/chunk")).count();
         assert!(all <= 2 * 96_000_usize.div_ceil(24_000) && after_ready <= all, "each piece fetched once: {:?}", f.calls);

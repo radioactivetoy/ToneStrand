@@ -156,7 +156,7 @@ fetched again in full after the recording (live fetching off) before it is disca
 still damaged, the answer is a plain error and no measurements (the Box's dropout count is not a trigger, since live fetching makes it count over a hundred for a few
 milliseconds; the existing limit of 50 ms of lost audio still applies).
 The samples (24-bit, stereo) are mixed to mono and measured exactly as over USB, including the dry comparison. A clip with more
-than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording`. The card says the Box
+than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording` as `lost_audio_ms` and `lost_audio_matters` (true from 10 ms). The Box's own dropout count is left out: it is over a hundred per clip when fetching while recording, for a few milliseconds, and made the assistant warn about nothing. The card says the Box
 records and that it sends the clip over Wi-Fi.
 
 ### The test signal through the Box
