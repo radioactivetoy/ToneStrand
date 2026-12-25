@@ -34,6 +34,8 @@ A maintenance release: fixes from the December review, a hardened TONE3000 brows
 
 ### Fixed
 
+- **Dragging an effect onto another on the pedal could lose one.** The editor sent the pedal a single "move block" onto the other effect, which can replace what it lands on. Two effects now trade places through a spare empty place of the path (three moves, each into an empty place); with no empty place nothing is sent and a note says so.
+
 - **TONE3000:** clicking into the client ID field and away no longer signs you out; only a real edit does. Redirects are followed correctly, default ports are handled, and a download's weights fingerprint is checked.
 - Loading a preset survives a pedal that changes its number before it sends the document.
 - The local-address check is exact (a host that only starts with "localhost" is no longer trusted), and a crash leaves a log.
