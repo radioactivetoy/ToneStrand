@@ -129,6 +129,13 @@ impl App {
                 if ui.button("Update now").on_hover_text("Downloads the installer and restarts ToneStrand").clicked() {
                     self.start_install(&ctx);
                 }
+            } else if let Some((url, label)) = r.linux_download(updates::installed_from_deb()).filter(|_| cfg!(target_os = "linux")) {
+                if ui.button(label).on_hover_text("Opens the file in your browser; install it over this version").clicked() {
+                    ctx.open_url(egui::OpenUrl::new_tab(url));
+                }
+                if ui.small_button("All downloads").clicked() {
+                    ctx.open_url(egui::OpenUrl::new_tab(updates::RELEASES_PAGE));
+                }
             } else if ui.button("Open the download page").clicked() {
                 ctx.open_url(egui::OpenUrl::new_tab(updates::RELEASES_PAGE));
             }
