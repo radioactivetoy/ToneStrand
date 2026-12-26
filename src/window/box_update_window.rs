@@ -198,7 +198,7 @@ impl App {
                     Stage::Working { text, fraction } => {
                         ui.label(text);
                         ui.add(egui::ProgressBar::new(*fraction).desired_width(380.0));
-                        ui.label(RichText::new("Do not switch the Box off.").small().color(muted()));
+                        ui.label(RichText::new("Do not switch the Box off, and keep your Wi-Fi router on until it says Done.").small().color(muted()));
                     }
                     Stage::Done(Ok(Outcome::Updated(v))) => {
                         ui.label(RichText::new(format!("Done. The Box runs {v}.")).strong().color(good()));
@@ -208,7 +208,7 @@ impl App {
                     }
                     Stage::Done(Ok(Outcome::WentBack(v))) => {
                         ui.label(
-                            RichText::new(format!("The new version did not stay up, so the Box went back to {v}. Nothing is lost; you can try again.")).color(orange()),
+                            RichText::new(format!("The new version did not stay up, so the Box went back to {v}. Nothing is lost; you can try again. (This also happens when the Wi-Fi router is switched off right after the update: the Box then cannot tell the new version works. Try again with the router on.)")).color(orange()),
                         );
                     }
                     Stage::Done(Ok(Outcome::Silent)) => {
