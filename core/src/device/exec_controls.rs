@@ -23,15 +23,29 @@ pub(super) fn control_ops(s: &mut Session, send: &dyn Fn(Event), cmd: Cmd) -> Re
             send(Event::Done("Controller assigned".into()));
         }
         Cmd::AssignExpression { block, cab, index, controller, min, max } => {
+            // What the preset holds per snapshot before, to see that adding a controller did not disturb it.
+            let snaps_before =
+                s.read_current().ok().and_then(|b| crate::devpreset::DevicePreset::parse(&b).ok()).map(|p| p.snapshot_controlled());
             s.assign_controller(block, cab, index, controller, 4).map_err(|e| e.to_string())?;
             s.controller_bound(false, block, cab, index, min.clone()).map_err(|e| e.to_string())?;
             s.controller_bound(true, block, cab, index, max.clone()).map_err(|e| e.to_string())?;
             // Ask the pedal what it now holds, and show that in the window whatever it is.
             let blob = s.read_current().map_err(|e| e.to_string())?;
-            let held = crate::devpreset::DevicePreset::parse(&blob).ok().and_then(|p| {
+            let parsed = crate::devpreset::DevicePreset::parse(&blob).ok();
+            let held = parsed.as_ref().and_then(|p| {
                 p.controllers().into_iter().find(|c| c.kind == 0 && c.wire == block && c.cab == cab && c.index as i64 == index)
             });
+            let snaps_after = parsed.as_ref().map(|p| p.snapshot_controlled());
             read_live(s, send)?;
+            if let (Some(before), Some(after)) = (&snaps_before, &snaps_after) {
+                if before != after {
+                    return Err(format!(
+                        "Adding the expression pedal changed the knobs' own values per snapshot on the pedal ({} knobs had them before, {} now). Do not save: reload the preset on the pedal without saving, and tell the maintainer.",
+                        before.len(),
+                        after.len()
+                    ));
+                }
+            }
             match held {
                 Some(c) if c.controller == controller && same_bound(&c.min, &min) && same_bound(&c.max, &max) => {
                     send(Event::Done("Expression pedal assigned, range checked on the pedal".into()));
