@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- An assistant edit of the pedal's loaded preset is now refused unless the preset loaded on the pedal is the one the assistant last read with `get_loaded_preset`, also when the pedal changes preset while the approval card is open. Edits go by slot position, so after a preset change on the pedal an edit meant for one preset (for example a swap of slots 4 and 5) was applied to the other. The assistant is told to read the preset again.
 - Opening or comparing a `.hlx` or `.hxpreset` larger than 16 MB now says it is too large instead of freezing the window while the whole file is read.
 - "Hear before", "Hear after" and "Undo all" for the assistant's live changes now work only while the preset it changed is still the one loaded on the pedal. Before, after the pedal moved to another preset they ran the stored changes (by slot position) on that other preset's effects.
 - On Linux and macOS the settings file (which holds Box pairing tokens) is now readable by its owner only.
