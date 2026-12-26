@@ -139,7 +139,7 @@ The Box must be **ToneStrand Box 1.4.0 or newer**. It reports no firmware versio
 
 When the pedal is connected through a Box (the app's link is a Box), `listen_to_pedal how=played` asks the Box to record
 instead of the computer's sound card. Protocol: `firmware/docs/audio-capture-protocol.md` in the tonestrand-box repository
-(version 1, draft). `core/src/ears/boxaudio.rs`: `GET /api/relay` says whether the firmware can record (`audio` present);
+(version 1, in the Box firmware since 1.4.0). `core/src/ears/boxaudio.rs`: `GET /api/relay` says whether the firmware can record (`audio` present);
 `POST /api/audio/record?seconds=N` (at most 10), poll `/api/audio/status` until `ready`, fetch pair 1/2 (processed) and the dry
 pair (5/6 on a Stomp, 7/8 on a Helix), then `POST /api/audio/discard`. The fetch keeps one HTTP connection open and asks for half a
 second (24000 frames) per request with a 30 s timeout: the processed sound as pair `12` (stereo) and the dry guitar as its own
@@ -220,5 +220,6 @@ Cancel stops at any point: the Box is told to stop and its clip is discarded, th
 the Input block back. A listening that is not over after 150 s is cancelled with an error. The helper prints its progress as
 JSON lines (`{"progress":{...}}`) before its answer; `core/src/ears/progress.rs` holds the sink and the cancel flag.
 
-**Untested**: everything against a real Box (the firmware is not built yet; the tests use a fake that follows the protocol),
-and whether the Wi-Fi stays up while the pieces are fetched (the Box thread saw a short drop after a large transfer).
+**Tried** (HX Stomp, Windows, ToneStrand Box 1.4.0): a played riff, a quiet test sweep (-40 dBFS) and a before-and-after comparison through the Box, with live fetching; Wi-Fi stayed up. The unit tests use a fake Box that follows the protocol.
+
+**Known issue (Box firmware):** after a Box restart that leaves the pedal powered, the pedal's editing channel can stop answering (ToneStrand: "did not answer the opening handshake"). Switch the Box's power off and on, or replug the pedal's USB cable. Listening itself is not affected.
