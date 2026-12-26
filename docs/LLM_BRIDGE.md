@@ -198,3 +198,11 @@ Settings > Assistant > "Set up expression pedals": **Off** (default: such edits 
 - A knob that already has a controller (snapshots, footswitch, MIDI or another pedal) is refused, and `unassign_exp` only removes expression assignments. An end past a level-like knob's cap asks at every level.
 - MIDI CC controllers are not included yet: the CC number field has not been checked against a pedal.
 - Not tried on a pedal.
+
+## One snapshot's own settings on the pedal (`snapshot_on`, `snapshot_set` while live)
+
+Settings > Assistant > "Change one snapshot's own settings on the pedal": **Off** (default: use a draft, which can change any snapshot and never touches the pedal), **Ask each time** or **Allowed**.
+
+- On the loaded preset only the snapshot that is switched on can be changed (the assistant switches with `select_snapshot`, which asks you once and warns about unsaved changes). Nothing here sends a snapshot switch.
+- `snapshot_on` sends the block's on/off to the pedal, which keeps it per snapshot. `snapshot_set` sends the knob value, and only for a knob that already has its own value per snapshot (the pedal stores a change into the snapshot that is on); other knobs are refused with "a draft can give it its own value per snapshot". Both are undone like other edits.
+- Not tried on a pedal. The tempo is still a draft-only change.

@@ -376,18 +376,41 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             Ok(vec![Change::Tempo { bpm: old }])
         }
         Change::SnapOn { snapshot, path, position, on } => {
-            if ctx.live {
-                return Err("per-snapshot on/off can only be set in a draft".into());
+            let w = wire(*path, *position);
+            if ctx.live && *snapshot != preset.current_snapshot() {
+                return Err("only the snapshot that is switched on can be changed on the pedal".into());
             }
-            preset.set_snapshot_enabled(*snapshot, wire(*path, *position).max(0) as usize, *on);
-            Ok(Vec::new())
+            let was = preset.snapshot_enabled(*snapshot, w.max(0) as usize);
+            preset.set_snapshot_enabled(*snapshot, w.max(0) as usize, *on);
+            if ctx.live {
+                // The pedal keeps the block's on/off per snapshot: the switched-on snapshot takes this one.
+                preset.set_enabled(*path, *position, *on);
+                cmds.push(Cmd::SetEnabled { block: w, enabled: *on });
+            }
+            Ok(was.map(|on| Change::SnapOn { snapshot: *snapshot, path: *path, position: *position, on }).into_iter().collect())
         }
         Change::SnapParam { snapshot, path, position, cab, index, to } => {
-            if ctx.live {
-                return Err("per-snapshot knob values can only be set in a draft".into());
-            }
             let w = wire(*path, *position);
             let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            if ctx.live {
+                // The knob already has its own value per snapshot (checked when planning): the pedal stores a change
+                // into the snapshot that is switched on.
+                if *snapshot != preset.current_snapshot() {
+                    return Err("only the snapshot that is switched on can be changed on the pedal".into());
+                }
+                if *cab || !preset.snapshot_controlled().iter().any(|(k, _)| *k == (w, *index, false)) {
+                    return Err("this knob has the same value in every snapshot".into());
+                }
+                let old = values_of(preset, &s, false).get(*index).cloned().ok_or("that knob does not exist")?;
+                let new = to_value(&old, *to);
+                preset.set_value(*path, *position, *index, new.clone());
+                cmds.push(Cmd::SetParam { block: w, path: 0, index: *index as i64, value: new });
+                return Ok(old
+                    .as_f64()
+                    .map(|v| Change::SnapParam { snapshot: *snapshot, path: *path, position: *position, cab: false, index: *index, to: v })
+                    .into_iter()
+                    .collect());
+            }
             if *cab {
                 return Err("a cab's knob cannot have its own value per snapshot; use the amp or another block's knob".into());
             }
@@ -522,8 +545,22 @@ impl Builder<'_, '_> {
     fn push(&mut self, c: Change, line: String) -> Result<(), String> {
         let sim_ctx = Ctx { cat: self.ctx.cat, unit: self.ctx.unit, live: false, measured: None };
         // Per-snapshot changes are refused only on the live preset, which the sim is not.
-        if self.ctx.live && matches!(c, Change::SnapOn { .. } | Change::SnapParam { .. } | Change::Tempo { .. }) {
-            return Err("per-snapshot on/off and knob values can only be set in a draft (ask for a draft, or turn live editing off)".into());
+        if self.ctx.live {
+            match &c {
+                Change::Tempo { .. } => return Err("the tempo can only be changed in a draft".into()),
+                Change::SnapOn { snapshot, .. } | Change::SnapParam { snapshot, .. } if *snapshot != self.sim.current_snapshot() => {
+                    return Err(format!(
+                        "on the pedal's loaded preset only the snapshot that is switched on can be changed (snapshot {} now): switch with select_snapshot first, or make a draft to change any snapshot",
+                        self.sim.current_snapshot() + 1
+                    ));
+                }
+                Change::SnapParam { path, position, cab, index, .. }
+                    if *cab || !self.sim.snapshot_controlled().iter().any(|(k, _)| *k == (wire(*path, *position), *index, false)) =>
+                {
+                    return Err("this knob has the same value in every snapshot (or is a cab's knob): a draft can give it its own value per snapshot".into());
+                }
+                _ => {}
+            }
         }
         let inv = apply_change(&mut self.sim, &sim_ctx, &c, &mut Vec::new())?;
         self.inverse.push(inv);
@@ -1870,11 +1907,39 @@ mod tests {
     }
 
     #[test]
-    fn per_snapshot_changes_are_refused_on_the_live_preset() {
+    fn on_the_live_preset_only_the_switched_on_snapshot_can_be_changed() {
         let c = cat();
-        let p = preset(&c, 1);
-        let e = plan("", &[Op::SnapshotOn { snapshot: 1, slot: 0, enabled: false }], &[], &p, &ctx(&c, true)).unwrap_err();
-        assert!(e.contains("snapshot"), "{e}");
+        let mut p = preset(&c, 1).with_snapshots_for_tests(3);
+        p.show_snapshot(0);
+        // Another snapshot than the one that is on: refused with the way forward.
+        let e = plan("", &[Op::SnapshotOn { snapshot: 2, slot: 0, enabled: false }], &[], &p, &ctx(&c, true)).unwrap_err();
+        assert!(e.contains("select_snapshot"), "{e}");
+        // The switched-on one: one SetEnabled for the pedal.
+        let on = Op::SnapshotOn { snapshot: 1, slot: 0, enabled: false };
+        let pl = plan("", &[on], &[], &p, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&pl, &mut p, &ctx(&c, true)).unwrap();
+        assert!(matches!(cmds.as_slice(), [Cmd::SetEnabled { enabled: false, .. }]), "no snapshot switching is sent");
+        // A knob with one value in every snapshot cannot be given its own on the pedal; the tempo neither.
+        let set = Op::SnapshotSet { snapshot: 1, slot: 0, param: "Drive".into(), value: 0.7, cab: false };
+        assert!(plan("", &[set], &[], &p, &ctx(&c, true)).unwrap_err().contains("every snapshot"));
+        assert!(plan("", &[Op::Tempo { bpm: 90.0 }], &[], &p, &ctx(&c, true)).is_err());
+    }
+
+    #[test]
+    fn a_knob_with_its_own_value_per_snapshot_changes_in_the_switched_on_snapshot_on_the_pedal() {
+        let c = cat();
+        let mut p = preset(&c, 1).with_snapshots_for_tests(2);
+        let w = 0;
+        assert!(p.put_on_snapshots(w, 0, Value::F32(0.0), Value::F32(1.0)), "the knob is on snapshots");
+        let set = Op::SnapshotSet { snapshot: 1, slot: 0, param: "Drive".into(), value: 0.9, cab: false };
+        let pl = plan("", &[set], &[], &p, &ctx(&c, true)).unwrap();
+        let (cmds, undo) = apply(&pl, &mut p, &ctx(&c, true)).unwrap();
+        assert!(matches!(cmds.as_slice(), [Cmd::SetParam { index: 0, .. }]), "one knob command, no snapshot switch");
+        assert_eq!(p.slot_at(0).unwrap().values[0].as_f64().map(|v| (v * 10.0).round()), Some(9.0));
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, true), ch, &mut Vec::new()).unwrap();
+        }
+        assert_ne!(p.slot_at(0).unwrap().values[0].as_f64().map(|v| (v * 10.0).round()), Some(9.0));
     }
 
     #[test]
