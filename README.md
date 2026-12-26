@@ -193,7 +193,7 @@ To add it by hand, save that line as `/etc/udev/rules.d/70-tonestrand.rules`, th
 `sudo udevadm control --reload-rules && sudo udevadm trigger` and replug the pedal.
 
 The rule is **only for the USB cable**. A ToneStrand Box over Wi-Fi (a network connection) needs no rule and no special rights.
-"Update now" in the program works on Windows only; on Linux install the new .deb or tarball yourself.
+"Update now" in the program works on Windows only. On Linux the program still tells you when a newer version is out, with a button that opens the .deb (or the tarball, if you did not install from the .deb) in your browser; install it yourself.
 
 ## Quick start (build from source)
 
