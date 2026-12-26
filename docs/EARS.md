@@ -73,7 +73,7 @@ that do say it, like this page and the README's credits.
   the channel order (channel i = USB i+1) are untested. The answer names the channels it used (`recorded_from`).
 - Other units (Helix Floor/LT/Rack) have other channel maps (re-amp in is USB 3/4 there); only the HX Stomp's is built in.
 - The Input switch is on for the HX Stomp only; other units still have it by hand (see below). Switching back to the original source was not separately checked on a pedal.
-- Not covered: sound over the Box's Wi-Fi (the Box firmware does not carry audio; see the evaluation in the project thread).
+- Sound over the Box's Wi-Fi is covered by the Box firmware's audio API, see "Through the ToneStrand Box" below.
 
 ## Failures stay out of the window
 
