@@ -743,6 +743,8 @@ pub fn device_command_center(
                     }
                 }
                 let mut changed = false;
+                // A drag changes the value every frame: show it at once, but send the pedal one write when the drag ends.
+                let (mut send, mut stopped) = (false, false);
                 egui::Grid::new(("dev-cc-g2", i)).min_col_width(110.0).spacing([12.0, 8.0]).show(ui, |ui| {
                     for (f, field) in spec.fields.iter().enumerate() {
                         if args.len() <= f {
@@ -759,6 +761,7 @@ pub fn device_command_center(
                                         if ui.selectable_label(cur == *v, n).clicked() && cur != *v {
                                             args[f] = *v;
                                             changed = true;
+                                            send = true;
                                         }
                                     }
                                 });
@@ -767,20 +770,27 @@ pub fn device_command_center(
                                 let (label, max) = if *key == "@waittime" { ("Wait (0-20)", 20) } else { (*label, *max) };
                                 let mut v = args[f].clamp(*min, max);
                                 ui.label(RichText::new(label).color(muted()));
-                                if ui.add(egui::DragValue::new(&mut v).range(*min..=max)).changed() {
+                                let r = ui.add(egui::DragValue::new(&mut v).range(*min..=max));
+                                if r.changed() {
                                     args[f] = v;
                                     changed = true;
+                                    send |= !r.dragged();
+                                }
+                                if r.drag_stopped() {
+                                    send = true;
+                                    stopped = true;
                                 }
                             }
                         }
                         ui.end_row();
                     }
                 });
-                if changed && preset.set_command_values(snap, i, &args) {
+                let applied = changed && preset.set_command_values(snap, i, &args);
+                if applied {
                     *dirty = true;
-                    if live {
-                        cmds.push(crate::device::Cmd::SetCommandValues { snapshot: snap, slot: i, args: args.clone() });
-                    }
+                }
+                if live && send && (applied || stopped) {
+                    cmds.push(crate::device::Cmd::SetCommandValues { snapshot: snap, slot: i, args: args.clone() });
                 }
             });
     }
