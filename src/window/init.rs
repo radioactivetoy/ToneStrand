@@ -48,6 +48,10 @@ impl App {
         if std::env::var_os("TONESTRAND_GIG_DEMO").is_some() {
             app.gig = Some(gig_window::GigState::demo());
         }
+        // TONESTRAND_METER_DEMO=1 shows the Level meter window with made-up levels, for a picture.
+        if std::env::var_os("TONESTRAND_METER_DEMO").is_some() {
+            app.meter = Some(meter_window::MeterState::demo());
+        }
         // TONESTRAND_REFUSAL=1 shows a made-up refusal, for a picture.
         app.refusal = std::env::var_os("TONESTRAND_REFUSAL").map(|_| {
             let action = device::RefusedAction::Change { block: 3, model: 0 };
@@ -240,6 +244,7 @@ impl App {
             restore_all: None,
             compare: None,
             gig: None,
+            meter: None,
             box_update: None,
             ble_midi: Default::default(),
             ir_usage: None,

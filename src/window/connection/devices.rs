@@ -60,6 +60,13 @@ impl App {
                     if ui.button("Gig check").on_hover_text("Is the Box ready to play through: pedal, Wi-Fi, memory, restarts").clicked() {
                         self.open_gig_check(label.clone(), host.clone(), token.clone());
                     }
+                    if ui
+                        .button("Level meter")
+                        .on_hover_text("Watch the pedal's level while you play (the Box measures it over USB; nothing is recorded)")
+                        .clicked()
+                    {
+                        self.open_meter(label.clone(), host.clone(), token.clone());
+                    }
                     if ui.button("Update the Box").on_hover_text("Look for newer Box software and install it over Wi-Fi").clicked() {
                         self.open_box_update(label, host, token);
                     }
@@ -252,6 +259,13 @@ impl App {
                         .clicked()
                     {
                         self.open_gig_check(b.name.clone(), b.host.clone(), tok.clone());
+                    }
+                    if ui
+                        .small_button("Level meter")
+                        .on_hover_text("Watch the pedal's level while you play (the Box measures it over USB; nothing is recorded)")
+                        .clicked()
+                    {
+                        self.open_meter(b.name.clone(), b.host.clone(), tok.clone());
                     }
                     if ui.small_button("Update").on_hover_text("Look for newer Box software and install it over Wi-Fi").clicked() {
                         self.open_box_update(b.name.clone(), b.host.clone(), tok);

@@ -162,6 +162,21 @@ The samples (24-bit, stereo) are mixed to mono and measured exactly as over USB,
 than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording` as `lost_audio_ms` and `lost_audio_matters` (true from 10 ms). The Box's own dropout count is left out: it is over a hundred per clip when fetching while recording, for a few milliseconds, and made the assistant warn about nothing. The card says the Box
 records and that it sends the clip over Wi-Fi.
 
+### Faster listening and the level meter (Box audio revision 3)
+
+If `GET /api/relay` lists `audio.channel_select` and `audio.levels_optional`, `POST /api/audio/record` also gets `channels=125&levels=0`
+(`channels=12` for a sweep): the Box keeps only the processed pair and one dry channel (half the memory) and skips its own whole-clip level
+measurement, which the app never read. The pieces fetched are the same bytes as before. `box_recording` in the answer then has `ready_after_s`
+(request until the clip was ready; about the clip length plus this) and `box_ms` (the Box's `setup`, `stop` and `levels` phases) for finding what is slow.
+Without the flags (revision 2) the request is unchanged.
+
+`audio.meter` lists the live level meter (`core/src/ears/meter.rs`, window `src/window/meter_window.rs`, protocol in the Box repository's
+`firmware/docs/audio-capture-protocol.md`): `POST /api/audio/meter?channels=125`, then `GET /api/audio/meter?id=N&since=S` about every 120 ms; the
+Box answers finished 100 ms blocks (peak and RMS in dBFS per channel). The window shows the average over four blocks (energy mean, not LUFS: the
+Box does not K-weight), a two-second peak hold and "too loud" for 3 s after a peak within 0.5 dB of full scale. The meter ends with
+`POST /api/audio/stop`, and the Box ends it by itself after 6 s without a request. Listening and the meter exclude each other (the Box answers `busy`);
+the app stops the meter when the assistant starts to listen.
+
 ### The test signal through the Box
 
 `listen_to_pedal how=test_signal` works through a Box whose capability lists the `sweep` signal. The same approval card

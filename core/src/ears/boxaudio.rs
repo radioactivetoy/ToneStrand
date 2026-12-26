@@ -97,12 +97,12 @@ impl BoxHttp for UreqBox {
     }
 }
 
-fn json(r: &Reply) -> Value {
+pub(super) fn json(r: &Reply) -> Value {
     serde_json::from_slice(&r.body).unwrap_or(Value::Null)
 }
 
 /// A plain message for an error answer or a failed recording.
-fn explain(status: u16, v: &Value) -> String {
+pub(super) fn explain(status: u16, v: &Value) -> String {
     let code = v["error"]["code"].as_str().or_else(|| v["error"].as_str()).unwrap_or("");
     let says = v["message"].as_str().or_else(|| v["error"]["message"].as_str()).unwrap_or("");
     let why = match (status, code) {
@@ -131,6 +131,12 @@ pub struct Capability {
     pub signals: Vec<String>,
     /// Pieces of the clip can be fetched while it is still being recorded (the part recorded so far).
     pub live_fetch: bool,
+    /// Audio revision 3: a recording can keep only the channels asked for (`channels=`), and can leave out the Box's own
+    /// measurement of the whole clip (`levels=0`), which ToneStrand never reads. Both make the clip ready sooner.
+    pub channel_select: bool,
+    pub levels_optional: bool,
+    /// Audio revision 3: the live level meter (`/api/audio/meter`).
+    pub meter: bool,
 }
 
 pub fn capability(http: &mut dyn BoxHttp) -> Result<Option<Capability>, String> {
@@ -141,7 +147,14 @@ pub fn capability(http: &mut dyn BoxHttp) -> Result<Option<Capability>, String> 
     }
     let signals =
         v["audio"]["signals"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default();
-    Ok(Some(Capability { signals, live_fetch: v["audio"]["live_fetch"] == true }))
+    let a = &v["audio"];
+    Ok(Some(Capability {
+        signals,
+        live_fetch: a["live_fetch"] == true,
+        channel_select: a["channel_select"] == true,
+        levels_optional: a["levels_optional"] == true,
+        meter: a["meter"] == true,
+    }))
 }
 
 /// Ends a signal and a recording at once (the app calls it when the assistant is switched off).
@@ -171,6 +184,8 @@ pub struct BoxRecorder<'a> {
     /// The firmware serves pieces while recording; `live_failures` counts failed live pieces of this clip.
     pub live: bool,
     live_failures: u32,
+    /// The firmware keeps only the channels asked for and can skip its own level measurement (see `Capability`).
+    pub fast: bool,
 }
 
 impl<'a> BoxRecorder<'a> {
@@ -188,6 +203,7 @@ impl<'a> BoxRecorder<'a> {
             sweeps: 0,
             live: false,
             live_failures: 0,
+            fast: false,
         }
     }
 
@@ -376,10 +392,16 @@ impl BoxRecorder<'_> {
 
     fn record_clip_once(&mut self, seconds: f64, signal_level: Option<f64>) -> Result<Pair, String> {
         let secs = seconds.ceil().clamp(1.0, 10.0) as u32;
-        let query = match signal_level {
+        let mut query = match signal_level {
             Some(l) => format!("seconds={secs}&signal=sweep&level_db={l:.1}"),
             None => format!("seconds={secs}"),
         };
+        if self.fast {
+            // Only what is measured: the processed pair, and for a riff the dry guitar's first channel (the pedal's dry channels
+            // are identical). A sweep is measured from the processed side alone.
+            let dry = if signal_level.is_none() { &self.dry_pair[..1] } else { "" };
+            query.push_str(&format!("&channels=12{dry}&levels=0"));
+        }
         let r = self.http.call("POST", &format!("/api/audio/record?{query}"))?;
         let v = json(&r);
         if r.status != 200 || v["ok"] != true {
@@ -396,6 +418,7 @@ impl BoxRecorder<'_> {
         self.live_failures = 0;
         (self.fetched, self.fetch_total, self.deadline) =
             (0, secs as u64 * 48_000 * channels, Instant::now() + FETCH_LIMIT + Duration::from_secs(secs as u64));
+        let ready_after;
         let status = loop {
             std::thread::sleep(Duration::from_millis(300).min(self.pause * 12));
             if progress::cancelled() {
@@ -404,7 +427,10 @@ impl BoxRecorder<'_> {
             }
             let s = self.status()?;
             match s["state"].as_str() {
-                Some("ready") => break s,
+                Some("ready") => {
+                    ready_after = t0.elapsed();
+                    break s;
+                }
                 Some("error") => return Err(explain(500, &json_from(&s["error"]))),
                 Some("recording") => {
                     // What the Box says it has recorded so far, not a timer.
@@ -451,6 +477,10 @@ impl BoxRecorder<'_> {
             "lost_audio_matters": missing > LOST_AUDIO_MATTERS_MS,
             "note": "The Box counts a hundred or more tiny dropouts per clip when it is fetched while recording; that is normal. Only lost_audio_ms matters, and below 10 ms it is inaudible.",
             "editing_session_open": status["quality"]["editing_session_open"],
+            // How long the Box took, for finding what is slow: from the request until the clip was ready (about the clip's length plus
+            // this), and the Box's own phases around the recording.
+            "ready_after_s": (ready_after.as_secs_f64() * 10.0).round() / 10.0,
+            "box_ms": {"setup": status["quality"]["setup_ms"], "stop": status["quality"]["stop_ms"], "levels": status["quality"]["levels_ms"]},
         }));
         // A sweep is measured from the processed side alone; the dry guitar is fetched only for a riff.
         (self.fetch_total, self.deadline) = (total as u64 * channels, Instant::now() + FETCH_LIMIT);
@@ -520,9 +550,10 @@ pub fn listen_signal(http: &mut dyn BoxHttp, level_dbfs: Option<f64>, pause: Dur
     if !cap.signals.iter().any(|s| s == "sweep") {
         return Err(NO_SIGNAL.into());
     }
-    let live = cap.live_fetch;
+    let (live, fast) = (cap.live_fetch, cap.channel_select && cap.levels_optional);
     let mut rec = BoxRecorder::new(http, "56", cap.signals);
     rec.live = live;
+    rec.fast = fast;
     rec.pause = pause;
     let heard = listen_signal_pair(&mut rec, &mut NoRoute, level_dbfs)?;
     let mut out = heard.to_json();
@@ -541,9 +572,10 @@ pub fn listen_played(http: &mut dyn BoxHttp, dry_pair: &'static str, seconds: f6
 /// The same with the pause between requests chosen (tests use none).
 pub fn listen_played_with(http: &mut dyn BoxHttp, dry_pair: &'static str, seconds: f64, pause: Duration) -> Result<Option<Value>, String> {
     let Some(cap) = capability(http)? else { return Ok(None) };
-    let live = cap.live_fetch;
+    let (live, fast) = (cap.live_fetch, cap.channel_select && cap.levels_optional);
     let mut rec = BoxRecorder::new(http, dry_pair, cap.signals);
     rec.live = live;
+    rec.fast = fast;
     rec.pause = pause;
     let heard = listen_played_pair(&mut rec, seconds)?;
     let mut out = heard.to_json();
@@ -599,6 +631,8 @@ mod tests {
         dropouts: u64,
         /// After this many chunk requests the player presses Cancel.
         cancel_after: Option<usize>,
+        /// Revision 3: channel choice and optional levels.
+        fast: bool,
     }
 
     impl Fake {
@@ -626,6 +660,7 @@ mod tests {
                 corrupt_all: false,
                 dropouts: 0,
                 cancel_after: None,
+                fast: false,
             }
         }
         fn sample(&self, pair: &str, i: usize) -> (f32, f32) {
@@ -652,7 +687,8 @@ mod tests {
                 return reply(
                     200,
                     if self.audio {
-                        serde_json::json!({"audio": {"version": 1, "revision": self.revision, "max_seconds": 10, "signals": self.signals, "live_fetch": self.live}})
+                        serde_json::json!({"audio": {"version": 1, "revision": self.revision, "max_seconds": 10, "signals": self.signals, "live_fetch": self.live,
+                            "channel_select": self.fast, "levels_optional": self.fast}})
                     } else {
                         serde_json::json!({"relay_only": true})
                     },
@@ -764,6 +800,35 @@ mod tests {
         assert_eq!(chunks, 2 * 96_000_usize.div_ceil(24_000), "processed pair and dry channel, half a second a piece");
         assert!(f.calls.iter().any(|c| c.contains("pair=5&")), "the dry guitar as its own channel");
         assert!(f.calls.last().unwrap().contains("/discard?id=7"), "the clip is freed in the Box");
+    }
+
+    #[test]
+    fn a_box_that_can_choose_channels_is_asked_for_only_the_ones_measured_and_no_levels() {
+        let _g = serial();
+        let mut f = Fake::new();
+        f.fast = true;
+        f.revision = 3;
+        let v = run(&mut f).unwrap().unwrap();
+        let rec = f.calls.iter().find(|c| c.contains("/api/audio/record")).unwrap();
+        assert!(rec.contains("channels=125&levels=0"), "processed pair and one dry channel: {rec}");
+        assert!(v["loudness_vs_dry_lu"].is_number(), "{v}");
+        assert!(v["box_recording"]["ready_after_s"].is_number(), "the time to ready is reported: {v}");
+        // Without the flags in /api/relay (revision 2) nothing new is asked for.
+        let mut old = Fake::new();
+        run(&mut old).unwrap().unwrap();
+        let rec = old.calls.iter().find(|c| c.contains("/api/audio/record")).unwrap();
+        assert!(!rec.contains("channels=") && !rec.contains("levels="), "{rec}");
+    }
+
+    #[test]
+    fn a_sweep_asks_only_for_the_processed_pair() {
+        let _g = serial();
+        let mut f = Fake::new();
+        f.fast = true;
+        f.revision = 3;
+        let _ = signal(&mut f);
+        let rec = f.calls.iter().find(|c| c.contains("/api/audio/record")).unwrap();
+        assert!(rec.contains("channels=12&levels=0") && !rec.contains("channels=125"), "{rec}");
     }
 
     #[test]

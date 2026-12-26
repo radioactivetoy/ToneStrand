@@ -170,6 +170,8 @@ pub struct App {
     pub(super) restore_all: Option<restore_all::RestoreAllState>,
     pub(super) compare: Option<compare_window::CompareState>,
     pub(super) gig: Option<gig_window::GigState>,
+    /// The live level meter through a Box, while its window is open.
+    pub(super) meter: Option<meter_window::MeterState>,
     pub(super) box_update: Option<box_update_window::BoxUpdateState>,
     /// Settings: each saved box's Bluetooth MIDI switch, by host.
     pub(super) ble_midi: std::collections::HashMap<String, settings::BleRow>,
