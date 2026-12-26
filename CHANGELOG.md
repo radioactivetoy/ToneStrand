@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Opening or comparing a `.hlx` or `.hxpreset` larger than 16 MB now says it is too large instead of freezing the window while the whole file is read.
+- "Hear before", "Hear after" and "Undo all" for the assistant's live changes now work only while the preset it changed is still the one loaded on the pedal. Before, after the pedal moved to another preset they ran the stored changes (by slot position) on that other preset's effects.
+- On Linux and macOS the settings file (which holds Box pairing tokens) is now readable by its owner only.
+- When the assistant is switched off (or asked to go back), the snapshot it had changed is put back only if the pedal is still on the same preset; before, after a preset change on the pedal the old snapshot number was applied to the new preset.
+- TONE3000 addresses (pictures, model downloads and their redirects) with a backslash, a space or a control character are refused. The HTTP library reads a backslash as a slash, so `https://other.example\@tone3000.com/` went to other.example while ToneStrand's check read it as tone3000.com (and would have sent the sign-in token there for the API host).
+- A `.nam` capture or a backup file larger than 8 MB / 16 MB is now refused with a clear message (library scan, IR upload, NAM conversion, restoring a backup) instead of being read whole into memory.
+- The Box audio sample decoding uses `as_chunks`, so the code is clean under newer Rust (clippy 1.100).
+
 ## 1.2.0 - 2026-12-26
 
 Listening through the ToneStrand Box, and more for the assistant to hear. Nothing changes for people who leave the assistant off (it is off by default). Listening through the Box needs **ToneStrand Box 1.4.0 or newer** (the Box reports no version, so ToneStrand reads `audio.revision` 2 or more from `GET /api/relay`). With an older Box, including the test builds, ToneStrand tells the assistant "Update the ToneStrand Box to 1.4.0 or newer to listen through it" (or to use USB), and listening by USB works as before.

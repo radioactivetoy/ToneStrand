@@ -198,7 +198,7 @@ impl App {
     /// Ask to write a backup back into a slot of the shown setlist. The write itself keeps
     /// the slot's current preset first and goes through the usual confirmation.
     fn restore_to(&mut self, file: &BackupFile, slot: usize) {
-        let bytes = match std::fs::read(&file.path) {
+        let bytes = match crate::files::read_capped(&file.path, crate::files::MAX_PRESET_FILE) {
             Ok(b) => b,
             Err(e) => return self.note(LogLevel::Bad, format!("Cannot read {}: {e}", file.path.display())),
         };

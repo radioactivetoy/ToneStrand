@@ -163,7 +163,7 @@ pub fn load_file(path: &Path, nam_opts: crate::nam::Options) -> Result<Loaded, S
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("IR");
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if ext == "nam" {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("can't read it ({e})"))?;
+        let text = crate::nam::read_file(path)?;
         let c = crate::nam::convert(&text, nam_opts)?;
         let mut audio = Vec::with_capacity(SAMPLES * 4);
         for s in &c.samples {

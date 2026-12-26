@@ -263,7 +263,7 @@ impl App {
         self.llm.listening = None;
     }
 
-    fn llm_preset_id(&self) -> Option<(i64, i64)> {
+    pub(super) fn llm_preset_id(&self) -> Option<(i64, i64)> {
         self.current.as_ref().map(|c| (c.0, c.1))
     }
 

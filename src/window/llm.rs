@@ -34,6 +34,9 @@ struct Batch {
     before: Arc<DocKind>,
     after: Arc<DocKind>,
     live: bool,
+    /// For a live batch: the pedal's loaded preset (setlist, slot) when it was applied. Flipping or undoing it works on
+    /// slot positions, so it only goes ahead while that same preset is still loaded.
+    preset: Option<(i64, i64)>,
     applied: bool,
 }
 
@@ -103,6 +106,8 @@ pub(super) struct Llm {
     snap_ok: bool,
     /// The snapshot (0-based) the player was on before the assistant's first switch of this round.
     snap_home: Option<usize>,
+    /// The preset (setlist, index) the snapshot above belongs to.
+    snap_home_preset: Option<(i64, i64)>,
     pub(super) listen_ask: Option<ListenAsk>,
     /// The listening panel: countdown, recording, fetching, measuring, and how it ended.
     pub(super) listening: Option<super::llm_listen::Listening>,
@@ -151,6 +156,7 @@ impl Llm {
     /// A switch of preset makes the snapshot we remembered meaningless.
     pub(super) fn snap_forget(&mut self) {
         self.snap_home = None;
+        self.snap_home_preset = None;
         self.snap_wait = None;
     }
 }
@@ -272,11 +278,13 @@ impl App {
             let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. The pedal was not switched."));
         }
         // Back to the snapshot the player was on, if the assistant moved it.
-        if let Some(h) = self.llm.snap_home.take() {
+        let home = self.llm.snap_home.take();
+        if let Some(h) = home.filter(|_| self.llm.snap_home_preset == self.llm_preset_id()) {
             if self.link.is_some() {
                 self.send(Cmd::Snapshot(h as i64));
             }
         }
+        self.llm.snap_home_preset = None;
         self.llm.snap_wait = None;
         self.llm.snap_ok = false;
         self.llm_preset_stop();
@@ -444,6 +452,10 @@ impl App {
                 if self.llm.snap_home.is_none() {
                     return Some(Reply::err("nothing to go back to: the assistant has not switched snapshots in this round"));
                 }
+                if self.llm.snap_home_preset != self.llm_preset_id() {
+                    self.llm.snap_forget();
+                    return Some(Reply::err("nothing to go back to: the pedal has loaded another preset since the snapshot was switched"));
+                }
                 None
             }
         };
@@ -465,7 +477,10 @@ impl App {
         };
         let to = match target {
             Some(t) => {
-                self.llm.snap_home.get_or_insert(was);
+                if self.llm.snap_home.is_none() {
+                    self.llm.snap_home = Some(was);
+                    self.llm.snap_home_preset = self.llm_preset_id();
+                }
                 t
             }
             None => self.llm.snap_home.take().unwrap_or(was),
@@ -826,6 +841,7 @@ impl App {
             i = self.llm_start_draft(i);
         }
         let doc_id = self.docs[i].id;
+        let live_preset = self.llm_preset_id();
         let before = self.docs[i].before_edit();
         let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
         let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, live), live };
@@ -870,6 +886,7 @@ impl App {
             before,
             after,
             live,
+            preset: if live { live_preset } else { None },
             applied: true,
         });
         Reply::ok(result.to_string())
@@ -1011,6 +1028,7 @@ impl App {
                     before: kind.clone(),
                     after: kind,
                     live: false,
+                    preset: None,
                     applied: true,
                 });
                 Reply::ok(json!({"draft_opened": name, "made_for_unit": knowledge::unit_json(ctx.unit), "changes": plan.lines, "notes": plan.notes,
@@ -1063,6 +1081,12 @@ impl App {
         if live {
             if self.link.is_none() {
                 self.note(LogLevel::Info, "The pedal is not connected.");
+                return;
+            }
+            // The live tab follows whatever the pedal plays; the stored changes are by slot position, so on another
+            // preset they would remove or replace the player's own effects.
+            if self.llm.batches[b].preset != self.llm_preset_id() {
+                self.note(LogLevel::Info, "The pedal has another preset loaded now, so the assistant's change was left alone there.");
                 return;
             }
             let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return };
@@ -1441,6 +1465,54 @@ mod tests {
         assert_eq!(encoded(&a, 1), after, "after");
         a.llm_undo_all();
         assert_eq!(encoded(&a, 1), original);
+    }
+
+    #[test]
+    fn undoing_a_live_edit_never_touches_another_preset_loaded_since() {
+        let mut a = app_with_preset();
+        let (link, cmds) = Link::for_tests();
+        a.link = Some(link);
+        a.settings.llm.mode = Mode::Live;
+        a.settings.llm.approve_each = false;
+        a.llm.live_ok = true;
+        if let DocKind::Device { origin, .. } = &mut a.docs[0].kind {
+            *origin = Origin::Live { setlist: 0, index: 0 };
+        }
+        a.current = Some((0, 0, "One".into()));
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(!r.is_error, "{r:?}");
+        cmds.try_iter().for_each(drop);
+        // The player steps to another preset: the one live tab now shows that one.
+        a.current = Some((0, 1, "Two".into()));
+        let two = encoded(&a, 0);
+        a.llm_undo_all();
+        a.llm_flip();
+        assert_eq!(encoded(&a, 0), two, "the other preset was not edited");
+        assert!(cmds.try_recv().is_err(), "and nothing was sent to the pedal");
+        // Back on the first one, the undo goes ahead.
+        a.current = Some((0, 0, "One".into()));
+        a.llm_undo_all();
+        assert!(cmds.try_recv().is_ok());
+    }
+
+    #[test]
+    fn switching_the_assistant_off_only_puts_the_snapshot_back_on_the_same_preset() {
+        let snapshot_sent = |cmds: &std::sync::mpsc::Receiver<Cmd>| cmds.try_iter().any(|c| matches!(c, Cmd::Snapshot(_)));
+        let mut a = app_with_preset();
+        let (link, cmds) = Link::for_tests();
+        a.link = Some(link);
+        a.current = Some((0, 0, "One".into()));
+        a.llm.snap_home = Some(0);
+        a.llm.snap_home_preset = a.llm_preset_id();
+        // The player stepped to another preset on the pedal since: the snapshot number is about the old one.
+        a.current = Some((0, 1, "Two".into()));
+        a.llm_stop();
+        assert!(!snapshot_sent(&cmds), "a snapshot of another preset must not be switched");
+        // Still on the preset it was taken on: it goes back.
+        a.llm.snap_home = Some(0);
+        a.llm.snap_home_preset = Some((0, 1));
+        a.llm_stop();
+        assert!(snapshot_sent(&cmds));
     }
 
     #[test]

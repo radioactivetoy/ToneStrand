@@ -252,9 +252,9 @@ impl<'a> BoxRecorder<'a> {
             };
             let s = |b: &[u8]| (((b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16)) << 8 >> 8) as f32 / 8_388_608.0;
             if width == 3 {
-                out.extend(body.chunks_exact(3).map(s));
+                out.extend(body.as_chunks::<3>().0.iter().map(|c| s(c)));
             } else {
-                out.extend(body.chunks_exact(6).map(|f| (s(&f[0..3]) + s(&f[3..6])) * 0.5));
+                out.extend(body.as_chunks::<6>().0.iter().map(|f| (s(&f[0..3]) + s(&f[3..6])) * 0.5));
             }
             let frames = body.len() / width;
             offset += frames;
@@ -290,9 +290,9 @@ impl<'a> BoxRecorder<'a> {
         }
         let s = |b: &[u8]| (((b[0] as i32) | ((b[1] as i32) << 8) | ((b[2] as i32) << 16)) << 8 >> 8) as f32 / 8_388_608.0;
         if width == 3 {
-            out.extend(r.body.chunks_exact(3).map(s));
+            out.extend(r.body.as_chunks::<3>().0.iter().map(|c| s(c)));
         } else {
-            out.extend(r.body.chunks_exact(6).map(|f| (s(&f[0..3]) + s(&f[3..6])) * 0.5));
+            out.extend(r.body.as_chunks::<6>().0.iter().map(|f| (s(&f[0..3]) + s(&f[3..6])) * 0.5));
         }
         self.fetched += LIVE_PIECE_FRAMES as u64;
         Ok(true)

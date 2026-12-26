@@ -33,17 +33,24 @@ impl App {
     /// A preset file, read for comparing.
     fn pick_file(&mut self, path: &Path, cat: &Catalog) -> Option<Pick> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        let summary = if ext == "hxpreset" {
-            std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)).map(|p| compare::from_device(&p, cat))
-        } else {
-            std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|t| crate::hlx::parse_text(&t)).and_then(|j| {
-                if j.pointer("/data/tone").is_some() {
-                    Ok(compare::from_hlx(&j, cat))
-                } else {
-                    Err("not a Helix preset".into())
-                }
-            })
-        };
+        let summary =
+            if ext == "hxpreset" {
+                crate::files::read_capped(path, crate::files::MAX_PRESET_FILE)
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| DevicePreset::parse(&b))
+                    .map(|p| compare::from_device(&p, cat))
+            } else {
+                crate::files::read_to_string_capped(path, crate::files::MAX_PRESET_FILE)
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| crate::hlx::parse_text(&t))
+                    .and_then(|j| {
+                        if j.pointer("/data/tone").is_some() {
+                            Ok(compare::from_hlx(&j, cat))
+                        } else {
+                            Err("not a Helix preset".into())
+                        }
+                    })
+            };
         match summary {
             Ok(summary) => Some(Pick { label: path.file_stem().and_then(|s| s.to_str()).unwrap_or("file").to_owned(), summary }),
             Err(e) => {

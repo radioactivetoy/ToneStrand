@@ -173,7 +173,7 @@ fn nam_problem(p: &Path, opts: crate::nam::Options) -> Option<String> {
             }
         }
     }
-    let problem = std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| crate::nam::convert(&t, opts).map(|_| ())).err();
+    let problem = crate::nam::read_file(p).and_then(|t| crate::nam::convert(&t, opts).map(|_| ())).err();
     if let Some(s) = stamp {
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let cache = cache.get_or_insert_with(Default::default);
