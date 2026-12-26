@@ -709,6 +709,17 @@ fn sources_schema() -> Value {
 }
 
 /// The tools as MCP lists them.
+/// A short fingerprint of what this build tells an AI app: its tool list and instructions. The bridge sends it with
+/// every call; the window compares it with its own, so a bridge from an older build (an AI app that was not restarted
+/// after an update) is noticed instead of silently offering an old tool list. FNV-1a, so it is the same on every run.
+pub fn build_id() -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in tool_schemas().to_string().bytes().chain(INSTRUCTIONS.bytes()) {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
 pub fn tool_schemas() -> Value {
     let mut add = block_props();
     add["slot"] = json!({"type": "integer", "description": "A slot number from get_loaded_preset. Default: the first empty slot after the last effect. If that slot holds an effect, the effects from there on move one place along into the next empty place to make room (the plan lists it); nothing is replaced or removed. With no empty place on the path it is refused."});

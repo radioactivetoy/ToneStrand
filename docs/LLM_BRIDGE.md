@@ -166,3 +166,12 @@ The preset list already loads a preset with a known command (`Cmd::Select`, the 
 - **Changing:** `set_input` (or an `input` step in `edit_preset`) sets the source by name and the gate. The source uses the same command as the editor's Source dropdown (`Cmd::SetRoute`, checked on the HX Stomp on 2026-12-24); the gate uses the same `Cmd::SetParam` as the Input panel's gate knobs (not separately checked on a pedal). It follows the usual approval, is one undo step, works in a draft too (no pedal command) and never saves. The answer says when the guitar will be silent (USB 5/6, None, a return...) and the assistant is told to put the source back if it changed it only for a measurement.
 - **The test signal does not need it:** on the HX Stomp `listen_to_pedal how=test_signal` switches the Input block to USB 5/6 itself and puts it back; the tool texts and instructions say so.
 - **Slot names:** `select_preset` takes the slot as the unit shows it ("01A"; banks A to C on the HX Stomp, 42 banks and 126 presets; A to D, 32 banks and 128 presets, on every other unit, as the Line 6 user guides of the Stomp XL and HX Effects say), the preset's name, or the list position. The list, the approval card and every answer show the slot name with the preset's name. A slot the unit does not have is refused; a name that matches several presets, or only part of one, is not picked: the matching slots go back so the player chooses. The list is the setlist on show.
+
+## After an update: restart the AI app
+
+The tool list comes from the `tonestrand --mcp` process the AI app started, not from the open window. An AI app that was
+not restarted after an update keeps the old process and so the old tool list: the assistant then says it has no tool for
+something that exists. The bridge sends a short fingerprint of its tool list and instructions (`protocol::build_id`)
+with every call, and the window answers "close the AI app completely and start a new chat" when it differs. A bridge too
+old to send the fingerprint cannot be detected this way; for that case only a restart helps. A running AI app does not
+pick up new tools by itself (the bridge does not send `tools/list_changed`, since its list never changes while it runs).
