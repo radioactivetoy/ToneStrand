@@ -409,15 +409,9 @@ impl Library {
             if self.scanning {
                 ui.label(RichText::new("Scanning...").small().color(accent()));
             }
-<<<<<<< HEAD
-=======
             if self.importing {
                 ui.label(RichText::new("Importing...").small().color(accent()));
             }
-            if !can_send {
-                ui.label(RichText::new("· To send presets to the pedal, connect and pick a slot in the pedal list").small().color(muted()));
-            }
->>>>>>> origin/main
         });
         ui.add_space(8.0);
         // Wraps onto a second line in a narrow window instead of pushing controls out of sight.
