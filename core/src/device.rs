@@ -40,6 +40,6 @@ pub use moves::{swap_commands, NO_SPARE_PLACE};
 pub use notes::*;
 pub use refusal::*;
 pub(crate) use retention::prune_self_test_runs;
-pub use retention::{set_backup_retention, Retention, SELF_TEST_RUNS_KEPT};
+pub use retention::{set_backup_retention, tidy_plan, tidy_remove, Retention, SELF_TEST_RUNS_KEPT};
 pub(crate) use run::run;
 pub use slots::*;

@@ -159,6 +159,50 @@ pub(super) fn to_prune(files: &[String], kind: Kind, written: &str, now: u64, po
     old.into_iter().map(|(_, f)| f.clone()).collect()
 }
 
+/// What a tidy-up that the person asked for would remove: the names among `files` (plain files of one backup folder)
+/// that the rule `policy` calls old. The same rule, and the same strict name check, as the automatic clearing out
+/// after a write, but with nothing just written to spare: each slot's newest copy still always stays.
+pub fn tidy_plan(files: &[String], ir: bool, now: u64, policy: Retention, several_setlists: bool) -> Vec<String> {
+    let kind = if ir { Kind::Ir } else { Kind::Preset };
+    to_prune(files, kind, "", now, policy, several_setlists)
+}
+
+/// Remove the files a tidy-up planned from `dir` (the preset backups folder, or its `IRs` folder when `ir`), after
+/// the person said yes. Each one is looked at again right before it goes: the name must still be one ToneStrand
+/// writes, and the file a plain one. On Windows they go to the Recycle Bin only. Returns how many went and what was
+/// left, with the reason.
+pub fn tidy_remove(dir: &Path, names: &[String], ir: bool) -> (usize, Vec<String>) {
+    tidy_remove_with(dir, names, ir, &crate::files::delete_automatic)
+}
+
+fn tidy_remove_with(dir: &Path, names: &[String], ir: bool, remove: &dyn Fn(&Path) -> io::Result<()>) -> (usize, Vec<String>) {
+    let kind = if ir { Kind::Ir } else { Kind::Preset };
+    let (mut gone, mut left) = (0, Vec::new());
+    if !safe_folder(dir) {
+        return (gone, vec![format!("{} is not a folder it is safe to remove from", dir.display())]);
+    }
+    for name in names {
+        let path = dir.join(name);
+        if parse_auto_name(name, kind).is_none() || path.parent() != Some(dir) || !plain_file(&path) {
+            left.push(format!("{name}: left alone (not a copy ToneStrand made, or changed)"));
+            continue;
+        }
+        match remove(&path) {
+            Ok(()) => {
+                gone += 1;
+                if kind == Kind::Preset {
+                    let side = crate::files::name_sidecar_path(&path);
+                    if side.parent() == Some(dir) && plain_file(&side) {
+                        let _ = remove(&side);
+                    }
+                }
+            }
+            Err(e) => left.push(format!("{name}: {e}")),
+        }
+    }
+    (gone, left)
+}
+
 /// A folder it is safe to remove things from: a full path, not a drive's root, with no ".." in it, a real folder
 /// and (on Windows, where a link could lead to a drive with no Recycle Bin) not reached through a link.
 pub(super) fn safe_folder(dir: &Path) -> bool {

@@ -16,6 +16,8 @@ pub(super) struct BackupFile {
     pub before_write: bool,
     /// The setlist (zero-based) its name says it came from (" sl2"), when it says; the first setlist is not named.
     pub setlist: Option<i64>,
+    /// The file's size in bytes.
+    pub size: u64,
 }
 
 /// One IR kept in the backup folder's `IRs` folder: "003 Room.wav", or "003 Room - before overwrite <secs>.wav" when
@@ -28,6 +30,7 @@ pub(super) struct IrBackup {
     pub name: String,
     pub when: Option<u64>,
     pub before_write: bool,
+    pub size: u64,
 }
 
 /// The window's state: the files found and the slots picked for files whose own slot
@@ -38,6 +41,121 @@ pub(super) struct RestoreState {
     irs: Vec<IrBackup>,
     /// 0: presets, 1: IRs.
     tab: usize,
+    /// A look at the folders or a tidy-up running on another thread, and where it reports.
+    work: Option<Receiver<Work>>,
+    /// The tidy-up panel, when open.
+    tidy: Option<Tidy>,
+    /// What the last tidy-up did.
+    notice: Option<String>,
+}
+
+/// What a background job of the window found or did.
+enum Work {
+    Scanned(Vec<BackupFile>, Vec<IrBackup>),
+    Tidied(usize, Vec<String>),
+}
+
+/// Per folder: the backup folder (or its `IRs` folder), whether these are IRs, and the file names to remove.
+type TidyItems = Vec<(PathBuf, bool, Vec<String>)>;
+
+/// A tidy-up the person is looking at: the rule picked and what it would remove (nothing goes until they say so).
+struct Tidy {
+    by_age: bool,
+    per_slot: u32,
+    days: u32,
+    /// Per folder: the backup folder (or its IRs folder), whether these are IRs, and the file names.
+    items: TidyItems,
+    count: usize,
+    bytes: u64,
+}
+
+/// Counts for the overview at the top of the window.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Overview {
+    pub presets: usize,
+    pub irs: usize,
+    pub bytes: u64,
+    pub oldest: Option<u64>,
+    pub newest: Option<u64>,
+    /// Copies made before a write (the ones a tidy-up may remove).
+    pub automatic: usize,
+}
+
+pub(super) fn overview(files: &[BackupFile], irs: &[IrBackup]) -> Overview {
+    let whens = files.iter().filter_map(|f| f.when).chain(irs.iter().filter_map(|f| f.when));
+    let (oldest, newest) = whens
+        .fold((None, None), |(lo, hi): (Option<u64>, Option<u64>), w| (Some(lo.map_or(w, |l| l.min(w))), Some(hi.map_or(w, |h| h.max(w)))));
+    Overview {
+        presets: files.len(),
+        irs: irs.len(),
+        bytes: files.iter().map(|f| f.size).chain(irs.iter().map(|f| f.size)).sum(),
+        oldest,
+        newest,
+        automatic: files.iter().filter(|f| f.before_write).count() + irs.iter().filter(|f| f.before_write).count(),
+    }
+}
+
+/// Where tidied-up files go.
+fn gone_text() -> &'static str {
+    if crate::files::HAS_RECYCLE_BIN {
+        "go to the Recycle Bin"
+    } else {
+        "are deleted"
+    }
+}
+
+/// "3.2 MB", "840 KB".
+pub(super) fn size_text(bytes: u64) -> String {
+    if bytes >= 10 << 20 {
+        format!("{} MB", bytes >> 20)
+    } else if bytes >= 1 << 20 {
+        format!("{:.1} MB", bytes as f64 / (1 << 20) as f64)
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
+}
+
+/// Start looking at the backup folders on another thread.
+fn start_scan(dirs: Vec<PathBuf>, ctx: &egui::Context) -> Receiver<Work> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(Work::Scanned(scan_backup_dirs(&dirs), scan_ir_backups(&dirs)));
+        ctx.request_repaint();
+    });
+    rx
+}
+
+/// What a tidy-up with this rule would remove from what the window lists, folder by folder.
+fn tidy_items(
+    files: &[BackupFile],
+    irs: &[IrBackup],
+    dirs: &[PathBuf],
+    policy: crate::device::Retention,
+    several: bool,
+) -> (TidyItems, usize, u64) {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let name = |p: &Path| p.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+    let (mut items, mut count, mut bytes) = (Vec::new(), 0, 0);
+    for d in dirs {
+        let ir_dir = d.join("IRs");
+        for (dir, ir) in [(d, false), (&ir_dir, true)] {
+            let here: Vec<(String, u64)> = if ir {
+                irs.iter().filter(|f| f.path.parent() == Some(dir.as_path())).filter_map(|f| Some((name(&f.path)?, f.size))).collect()
+            } else {
+                files.iter().filter(|f| f.path.parent() == Some(dir.as_path())).filter_map(|f| Some((name(&f.path)?, f.size))).collect()
+            };
+            let names: Vec<String> = here.iter().map(|h| h.0.clone()).collect();
+            let plan = crate::device::tidy_plan(&names, ir, now, policy, several);
+            if plan.is_empty() {
+                continue;
+            }
+            bytes += here.iter().filter(|h| plan.contains(&h.0)).map(|h| h.1).sum::<u64>();
+            count += plan.len();
+            items.push((dir.clone(), ir, plan));
+        }
+    }
+    (items, count, bytes)
 }
 
 /// A slot label such as "01A" back to its zero-based index.
@@ -109,13 +227,11 @@ pub(super) fn scan_ir_backups(dirs: &[PathBuf]) -> Vec<IrBackup> {
             }
             let file = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_owned();
             let (slot, name, stamp, before_write) = parse_ir_backup_name(&file);
-            let modified = e
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs());
-            out.push(IrBackup { path, slot, name, when: stamp.or(modified), before_write });
+            let meta = e.metadata().ok();
+            let size = meta.as_ref().map_or(0, |m| m.len());
+            let modified =
+                meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
+            out.push(IrBackup { path, slot, name, when: stamp.or(modified), before_write, size });
         }
     }
     out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.path.cmp(&b.path)));
@@ -142,14 +258,11 @@ pub(super) fn scan_backups(dir: &Path) -> Vec<BackupFile> {
         let (slot, parsed, stamp, before_write) = parse_backup_name(&file);
         // The name kept next to the file is exact; the file name has lost the characters it cannot hold.
         let name = crate::files::read_name_sidecar(&path).unwrap_or(parsed);
-        let modified = e
-            .metadata()
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
+        let meta = e.metadata().ok();
+        let size = meta.as_ref().map_or(0, |m| m.len());
+        let modified = meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
         let setlist = parse_backup_setlist(&file);
-        out.push(BackupFile { path, slot, name, when: stamp.or(modified), before_write, setlist });
+        out.push(BackupFile { path, slot, name, when: stamp.or(modified), before_write, setlist, size });
     }
     out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.path.cmp(&b.path)));
     out
@@ -172,8 +285,34 @@ pub(super) fn scan_backup_dirs(dirs: &[PathBuf]) -> Vec<BackupFile> {
 impl App {
     pub(super) fn open_restore(&mut self) {
         let dirs = self.backup_dirs();
+        // The folders are read on another thread (thousands of files, or a OneDrive folder, would stall the window).
+        let work = Some(start_scan(dirs, &self.scan.ctx));
         self.restore =
-            Some(RestoreState { files: scan_backup_dirs(&dirs), asked: Default::default(), irs: scan_ir_backups(&dirs), tab: 0 });
+            Some(RestoreState { files: Vec::new(), asked: Default::default(), irs: Vec::new(), tab: 0, work, tidy: None, notice: None });
+    }
+
+    /// What will happen when a preset is written into `slot`: what is replaced, what is kept first and where, and
+    /// how long older copies stay (the person's setting). Shown in the confirmation of every preset write.
+    pub(super) fn write_preview(&self, slot: usize, now: &str) -> String {
+        let dir = self.backup_dir();
+        let keep = match self.settings.backup_retention() {
+            crate::device::Retention::Everything => "every copy is kept".to_owned(),
+            crate::device::Retention::PerSlot(n) => format!("the newest {n} of each slot are kept, older ones {}", gone_text()),
+            crate::device::Retention::Days(n) => {
+                format!("copies from the last {n} days are kept (and each slot's newest), older ones {}", gone_text())
+            }
+        };
+        let first = if now.trim().is_empty() {
+            format!("Nothing to back up: {} is empty.", slot_label(slot))
+        } else {
+            format!(
+                "First, \"{now}\" is kept as \"{} {} - before overwrite ….hxpreset\" in {} (if an identical copy is already kept, it is reused).",
+                slot_label(slot),
+                device::sanitize(now),
+                dir.display()
+            )
+        };
+        format!("{first}\nThen {} is overwritten.\nOlder copies: {keep}.", slot_label(slot))
     }
 
     /// Put a kept IR back: the IR window opens with it in the slot it came from (changeable), showing what is there
@@ -227,19 +366,174 @@ impl App {
             }
             _ => String::new(),
         };
+        let preview = self.write_preview(slot, &now);
         self.confirm = Some((
-            format!(
-                "Write back \"{}\"{from} into {into} (now \"{now}\")?\n\nThe slot's current preset is backed up first.{other}",
-                file.name
-            ),
+            format!("Write back \"{}\"{from} into {into} (now \"{now}\")?\n\n{preview}{other}", file.name),
             Cmd::WriteSlot { setlist: self.setlist, index: slot as i64, name: file.name.clone(), doc, backup: self.backup_dir() },
         ));
     }
+}
 
+/// The rule a tidy-up panel has picked.
+fn rule_of(t: &Tidy) -> crate::device::Retention {
+    if t.by_age {
+        crate::device::Retention::Days(t.days.max(1))
+    } else {
+        crate::device::Retention::PerSlot(t.per_slot.max(1))
+    }
+}
+
+/// The overview at the top of the restore window: how much is kept, how old, and a tidy-up that shows what it would
+/// remove before anything is removed.
+#[allow(clippy::too_many_arguments)]
+fn overview_ui(
+    ui: &mut egui::Ui,
+    st: &mut RestoreState,
+    dir: &Path,
+    busy: bool,
+    tidy_open: &mut bool,
+    tidy_go: &mut Option<TidyItems>,
+    dirs: &[PathBuf],
+    several: bool,
+    connected: bool,
+) {
+    let o = overview(&st.files, &st.irs);
+    theme::card(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            if busy && st.files.is_empty() && st.irs.is_empty() {
+                ui.label(RichText::new("Looking at the backup folder...").color(muted()));
+                return;
+            }
+            let span = match (o.oldest, o.newest) {
+                (Some(a), Some(b)) => format!(" · oldest {} · newest {}", when_text(a), when_text(b)),
+                _ => String::new(),
+            };
+            ui.label(
+                RichText::new(format!(
+                    "{} preset{} · {} IR{} · {}{span}",
+                    o.presets,
+                    if o.presets == 1 { "" } else { "s" },
+                    o.irs,
+                    if o.irs == 1 { "" } else { "s" },
+                    size_text(o.bytes)
+                ))
+                .strong(),
+            );
+            if busy {
+                ui.label(RichText::new("Looking...").small().color(accent()));
+            }
+        });
+        let onedrive = dir.to_string_lossy().to_ascii_lowercase().contains("onedrive");
+        if onedrive {
+            ui.label(
+                RichText::new("This folder is in OneDrive: it can be slow to read, and files kept \"online only\" are never tidied up.")
+                    .small()
+                    .color(muted()),
+            );
+        }
+        if let Some(n) = &st.notice {
+            ui.label(RichText::new(n).small().color(accent()));
+        }
+        if let Some(t) = st.tidy.as_mut() {
+            ui.separator();
+            let mut changed = false;
+            ui.horizontal_wrapped(|ui| {
+            ui.label("Keep");
+            if let Some(i) = theme::segmented(ui, &["the newest of each slot", "the last few days"], usize::from(t.by_age)) {
+                t.by_age = i == 1;
+                changed = true;
+            }
+            if t.by_age {
+                changed |= ui.add(egui::DragValue::new(&mut t.days).range(1..=3650).suffix(" days")).changed();
+            } else {
+                let unit = if t.per_slot == 1 { " copy" } else { " copies" };
+                changed |= ui.add(egui::DragValue::new(&mut t.per_slot).range(1..=100).suffix(unit)).changed();
+            }
+            theme::help(
+                ui,
+                "Only the copies ToneStrand made by itself before a write (\"before overwrite\") are ever removed, and each slot's newest always stays. Your own files, presets saved with \"Back up this setlist\" and anything with another name are never touched.",
+            );
+        });
+            if changed {
+                (t.items, t.count, t.bytes) = tidy_items(&st.files, &st.irs, dirs, rule_of(t), several);
+            }
+            let mut close = false;
+            ui.horizontal_wrapped(|ui| {
+                if t.count == 0 {
+                    let why = if several && !connected {
+                        " Connect the pedal, so ToneStrand knows how many setlists it has: copies from the first setlist can't be told apart without that."
+                    } else {
+                        ""
+                    };
+                    ui.label(RichText::new(format!("Nothing to tidy up with this rule.{why}")).color(muted()));
+                } else {
+                    ui.label(format!(
+                        "{} file{} ({}) would {}.",
+                        t.count,
+                        if t.count == 1 { "" } else { "s" },
+                        size_text(t.bytes),
+                        if crate::files::HAS_RECYCLE_BIN { "go to the Recycle Bin" } else { "be deleted for good" }
+                    ));
+                    if ui.add_enabled(!busy, egui::Button::new(format!("Remove {}", t.count))).clicked() {
+                        *tidy_go = Some(std::mem::take(&mut t.items));
+                    }
+                }
+                if ui.button("Close").clicked() {
+                    close = true;
+                }
+            });
+            if close {
+                st.tidy = None;
+            }
+        } else if o.automatic > 0 {
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!busy, egui::Button::new("Tidy up...")).clicked() {
+                    *tidy_open = true;
+                }
+                ui.label(RichText::new(format!("{} are copies made before a write", o.automatic)).small().color(muted()));
+            });
+        }
+    });
+    ui.add_space(6.0);
+}
+
+impl App {
     /// "Restore from a backup": the files in `Pedal backups`, each with a "Write back".
     pub(super) fn restore_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.restore.take() else { return };
+        // Take what the background job found or did.
+        let mut again = false;
+        if let Some(rx) = &st.work {
+            match rx.try_recv() {
+                Ok(Work::Scanned(files, irs)) => {
+                    st.files = files;
+                    st.irs = irs;
+                    st.work = None;
+                }
+                Ok(Work::Tidied(gone, left)) => {
+                    st.notice = Some(if left.is_empty() {
+                        format!(
+                            "Tidied up: {gone} file{} {}.",
+                            if gone == 1 { "" } else { "s" },
+                            gone_text().replace("are ", "").replace("go to", "moved to")
+                        )
+                    } else {
+                        format!("Tidied up: {gone} done, {} left where they were ({}).", left.len(), left[0])
+                    });
+                    st.work = None;
+                    again = true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(150)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => st.work = None,
+            }
+        }
+        let busy = st.work.is_some();
         let mut open = true;
+        let mut tidy_open = false;
+        let mut tidy_go: Option<TidyItems> = None;
+        let several = self.setlists.len() != 1;
+        let current_rule = self.settings.backup_retention();
         let mut pick: Option<(BackupFile, usize)> = None;
         let mut pick_ir: Option<IrBackup> = None;
         let mut rescan = false;
@@ -257,6 +551,7 @@ impl App {
                 if warn {
                     self.storage_card(ui);
                 }
+                overview_ui(ui, &mut st, &dir, busy, &mut tidy_open, &mut tidy_go, &dirs, several, connected);
                 if let Some(t) = theme::segmented(ui, &["Presets", "IRs"], st.tab) {
                     st.tab = t;
                 }
@@ -370,9 +665,35 @@ impl App {
                     }
                 });
             });
-        if rescan {
-            st.files = scan_backup_dirs(&dirs);
-            st.irs = scan_ir_backups(&dirs);
+        if tidy_open && st.tidy.is_none() {
+            let (by_age, per_slot, days) = match current_rule {
+                crate::device::Retention::Days(n) => (true, 10, n),
+                crate::device::Retention::PerSlot(n) => (false, n, 30),
+                crate::device::Retention::Everything => (false, 10, 30),
+            };
+            let mut t = Tidy { by_age, per_slot, days, items: Vec::new(), count: 0, bytes: 0 };
+            (t.items, t.count, t.bytes) = tidy_items(&st.files, &st.irs, &dirs, rule_of(&t), several);
+            st.tidy = Some(t);
+        }
+        if let Some(items) = tidy_go {
+            // The person saw the list and said yes: remove on another thread, then look again.
+            let (tx, rx) = std::sync::mpsc::channel();
+            let wake = self.scan.ctx.clone();
+            std::thread::spawn(move || {
+                let (mut gone, mut left) = (0, Vec::new());
+                for (dir, ir, names) in items {
+                    let (g, l) = crate::device::tidy_remove(&dir, &names, ir);
+                    gone += g;
+                    left.extend(l);
+                }
+                let _ = tx.send(Work::Tidied(gone, left));
+                wake.request_repaint();
+            });
+            st.work = Some(rx);
+            st.tidy = None;
+        }
+        if rescan || again {
+            st.work = Some(start_scan(dirs.clone(), &self.scan.ctx));
         }
         if let Some(f) = pick_ir {
             self.restore_ir_backup(&f);
@@ -512,5 +833,51 @@ mod tests {
         assert_eq!(crate::files::stamp_text(1_763_300_000), "2025-11-16 1333");
         assert_eq!(when_text(1_763_300_000), "16 Nov 2025 13:33 UTC");
         assert_eq!(when_text(951_782_400 + 3600 + 120), "29 Feb 2000 01:02 UTC");
+    }
+
+    fn file(path: &str, when: u64, before_write: bool, size: u64) -> BackupFile {
+        BackupFile { path: PathBuf::from(path), slot: Some(0), name: "Lead".into(), when: Some(when), before_write, setlist: None, size }
+    }
+
+    #[test]
+    fn the_overview_counts_sizes_and_dates() {
+        assert_eq!(overview(&[], &[]), Overview::default());
+        let files =
+            vec![file("/b/01A Lead - before overwrite 200.hxpreset", 200, true, 1000), file("/b/01A Lead.hxpreset", 500, false, 2000)];
+        let irs = vec![IrBackup {
+            path: "/b/IRs/001 Room.wav".into(),
+            slot: Some(0),
+            name: "Room".into(),
+            when: Some(100),
+            before_write: true,
+            size: 5000,
+        }];
+        let o = overview(&files, &irs);
+        assert_eq!((o.presets, o.irs, o.bytes, o.automatic), (2, 1, 8000, 2));
+        assert_eq!((o.oldest, o.newest), (Some(100), Some(500)));
+    }
+
+    #[test]
+    fn sizes_read_plainly() {
+        assert_eq!(size_text(0), "0 KB");
+        assert_eq!(size_text(1500), "2 KB");
+        assert_eq!(size_text(3 << 20), "3.0 MB");
+        assert_eq!(size_text(40 << 20), "40 MB");
+    }
+
+    #[test]
+    fn a_tidy_lists_only_old_automatic_copies_per_folder() {
+        let dir = PathBuf::from("/backups");
+        let f = |secs: u64| file(&format!("/backups/01A Lead - before overwrite {secs}.hxpreset"), secs, true, 100);
+        let mine = file("/backups/01A Mine.hxpreset", 1, false, 100);
+        let files = vec![f(1_700_000_003), f(1_700_000_002), f(1_700_000_001), mine];
+        let (items, count, bytes) = tidy_items(&files, &[], std::slice::from_ref(&dir), crate::device::Retention::PerSlot(1), false);
+        assert_eq!((count, bytes), (2, 200));
+        assert_eq!(items.len(), 1);
+        assert_eq!((&items[0].0, items[0].1), (&dir, false));
+        assert!(!items[0].2.iter().any(|n| n.contains("Mine")));
+        assert!(!items[0].2.iter().any(|n| n.contains("1700000003")), "the newest stays");
+        let (none, ..) = tidy_items(&files, &[], &[dir], crate::device::Retention::Everything, false);
+        assert!(none.is_empty());
     }
 }

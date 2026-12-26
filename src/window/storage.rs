@@ -325,7 +325,7 @@ pub(super) struct ScanState {
     tx: std::sync::mpsc::Sender<ScanDone>,
     rx: Receiver<ScanDone>,
     /// To wake the window when a result is ready.
-    ctx: egui::Context,
+    pub(super) ctx: egui::Context,
     /// The fingerprint of the folder as the last scan saw it, and the checks for changes made by hand (`watch_library`).
     seen: Option<u64>,
     last_check: Instant,
