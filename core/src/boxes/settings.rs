@@ -199,7 +199,7 @@ impl Settings {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             }
             let s = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-            crate::files::write_atomic(&p, s.as_bytes()).map_err(|e| e.to_string())
+            crate::files::write_atomic_private(&p, s.as_bytes()).map_err(|e| e.to_string())
         })();
         if let Err(e) = result {
             if let Ok(mut slot) = SAVE_ERROR.lock() {

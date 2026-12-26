@@ -15,11 +15,31 @@ fn temp_name(name: &str) -> String {
 /// Write `bytes` to `path` through a temporary file next to it, so a crash or a
 /// full disk leaves either the old file or the new one, never a truncated mix.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, bytes, false)
+}
+
+/// `write_atomic` for a file that holds secrets (pairing tokens): on Unix only its owner can read it (mode 0600).
+/// Elsewhere the folder's own permissions apply.
+pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, bytes, true)
+}
+
+fn create_file(path: &Path, private: bool) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        return std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path);
+    }
+    let _ = private;
+    std::fs::File::create(path)
+}
+
+fn write_atomic_with(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
     let tmp = dir.join(temp_name(&name));
     let result = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
+        let mut f = create_file(&tmp, private)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
@@ -519,6 +539,22 @@ fn shell_recycle(path: &Path, full: &Path, extra: u16) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_write_is_readable_by_its_owner_only_and_replaces_the_old_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("tonestrand-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("settings.json");
+        std::fs::write(&f, b"old").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_atomic_private(&f, b"new").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"new");
+        assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// Moves a scratch file to the real Recycle Bin, so it is left out of normal runs:
     /// `cargo test -- --ignored recycles_to_the_bin`.

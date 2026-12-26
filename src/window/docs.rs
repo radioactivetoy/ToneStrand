@@ -11,12 +11,18 @@ impl App {
         }
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset").to_owned();
         let kind = if ext == "hxpreset" {
-            match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)) {
+            match crate::files::read_capped(path, crate::files::MAX_PRESET_FILE)
+                .map_err(|e| e.to_string())
+                .and_then(|b| DevicePreset::parse(&b))
+            {
                 Ok(preset) => DocKind::Device { preset, origin: Origin::File },
                 Err(e) => return self.note(LogLevel::Bad, format!("Could not open {}: {e}", path.display())),
             }
         } else {
-            match std::fs::read_to_string(path).map_err(|e| e.to_string()).and_then(|s| crate::hlx::parse_text(&s)) {
+            match crate::files::read_to_string_capped(path, crate::files::MAX_PRESET_FILE)
+                .map_err(|e| e.to_string())
+                .and_then(|s| crate::hlx::parse_text(&s))
+            {
                 Ok(json) if json.pointer("/data/tone").is_some() => DocKind::Hlx { json },
                 Ok(_) => return self.note(LogLevel::Bad, "That file is not a Helix preset (.hlx)."),
                 Err(e) => return self.note(LogLevel::Bad, format!("Could not open {}: {e}", path.display())),
