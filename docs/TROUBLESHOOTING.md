@@ -61,11 +61,21 @@ The **Gig check** button (connection menu, when a Box is connected) reads what t
 
 The reason a Box restarted needs the release after Box 1.4.2; older firmware tells that it restarted, not why.
 
+### Level meter, Box updates and Bluetooth (next release)
+
+| You see | What to do |
+|---|---|
+| Level meter says the Box cannot do it | It needs Box firmware with audio revision 3, newer than 1.4.2. Update the Box. |
+| "Update the Box" says the Box needs a cable update first | A Box on 1.4.x has no over-Wi-Fi update yet. Flash it once by cable (browser flasher or `espflash`), which also changes how its flash is laid out; after that updates go over Wi-Fi. |
+| The Box refuses an update | It checks the pairing, that the file is genuine and not older than what it runs, and that it fits. Pair again if needed, and disconnect from the pedal first. If a new version does not start, the Box goes back to the old one by itself. |
+| A setlist app no longer sees the Box over Bluetooth | Bluetooth MIDI is off by default in newer firmware, also after an update. Switch it on in Settings > Pedal, in your Box's line. |
+
 ## Listening and the AI assistant
 
 | You see | What to do |
 |---|---|
 | The assistant does not appear in your AI app | Settings > Assistant must be on, ToneStrand must be **open** (the AI app talks to the open window), and the AI app must be restarted after pressing its "Add to ..." button. |
+| Something the assistant did and you want to see again | Settings > Assistant > Assistant log (next release) keeps what it asked and what you answered, between sessions; "Show log file" opens its folder. |
 | A change card never goes away | Cards are declined after 2.5 minutes without an answer; ask again. |
 | Listening says the pedal's audio is missing or has too few channels (USB, Windows) | Install Line 6's **HX Stomp driver**. Without it Windows offers one channel and the test signal is refused. See [ASSISTANT.md](ASSISTANT.md#ears-listening-to-the-pedal). |
 | "the driver did not start" or "another program may be using it" | Close your DAW or other audio program that holds the pedal's driver, and make sure the pedal is connected and on. |
