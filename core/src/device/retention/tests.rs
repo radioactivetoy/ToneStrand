@@ -306,3 +306,40 @@ fn symbolic_links_are_never_followed_or_removed() {
     assert!(std::fs::symlink_metadata(&link).is_ok() && target.is_file());
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_tidy_plan_keeps_each_slots_newest_and_only_touches_our_names() {
+    let f = |slot: &str, secs: u64| format!("{slot} Lead - before overwrite {secs}.hxpreset");
+    let files = vec![
+        f("01A", 1_700_000_001),
+        f("01A", 1_700_000_002),
+        f("01A", 1_700_000_003),
+        f("02A", 1_700_000_001),
+        "01A My own.hxpreset".to_owned(),
+        "notes.txt".to_owned(),
+    ];
+    let plan = tidy_plan(&files, false, NOW, Retention::PerSlot(2), false);
+    assert_eq!(plan, vec![f("01A", 1_700_000_001)]);
+    assert!(tidy_plan(&files, false, NOW, Retention::Everything, false).is_empty());
+    // By age, the newest of every slot stays however old.
+    let by_age = tidy_plan(&files, false, NOW, Retention::Days(30), false);
+    assert_eq!(by_age, vec![f("01A", 1_700_000_001), f("01A", 1_700_000_002)]);
+}
+
+#[test]
+fn a_tidy_removes_what_was_planned_and_leaves_everything_else() {
+    let d = std::env::temp_dir().join(format!("tonestrand-tidy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let old = "01A Lead - before overwrite 1700000001.hxpreset";
+    let mine = "01A My own.hxpreset";
+    std::fs::write(d.join(old), "x").unwrap();
+    std::fs::write(d.join(mine), "x").unwrap();
+    crate::files::write_name_sidecar(&d.join(old), "Lead").unwrap();
+    let (gone, left) = tidy_remove_with(&d, &[old.to_owned(), mine.to_owned(), "../x.hxpreset".to_owned()], false, &remove_file);
+    assert_eq!(gone, 1);
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(!d.join(old).exists() && d.join(mine).exists());
+    assert!(!crate::files::name_sidecar_path(&d.join(old)).exists(), "its kept name goes with it");
+    let _ = std::fs::remove_dir_all(&d);
+}
