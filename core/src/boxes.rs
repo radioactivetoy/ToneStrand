@@ -134,6 +134,59 @@ pub fn set_relay(host: &str, token: &str, on: bool) -> Result<(), String> {
     }
 }
 
+/// What `GET /api/ble` says (firmware newer than 1.4.2): is Bluetooth MIDI switched on, and is it running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BleMidi {
+    /// The firmware has no Bluetooth MIDI switch (an older one, or a build without Bluetooth MIDI).
+    Unsupported,
+    Known {
+        enabled: bool,
+        running: bool,
+    },
+}
+
+/// Reads a `GET /api/ble` or `POST /api/ble` answer. Anything that is not the box's JSON with `supported:true` counts as unsupported:
+/// an older firmware answers that address with its web page or an error.
+pub fn parse_ble_midi(code: u16, v: &serde_json::Value) -> BleMidi {
+    if code != 200 || v.get("ok").and_then(|x| x.as_bool()) != Some(true) || v.get("supported").and_then(|x| x.as_bool()) != Some(true) {
+        return BleMidi::Unsupported;
+    }
+    BleMidi::Known {
+        enabled: v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false),
+        running: v.get("running").and_then(|x| x.as_bool()).unwrap_or(false),
+    }
+}
+
+/// `GET /api/ble`: the Bluetooth MIDI switch of the box.
+pub fn ble_midi_status(host: &str) -> Result<BleMidi, String> {
+    match agent().get(&format!("http://{}/api/ble", url_host(host))).call() {
+        Ok(resp) => {
+            let code = resp.status();
+            // An older firmware serves its web page here: not JSON, so unsupported rather than an error.
+            Ok(parse_ble_midi(code, &resp.into_json().unwrap_or(serde_json::Value::Null)))
+        }
+        Err(ureq::Error::Status(code, resp)) => Ok(parse_ble_midi(code, &resp.into_json().unwrap_or(serde_json::Value::Null))),
+        Err(e) => Err(format!("the box did not answer: {e}")),
+    }
+}
+
+/// `POST /api/ble {"on": ...}` with the token. The box restarts a moment after it answers.
+pub fn set_ble_midi(host: &str, token: &str, on: bool) -> Result<(), String> {
+    let r = agent()
+        .post(&format!("http://{}/api/ble", url_host(host)))
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Content-Type", "application/json")
+        .send_string(&format!("{{\"on\":{on}}}"));
+    let (code, v) = read_json(r)?;
+    match code {
+        200 => Ok(()),
+        401 => Err("the box did not accept this computer's pairing; pair again".into()),
+        409 => Err("something is using the pedal through the box; disconnect first".into()),
+        404 | 501 => Err("this box's firmware has no Bluetooth MIDI switch".into()),
+        _ => Err(format!("the box said {code}: {}", v.get("error").and_then(|e| e.as_str()).unwrap_or("?"))),
+    }
+}
+
 /// `POST /api/pair`: open the 30 s window. Returns the nonce.
 pub fn pair_start(host: &str) -> Result<String, String> {
     let r = agent().post(&format!("http://{}/api/pair", url_host(host))).send_string("");
@@ -229,6 +282,27 @@ fn lookup_pass(tx: &Sender<BoxInfo>) -> bool {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod ble_tests {
+    use super::{parse_ble_midi, BleMidi};
+    use serde_json::json;
+
+    #[test]
+    fn reads_the_switch() {
+        let on = json!({"ok":true,"supported":true,"enabled":true,"running":true,"restarting":false});
+        assert_eq!(parse_ble_midi(200, &on), BleMidi::Known { enabled: true, running: true });
+        let off = json!({"ok":true,"supported":true,"enabled":false,"running":false});
+        assert_eq!(parse_ble_midi(200, &off), BleMidi::Known { enabled: false, running: false });
+    }
+
+    #[test]
+    fn old_firmware_and_builds_without_it_are_unsupported() {
+        assert_eq!(parse_ble_midi(200, &serde_json::Value::Null), BleMidi::Unsupported);
+        assert_eq!(parse_ble_midi(404, &json!({})), BleMidi::Unsupported);
+        assert_eq!(parse_ble_midi(200, &json!({"ok":true,"supported":false,"enabled":false})), BleMidi::Unsupported);
+    }
 }
 
 #[cfg(test)]
