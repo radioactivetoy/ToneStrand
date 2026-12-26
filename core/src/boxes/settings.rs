@@ -85,6 +85,8 @@ pub struct Settings {
     /// Addresses the person agreed a paired box may move to, per box id. A paired box seen at any other
     /// address is not followed (and sent nothing) until they agree.
     pub trusted_hosts: BTreeMap<String, Vec<String>>,
+    /// What the last Gig check saw of each box (keyed like `tokens`), to tell whether it restarted since.
+    pub gig_seen: BTreeMap<String, crate::gigcheck::Seen>,
     /// The publishable TONE3000 client ID to use instead of the one ToneStrand ships with (empty: the shipped one).
     pub tone3000_client_id: String,
     /// The AI assistant (MCP) feature: off until the person turns it on.
@@ -134,6 +136,7 @@ impl Default for Settings {
             record_pedal_messages: false,
             editor_layout: 0,
             trusted_hosts: BTreeMap::new(),
+            gig_seen: BTreeMap::new(),
             tone3000_client_id: String::new(),
             llm: Default::default(),
         }

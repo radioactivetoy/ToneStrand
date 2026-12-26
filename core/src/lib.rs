@@ -11,6 +11,7 @@ pub mod ears;
 mod fakepedal;
 pub mod files;
 pub mod focus;
+pub mod gigcheck;
 pub mod hlx;
 pub mod hxtra;
 pub mod irs;

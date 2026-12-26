@@ -56,6 +56,11 @@ impl App {
                     }
                     None => {}
                 }
+                if let Some(crate::device::Target::Box { host, token, label }) = self.last_target.clone() {
+                    if ui.button("Gig check").on_hover_text("Is the Box ready to play through: pedal, Wi-Fi, memory, restarts").clicked() {
+                        self.open_gig_check(label, host, token);
+                    }
+                }
                 ui.horizontal(|ui| {
                     if ui.button("Disconnect").clicked() {
                         self.disconnect();
@@ -236,6 +241,15 @@ impl App {
                     .clicked()
                 {
                     self.start_pairing(b);
+                }
+                if let Some(tok) = self.settings.token_for(b) {
+                    if ui
+                        .small_button("Gig check")
+                        .on_hover_text("Is the Box ready to play through: pedal, Wi-Fi, memory, restarts")
+                        .clicked()
+                    {
+                        self.open_gig_check(b.name.clone(), b.host.clone(), tok);
+                    }
                 }
                 if self.settings.saved.iter().any(|s| s.host == b.host) && ui.small_button("Forget").clicked() {
                     self.settings.saved.retain(|s| s.host != b.host);

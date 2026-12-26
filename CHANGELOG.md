@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Gig check.** In the connection menu (the pedal button in the top bar), a paired ToneStrand Box now has a "Gig check" button. It asks the Box whether it is ready to play through: the pedal answers, the Wi-Fi signal and drops, the Box's memory, and whether it restarted by itself since the last check (with a Box that has the new health report, also why). It works with every Box that can record (1.4.0 and newer), but only a newer one tells why it restarted. The pedal test is the same short handshake the Box does after every session and leaves no session open. Not tried on a Box yet.
+
 ## 1.2.1 - 2026-12-26
 
 Fixes and a tidier library, from the overnight reviews of the app, the documentation and the look and feel. Nothing here needs a new Box firmware.

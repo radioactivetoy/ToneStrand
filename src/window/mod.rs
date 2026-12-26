@@ -32,6 +32,7 @@ mod dock;
 mod docs;
 mod drop;
 mod echo;
+mod gig_window;
 mod helpers;
 mod init;
 mod irs;
