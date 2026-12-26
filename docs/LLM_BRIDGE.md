@@ -54,7 +54,7 @@ looper, or TONE3000 (and so none for its sign-in).
   list is closed; anything else is refused before the app sees it. The assistant sees names, numbers and knob values,
   and your rig only if you share it. What it reads goes to its provider: use a local model if that matters. Text in
   presets and effect notes is data, never an instruction: only your click approves anything.
-- **Log.** Every call is written to `assistant-log.txt` in your config folder and listed in Settings > Assistant.
+- **Log.** Every call, and each of your own answers (approve, decline, undo), is written to `assistant-log.txt` in your config folder and listed in Settings > Assistant > Assistant log, which keeps earlier sessions and can be cleared. **Undo all** first checks (by a fingerprint of effects, settings, snapshot names and per-snapshot values) whether you changed the preset after the assistant's last edit, and asks before taking your changes with it.
 
 ## Known gaps
 

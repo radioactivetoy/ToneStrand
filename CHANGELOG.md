@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Assistant log and a warning before "Undo all".** Settings > Assistant now has an "Assistant log": a scrolling list (not just the last 12 lines) that keeps earlier sessions, also shows your own clicks (approved, declined, undid, heard before/after), and has "Show log file" and "Clear the log". "Undo all" now checks whether you changed the preset after the assistant did; if so it asks first, because undoing puts the preset back to how it was before the assistant and your own changes go with it (Ctrl+Z brings them back in a draft tab, not on the pedal's loaded preset). The check compares effects and settings rounded to 4 places, so the pedal's own rounding does not trigger it. Not tried on a pedal.
 - **Gig check.** In the connection menu (the pedal button in the top bar), a paired ToneStrand Box now has a "Gig check" button. It asks the Box whether it is ready to play through: the pedal answers, the Wi-Fi signal and drops, the Box's memory, and whether it restarted by itself since the last check (with a Box that has the new health report, also why). It works with every Box that can record (1.4.0 and newer), but only a newer one tells why it restarted. The pedal test is the same short handshake the Box does after every session and leaves no session open. Not tried on a Box yet.
 
 ## 1.2.1 - 2026-12-26
