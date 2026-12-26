@@ -58,6 +58,22 @@ impl App {
             changed |= access_bool_row(ui, "Read my saved presets", &mut l.read_saved, "So you can ask for \"a lead like my Pneuma one\". It sees the effects, settings and snapshots of presets saved in your library and backups. It cannot change or delete them, and file locations are not shared.");
             changed |= access_bool_row(ui, "Remember my taste", &mut l.remember_taste, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
             changed |= access_bool_row(ui, "Look for NAM captures on TONE3000 (my pedal runs them)", &mut l.captures, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
+            let mut slot = l.slot_write;
+            if access_row(
+                ui,
+                "Write presets into pedal slots",
+                &[Access::Off, Access::Ask, Access::Allowed],
+                &mut slot,
+                "Off: the assistant can only suggest where a preset should go. Ask each time: it shows which slot, what it holds now and what replaces it, and waits for your click. Allowed: it writes without asking each time. Either way the slot is backed up first (Pedal backups in your library) and the preset is checked against your unit.",
+            ) {
+                if slot == Access::Allowed {
+                    // The change is made only when the player confirms.
+                    self.llm.slot.confirm_allowed = true;
+                } else {
+                    l.slot_write = slot;
+                    changed = true;
+                }
+            }
             let mut listen = if l.listen { Access::Ask } else { Access::Off };
             if access_row(
                 ui,
@@ -70,7 +86,11 @@ impl App {
                 changed = true;
             }
             ui.add_space(4.0);
-            ui.label(RichText::new("Saving to a pedal slot, and loud changes, always ask you.").small().color(muted()));
+            ui.label(
+                RichText::new("Every write to a slot backs the slot up first. Raising a level past its cap always asks you.")
+                    .small()
+                    .color(muted()),
+            );
         });
         ui.add_space(10.0);
         theme::card(ui, |ui| {
@@ -263,6 +283,34 @@ impl App {
                 }
             });
         });
+        if self.llm.slot.confirm_allowed {
+            let mut choice = None;
+            egui::Window::new("Let the assistant write to slots without asking?")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ui.ctx(), |ui| {
+                    ui.set_max_width(480.0);
+                    ui.label("With Allowed, the assistant can replace presets in your pedal's slots without showing you first. Each slot is backed up before it is replaced, and you can restore it from Pedal backups, but you will only see what happened afterwards in the assistant log.");
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "Allow without asking").clicked() {
+                            choice = Some(Access::Allowed);
+                        }
+                        if ui.button("Ask each time instead").clicked() {
+                            choice = Some(Access::Ask);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            choice = Some(self.settings.llm.slot_write);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.llm.slot.confirm_allowed = false;
+                changed |= c != self.settings.llm.slot_write;
+                self.settings.llm.slot_write = c;
+            }
+        }
         if changed {
             self.settings.save();
         }

@@ -128,6 +128,7 @@ const VIA_BOX: &str = "cannot listen now: the pedal is connected through a ToneS
 #[derive(Default)]
 pub(super) struct Llm {
     pub(super) preset: super::llm_preset::PresetState,
+    pub(super) slot: super::llm_slot::SlotState,
     snap_ask: Option<SnapAsk>,
     snap_wait: Option<SnapWait>,
     /// The person allowed the assistant to switch snapshots for this session.
@@ -273,6 +274,7 @@ impl App {
         }
         self.llm_snapshot_confirm(now);
         self.llm_preset_poll(now);
+        self.llm_slot_poll(now);
         self.llm_sweep_poll();
         self.llm_restore_poll();
         self.llm_listen_poll();
@@ -297,6 +299,7 @@ impl App {
         }
         self.llm.snap_forget();
         self.llm.preset.forget_pedal();
+        self.llm_slot_stop("the pedal was disconnected.");
     }
 
     /// Switch the assistant off now: pending asks are declined, the listener closes. Applied changes stay (and can be undone).
@@ -324,6 +327,7 @@ impl App {
         self.llm.snap_wait = None;
         self.llm.snap_ok = false;
         self.llm_preset_stop();
+        self.llm_slot_stop("declined: the player switched the assistant off.");
         self.llm.server = None;
         self.llm.live_ok = false;
         self.llm.error = None;
@@ -367,7 +371,7 @@ impl App {
     }
 
     /// Something the player did, for the log.
-    fn llm_event(&mut self, text: &str) {
+    pub(super) fn llm_event(&mut self, text: &str) {
         self.llm.audit.get_or_insert_with(|| Audit::new(audit_path())).event(text);
     }
 
@@ -398,6 +402,7 @@ impl App {
                 }
                 Err(e) => Reply::err(e),
             }),
+            Call::SaveToSlot { slot, from, name } => self.llm_save_to_slot(slot, from.as_deref(), name.as_deref(), &reply),
             Call::SelectPreset { target } => self.llm_select_preset(target.clone(), &reply),
             Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
             Call::Listen { test_signal, seconds, level_dbfs } => self.llm_listen_ask(*test_signal, *seconds, *level_dbfs, &reply),
@@ -1307,6 +1312,7 @@ impl App {
             return;
         }
         self.llm_preset_card(ctx);
+        self.llm_slot_card(ctx);
         if let Some(a) = &self.llm.snap_ask {
             let mut choice = None;
             let what = match a.target {
@@ -1562,6 +1568,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tonestrand_core::llmbridge::settings::Access;
 
     fn app() -> App {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2277,5 +2284,83 @@ mod tests {
     fn the_tone_guide_needs_no_pedal() {
         let mut a = app();
         assert!(ask(&mut a, Call::GetToneGuide { topic: Some("muddy".into()) }).text.contains("Muddy"));
+    }
+
+    fn live_app_for_slot_tests() -> (App, std::sync::mpsc::Receiver<Cmd>) {
+        let mut a = app_with_preset();
+        let (link, cmds) = Link::for_tests();
+        a.link = Some(link);
+        if let DocKind::Device { origin, .. } = &mut a.docs[0].kind {
+            *origin = Origin::Live { setlist: 0, index: 0 };
+        }
+        a.current = Some((0, 0, "One".into()));
+        a.presets = vec!["One".into(), "Old lead".into(), "".into()];
+        cmds.try_iter().for_each(drop);
+        (a, cmds)
+    }
+
+    fn save(a: &mut App, slot: &str) -> (Option<Reply>, std::sync::mpsc::Receiver<Reply>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let now = a.llm_save_to_slot(slot, None, Some("New lead"), &tx);
+        (now, rx)
+    }
+
+    #[test]
+    fn writing_to_a_slot_is_off_by_default_and_writes_nothing() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let r = ask(&mut a, Call::SaveToSlot { slot: "01B".into(), from: None, name: None });
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert!(cmds.try_recv().is_err(), "no command was sent");
+    }
+
+    #[test]
+    fn with_ask_the_slot_write_waits_for_the_click_and_makes_a_backup() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_write = Access::Ask;
+        let (now, rx) = save(&mut a, "01B");
+        assert!(now.is_none() && a.llm.slot.ask.is_some());
+        assert!(cmds.try_recv().is_err(), "nothing is sent before the click");
+        a.llm_slot_decide(false);
+        assert!(rx.try_recv().unwrap().is_error);
+        assert!(cmds.try_recv().is_err());
+        let (now, rx) = save(&mut a, "01B");
+        assert!(now.is_none());
+        a.llm_slot_decide(true);
+        match cmds.try_recv().unwrap() {
+            Cmd::WriteSlot { index, name, backup, .. } => {
+                assert_eq!((index, name.as_str()), (1, "New lead"));
+                assert!(backup.ends_with("Pedal backups"), "{backup:?}");
+            }
+            _ => panic!("expected a WriteSlot"),
+        }
+        // The pedal's list shows it: the assistant is told.
+        a.presets[1] = "New lead".into();
+        a.llm_slot_poll(Instant::now());
+        let r = rx.try_recv().unwrap();
+        assert!(!r.is_error && r.text.contains("Old lead"), "{r:?}");
+    }
+
+    #[test]
+    fn with_allowed_the_slot_write_goes_out_at_once_and_a_bad_slot_never_does() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_write = Access::Allowed;
+        let (now, _rx) = save(&mut a, "99Z");
+        assert!(now.unwrap().is_error);
+        assert!(cmds.try_recv().is_err());
+        let (now, _rx) = save(&mut a, "01C");
+        assert!(now.is_none());
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::WriteSlot { index: 2, .. }));
+        let (now, _rx2) = save(&mut a, "01B");
+        assert!(now.unwrap().text.contains("in progress"), "one write at a time");
+    }
+
+    #[test]
+    fn switching_the_assistant_off_declines_a_waiting_slot_write() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_write = Access::Ask;
+        let (_, rx) = save(&mut a, "01B");
+        a.llm_stop();
+        assert!(rx.try_recv().unwrap().is_error);
+        assert!(cmds.try_recv().is_err());
     }
 }

@@ -34,13 +34,13 @@ The AI does its own research on the web (gear, songs, articles, forums). ToneStr
 | `add_block`, `replace_block`, `remove_block`, `set_param`, `set_bypass` | Shortcuts for a one-step edit. |
 | `create_draft` | A whole new preset in a new tab (footswitches, snapshot names, per-snapshot settings). |
 
-There is no tool for raw pedal access, files, saving to a slot (yet: see "Access levels" in Settings > Assistant), deleting presets, IR or NAM blocks, sends and returns, the
+There is no tool for raw pedal access, files, deleting presets, IR or NAM blocks, sends and returns, the
 looper, or TONE3000 (and so none for its sign-in).
 
 ## Safety
 
 - **Your presets.** In drafts mode the first edit copies the open preset to a new tab; your own preset is never changed.
-  Live edits go to the edit buffer only. Live editing alone never saves to a slot; you do that in the app (a separate ability for the assistant is planned, off by default), which makes the
+  Live edits go to the edit buffer only. Live editing alone never saves to a slot. Writing to a slot is a separate ability (`save_to_slot`, below), off until you allow it, which makes the
   usual backup first.
 - **Your ears and gear.** Lowering is free. Raising a level-like knob (level, master, volume, gain, drive, mix, feedback,
   output, boost) past 80% of its range, or by more than 30% of its range at once, needs your click, **even with "Ask me
@@ -170,3 +170,12 @@ The preset list already loads a preset with a known command (`Cmd::Select`, the 
 - **Changing:** `set_input` (or an `input` step in `edit_preset`) sets the source by name and the gate. The source uses the same command as the editor's Source dropdown (`Cmd::SetRoute`, checked on the HX Stomp on 2026-12-24); the gate uses the same `Cmd::SetParam` as the Input panel's gate knobs (not separately checked on a pedal). It follows the usual approval, is one undo step, works in a draft too (no pedal command) and never saves. The answer says when the guitar will be silent (USB 5/6, None, a return...) and the assistant is told to put the source back if it changed it only for a measurement.
 - **The test signal does not need it:** on the HX Stomp `listen_to_pedal how=test_signal` switches the Input block to USB 5/6 itself and puts it back; the tool texts and instructions say so.
 - **Slot names:** `select_preset` takes the slot as the unit shows it ("01A"; banks A to C on the HX Stomp, 42 banks and 126 presets; A to D, 32 banks and 128 presets, on every other unit, as the Line 6 user guides of the Stomp XL and HX Effects say), the preset's name, or the list position. The list, the approval card and every answer show the slot name with the preset's name. A slot the unit does not have is refused; a name that matches several presets, or only part of one, is not picked: the matching slots go back so the player chooses. The list is the setlist on show.
+
+## Writing to a slot (`save_to_slot`)
+
+Settings > Assistant > "Write presets into pedal slots": **Off** (default: the tool is refused and the assistant tells you what it would have saved where), **Ask each time** (a card shows the slot, what it holds now and what replaces it) or **Allowed** (writes at once; picking it asks you to confirm, because you then see it only in the assistant log).
+
+- `slot` is a slot name as the unit shows it ("03B"); `from` is a draft's name, or left out for the preset loaded on the pedal as it is now; `name` renames it in the slot (16 plain characters).
+- It uses the same command as "Send to pedal" in the editor (`Cmd::WriteSlot`): the slot is backed up first (Pedal backups in the library), the document is checked against the unit's layout, and the write is read back. A preset made for another unit is refused.
+- The answer says what the pedal's list shows afterwards; it says so when it could not confirm. Only one write runs at a time, and a card left unanswered for 150 s declines.
+- Not tried on a pedal yet.
