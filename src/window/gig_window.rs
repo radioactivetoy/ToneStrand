@@ -104,8 +104,9 @@ impl App {
                         theme::pill(ui, text, color);
                         ui.add_space(6.0);
                         theme::card(ui, |ui| {
-                            for l in &r.lines {
-                                ui.horizontal_wrapped(|ui| {
+                            // Three columns, so the marks are one width and a long text wraps under itself, not under the mark.
+                            egui::Grid::new("gig-lines").num_columns(3).spacing([8.0, 6.0]).show(ui, |ui| {
+                                for l in &r.lines {
                                     let (mark, col) = match l.level {
                                         Level::Good => ("✔", good()),
                                         Level::Note => ("•", muted()),
@@ -113,11 +114,15 @@ impl App {
                                         Level::Warn => ("!", orange()),
                                         Level::Bad => ("✖", bad()),
                                     };
-                                    ui.label(RichText::new(mark).strong().color(col));
+                                    ui.vertical_centered(|ui| {
+                                        ui.set_width(16.0);
+                                        ui.label(RichText::new(mark).strong().color(col));
+                                    });
                                     ui.label(RichText::new(l.what).strong());
-                                    ui.label(RichText::new(&l.says).color(if l.level >= Level::Warn { col } else { muted() }));
-                                });
-                            }
+                                    ui.add(egui::Label::new(RichText::new(&l.says).color(if l.level >= Level::Warn { col } else { muted() })).wrap());
+                                    ui.end_row();
+                                }
+                            });
                         });
                     }
                     (None, false) => {}
