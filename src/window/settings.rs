@@ -511,7 +511,7 @@ impl App {
                                 ui,
                                 "Lets a setlist app (OnSong and others) change presets on the pedal over Bluetooth. Off unless you switch it on. \
                                  The Box restarts when you change it, so ToneStrand must not be connected to it. While it is on, anyone within \
-                                 Bluetooth range can pair with the Box.",
+                                 Bluetooth range can pair with the Box, and the Box's Wi-Fi gets slower (in one test, replies took about 48 ms instead of 7 ms).",
                             );
                         }
                         Some(Ok(boxes::BleMidi::Unsupported)) => {
