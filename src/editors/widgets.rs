@@ -82,6 +82,14 @@ fn ring_at(from: Vec2, size: f32) -> Option<f64> {
     }
 }
 
+/// egui doesn't give a widget the focus when it is clicked, so do it here: the wheel works only on the control that
+/// has the focus, and a click or the start of a drag is what arms it. A click anywhere else takes the focus away.
+pub(super) fn arm_wheel(resp: &egui::Response) {
+    if resp.clicked() || resp.drag_started() {
+        resp.request_focus();
+    }
+}
+
 /// A round knob: drag up/down or left/right (hold Shift for fine movement), click it and scroll
 /// over it, click its ring with the mouse to go there, or double-click to return to the default. The wheel and the arrows move the
 /// value shown by one step (`meta` says how it is shown); on a long range, turning or
@@ -99,6 +107,7 @@ pub(super) fn knob(
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click_and_drag());
     let span = (hi - lo).max(1e-9);
     *value = value.clamp(lo, hi);
+    arm_wheel(&resp);
     let before = *value;
     let mut commit = false;
     if resp.dragged() {
@@ -341,6 +350,7 @@ fn capture_picker(ui: &mut egui::Ui, cur: i64, nam: bool) -> Option<i64> {
         (false, true) => "The NAM capture this block plays (a User IR slot on the pedal)",
         (false, false) => "The IR this block plays (a User IR slot on the pedal)",
     });
+    arm_wheel(&r);
     if r.hovered() && r.has_focus() {
         let scroll = ui.input(|i| i.raw_scroll_delta.y);
         if scroll != 0.0 {
@@ -481,6 +491,7 @@ fn value_widget(ui: &mut egui::Ui, meta: Option<&Param>, v: &Value) -> (Option<V
                         }
                     })
                     .response;
+                arm_wheel(&r);
                 if r.hovered() && r.has_focus() {
                     let scroll = ui.input(|i| i.raw_scroll_delta.y);
                     if scroll != 0.0 {
@@ -630,5 +641,66 @@ mod step_tests {
     fn a_drag_lands_on_a_round_value() {
         assert!((snapped(0.6604, 0.001) - 0.660).abs() < 1e-9);
         assert_eq!(snapped(0.5, 0.0), 0.5);
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::knob;
+    use eframe::egui;
+
+    /// One frame with `events`; returns the knob's value afterwards.
+    fn frame(ctx: &egui::Context, value: &mut f64, t: f64, events: Vec<egui::Event>) {
+        let raw = egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 300.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                knob(ui, "t", value, 0.0, 10.0, None, None);
+            });
+        });
+    }
+
+    fn wheel() -> egui::Event {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), modifiers: egui::Modifiers::NONE }
+    }
+
+    #[test]
+    fn the_wheel_waits_for_a_click_on_the_knob() {
+        let ctx = egui::Context::default();
+        let mut v = 5.0;
+        // Lay out once to find the knob (the first panel's top left corner, 54 points square).
+        frame(&ctx, &mut v, 0.0, vec![]);
+        let at = egui::pos2(8.0 + 27.0, 8.0 + 27.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&ctx, &mut v, 0.1, vec![egui::Event::PointerMoved(at)]);
+        frame(&ctx, &mut v, 0.2, vec![wheel()]);
+        assert_eq!(v, 5.0, "scrolling over a knob that was not clicked changes nothing");
+        // Click the middle of the cap (not the ring), so the click itself moves nothing.
+        frame(&ctx, &mut v, 0.3, vec![button(true)]);
+        frame(&ctx, &mut v, 0.4, vec![button(false)]);
+        assert_eq!(v, 5.0, "a click on the cap moves nothing");
+        frame(&ctx, &mut v, 1.5, vec![wheel()]);
+        assert_ne!(v, 5.0, "after the click the wheel turns it");
+        // A click somewhere else disarms it.
+        let away = egui::pos2(250.0, 250.0);
+        let mut v2 = v;
+        for (t, pressed) in [(2.0, true), (2.1, false)] {
+            let e =
+                egui::Event::PointerButton { pos: away, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            frame(&ctx, &mut v2, t, vec![egui::Event::PointerMoved(away), e]);
+        }
+        frame(&ctx, &mut v2, 3.0, vec![egui::Event::PointerMoved(at)]);
+        let before = v2;
+        frame(&ctx, &mut v2, 3.5, vec![wheel()]);
+        assert_eq!(v2, before, "a click elsewhere takes the wheel away again");
     }
 }
