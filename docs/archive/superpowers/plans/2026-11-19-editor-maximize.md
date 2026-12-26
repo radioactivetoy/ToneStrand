@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, egui/eframe 0.31, serde.
 
-**Spec:** docs/superpowers/specs/2026-11-19-editor-maximize-design.md
+**Spec:** docs/archive/superpowers/specs/2026-11-19-editor-maximize-design.md
 
 ## Global Constraints
 
