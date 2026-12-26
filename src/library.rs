@@ -49,6 +49,50 @@ pub struct Library {
     pub notice: Option<String>,
     /// A scan is running in the background (the entries shown are from the one before). Set by the window.
     pub scanning: bool,
+    /// What earlier scans read from preset files that have not changed since.
+    pub cache: PresetCache,
+    /// An import is copying files in the background. Set by the window.
+    pub importing: bool,
+}
+
+/// What a scan reads from a preset file, kept by path with the size and date it had, so a file that has not changed
+/// is not parsed again (opening the Library, a tag change or an import rescans everything; a big library or a
+/// OneDrive folder made that slow). Shared between scans on any thread. Clear it when what the cards show changes
+/// apart from the files (a different effects list).
+#[derive(Clone, Default)]
+pub struct PresetCache(std::sync::Arc<std::sync::Mutex<std::collections::HashMap<PathBuf, Cached>>>);
+
+/// A file's size and date when it was read, and what was read.
+type Cached = (u64, Option<SystemTime>, Scanned);
+
+impl PresetCache {
+    pub fn clear(&self) {
+        if let Ok(mut m) = self.0.lock() {
+            m.clear();
+        }
+    }
+
+    fn get(&self, path: &Path, size: u64, modified: Option<SystemTime>) -> Option<Scanned> {
+        // A file with no date can't be told from a changed one: always read it.
+        modified?;
+        let m = self.0.lock().ok()?;
+        m.get(path).filter(|(s, t, _)| *s == size && *t == modified).map(|(_, _, v)| v.clone())
+    }
+
+    /// Keep what was read, and forget files that are gone (`seen`: every preset path this scan visited).
+    fn put_all(&self, found: Vec<(PathBuf, u64, Option<SystemTime>, Scanned)>, seen: &std::collections::HashSet<PathBuf>) {
+        if let Ok(mut m) = self.0.lock() {
+            m.retain(|p, _| seen.contains(p));
+            for (p, s, t, v) in found {
+                m.insert(p, (s, t, v));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.lock().map(|m| m.len()).unwrap_or(0)
+    }
 }
 
 pub enum Action {
@@ -73,8 +117,8 @@ pub struct ScanResult {
 }
 
 /// Read every preset under `root` (not the folders in `skip`). Touches no window state, so it can run on any thread.
-pub fn scan_folder(root: &Path, skip: &[PathBuf], cat: Option<&Catalog>) -> ScanResult {
-    let mut lib = Library { root: root.to_owned(), skip: skip.to_vec(), ..Default::default() };
+pub fn scan_folder(root: &Path, skip: &[PathBuf], cat: Option<&Catalog>, cache: &PresetCache) -> ScanResult {
+    let mut lib = Library { root: root.to_owned(), skip: skip.to_vec(), cache: cache.clone(), ..Default::default() };
     lib.scan_entries(cat);
     ScanResult { entries: lib.entries, setlists: lib.setlists, notice: lib.notice }
 }
@@ -274,7 +318,10 @@ impl Library {
             Default::default()
         });
         let setlists = crate::folders::scan(&self.root, &self.skip, 4);
-        let visit = |dir: &Path, setlist: &str, entries: &mut Vec<Entry>| {
+        let mut fresh: Vec<(PathBuf, u64, Option<SystemTime>, Scanned)> = Vec::new();
+        let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        let cache = self.cache.clone();
+        let mut visit = |dir: &Path, setlist: &str, entries: &mut Vec<Entry>| {
             let Ok(rd) = std::fs::read_dir(dir) else { return };
             for e in rd.flatten() {
                 let p = e.path();
@@ -282,7 +329,18 @@ impl Library {
                     continue;
                 }
                 let pedal_file = p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("hxpreset"));
-                let (name, blocks, snapshots, hxtra) = blocks_of(&p, pedal_file, cat);
+                let meta = e.metadata().ok();
+                let (size, modified) = (meta.as_ref().map_or(0, |m| m.len()), meta.as_ref().and_then(|m| m.modified().ok()));
+                seen.insert(p.clone());
+                let read = match cache.get(&p, size, modified) {
+                    Some(hit) => hit,
+                    None => {
+                        let r = blocks_of(&p, pedal_file, cat);
+                        fresh.push((p.clone(), size, modified, r.clone()));
+                        r
+                    }
+                };
+                let (name, blocks, snapshots, hxtra) = read;
                 let tags = tag_map.get(&tag_key(&p)).cloned().unwrap_or_default();
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset").to_owned();
                 // A pedal preset has no name inside: the one kept next to it is exact, the file name is not.
@@ -295,7 +353,7 @@ impl Library {
                     snapshots,
                     tags,
                     hxtra,
-                    modified: e.metadata().ok().and_then(|m| m.modified().ok()),
+                    modified,
                     path: p,
                 });
             }
@@ -304,6 +362,7 @@ impl Library {
         for f in &setlists {
             visit(&self.root.join(f), f, &mut entries);
         }
+        cache.put_all(fresh, &seen);
         entries.sort_by_key(|e| e.name.to_lowercase());
         self.entries = entries;
         self.setlists = setlists;
@@ -350,6 +409,15 @@ impl Library {
             if self.scanning {
                 ui.label(RichText::new("Scanning...").small().color(accent()));
             }
+<<<<<<< HEAD
+=======
+            if self.importing {
+                ui.label(RichText::new("Importing...").small().color(accent()));
+            }
+            if !can_send {
+                ui.label(RichText::new("· To send presets to the pedal, connect and pick a slot in the pedal list").small().color(muted()));
+            }
+>>>>>>> origin/main
         });
         ui.add_space(8.0);
         // Wraps onto a second line in a narrow window instead of pushing controls out of sight.
@@ -738,6 +806,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_rescan_reads_only_the_files_that_changed() {
+        let dir = std::env::temp_dir().join(format!("tonestrand-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let named = |n: &str| format!(r#"{{"version":6,"data":{{"meta":{{"name":"{n}"}},"device":0,"tone":{{}}}}}}"#);
+        std::fs::write(dir.join("a.hlx"), named("Alpha")).unwrap();
+        std::fs::write(dir.join("b.hlx"), named("Beta")).unwrap();
+        let cache = PresetCache::default();
+        let first = scan_folder(&dir, &[], None, &cache);
+        assert_eq!(first.entries.len(), 2);
+        assert_eq!(cache.len(), 2);
+        // Same files: the answer is the same, from the cache.
+        let again = scan_folder(&dir, &[], None, &cache);
+        assert_eq!(again.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>(), ["Alpha", "Beta"]);
+        // A changed file (new size) is read again; a deleted one is forgotten.
+        std::fs::write(dir.join("a.hlx"), named("Alpha Two")).unwrap();
+        std::fs::remove_file(dir.join("b.hlx")).unwrap();
+        let after = scan_folder(&dir, &[], None, &cache);
+        assert_eq!(after.entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>(), ["Alpha Two"]);
+        assert_eq!(cache.len(), 1);
+        cache.clear();
+        assert_eq!(cache.len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     const HLX: &str = r#"{"version":6,"data":{"meta":{"name":"Beta"},"device":0,"tone":{}}}"#;
 
     #[test]
@@ -779,9 +873,9 @@ mod tests {
         std::fs::write(dir.join("a.hlx"), HLX).unwrap();
         std::fs::write(backups.join("Full backup 2026-12-26 1000").join("b.hlx"), HLX).unwrap();
         std::fs::write(backups.join("c.hlx"), HLX).unwrap();
-        let all = scan_folder(&dir, &[], None);
+        let all = scan_folder(&dir, &[], None, &PresetCache::default());
         assert_eq!(all.entries.len(), 3);
-        let found = scan_folder(&dir, std::slice::from_ref(&backups), None);
+        let found = scan_folder(&dir, std::slice::from_ref(&backups), None, &PresetCache::default());
         assert_eq!(found.entries.len(), 1);
         assert!(found.setlists.is_empty(), "the backup folders are not folders of the library either");
         let _ = std::fs::remove_dir_all(&dir);

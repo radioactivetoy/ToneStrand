@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust (egui/eframe 0.31, jni 0.21), Java (Android SDK 35, GameActivity 4.4.0), Gradle 8.9 / AGP 8.7.3.
 
-**Spec:** docs/superpowers/specs/2026-11-19-android-files-and-backups-design.md
+**Spec:** docs/archive/superpowers/specs/2026-11-19-android-files-and-backups-design.md
 
 ## Global Constraints
 
