@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed
+
+- Library cards are all one height (the folder line is always reserved, effect names stay on one line) and grow to fill the row. Each card shows when its file was last changed.
+- On the Library page the Grid and List switch looks like the Sort switch, and the toolbar wraps in a narrow window instead of running out of space.
+
 ### Fixed
 
 - The library page notices presets and folders added, deleted or renamed by hand in the library folder (checked every two seconds while the page is open) and reads the folder again; before, it needed a restart or another action in the app.
