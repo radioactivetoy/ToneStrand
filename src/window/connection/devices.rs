@@ -65,7 +65,10 @@ impl App {
                         .on_hover_text("Watch the pedal's level while you play (the Box measures it over USB; nothing is recorded)")
                         .clicked()
                     {
-                        self.open_meter(label, host, token);
+                        self.open_meter(label.clone(), host.clone(), token.clone());
+                    }
+                    if ui.button("Update the Box").on_hover_text("Look for newer Box software and install it over Wi-Fi").clicked() {
+                        self.open_box_update(label, host, token);
                     }
                 }
                 ui.horizontal(|ui| {
@@ -262,7 +265,10 @@ impl App {
                         .on_hover_text("Watch the pedal's level while you play (the Box measures it over USB; nothing is recorded)")
                         .clicked()
                     {
-                        self.open_meter(b.name.clone(), b.host.clone(), tok);
+                        self.open_meter(b.name.clone(), b.host.clone(), tok.clone());
+                    }
+                    if ui.small_button("Update").on_hover_text("Look for newer Box software and install it over Wi-Fi").clicked() {
+                        self.open_box_update(b.name.clone(), b.host.clone(), tok);
                     }
                 }
                 if self.settings.saved.iter().any(|s| s.host == b.host) && ui.small_button("Forget").clicked() {

@@ -16,6 +16,76 @@ pub(super) enum SettingsTab {
     About,
 }
 
+/// What Settings knows about one box's Bluetooth MIDI switch (read from the box when the page shows it).
+#[derive(Default)]
+pub(super) struct BleRow {
+    state: Option<Result<boxes::BleMidi, String>>,
+    job: Option<std::sync::mpsc::Receiver<BleJob>>,
+    asked: bool,
+    msg: Option<String>,
+    /// After a change the box restarts; ask again once it has had time to.
+    recheck_at: Option<Instant>,
+}
+
+enum BleJob {
+    Status(Result<boxes::BleMidi, String>),
+    Set(bool, Result<(), String>),
+}
+
+impl BleRow {
+    fn poll(&mut self) {
+        if let Some(rx) = &self.job {
+            match rx.try_recv() {
+                Ok(BleJob::Status(r)) => {
+                    self.state = Some(r);
+                    self.job = None;
+                }
+                Ok(BleJob::Set(on, Ok(()))) => {
+                    self.msg = Some(format!(
+                        "The Box is restarting. Bluetooth MIDI will be {} in about 20 seconds.",
+                        if on { "on" } else { "off" }
+                    ));
+                    self.state = Some(Ok(boxes::BleMidi::Known { enabled: on, running: false }));
+                    self.recheck_at = Some(Instant::now() + Duration::from_secs(25));
+                    self.job = None;
+                }
+                Ok(BleJob::Set(_, Err(e))) => {
+                    self.msg = Some(e);
+                    self.asked = false;
+                    self.state = None;
+                    self.job = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.job = None,
+            }
+        }
+        if self.job.is_none() && self.recheck_at.is_some_and(|t| Instant::now() >= t) {
+            self.recheck_at = None;
+            self.asked = false;
+        }
+    }
+
+    fn ask(&mut self, host: &str) {
+        self.asked = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = host.to_owned();
+        std::thread::spawn(move || {
+            let _ = tx.send(BleJob::Status(boxes::ble_midi_status(&h)));
+        });
+        self.job = Some(rx);
+    }
+
+    fn set(&mut self, host: &str, token: &str, on: bool) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (h, t) = (host.to_owned(), token.to_owned());
+        std::thread::spawn(move || {
+            let _ = tx.send(BleJob::Set(on, boxes::set_ble_midi(&h, &t, on)));
+        });
+        self.job = Some(rx);
+        self.msg = None;
+    }
+}
+
 impl SettingsTab {
     const ALL: [SettingsTab; 8] = [
         SettingsTab::General,
@@ -56,12 +126,12 @@ impl App {
         let nav = egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(14));
         if wide {
             egui::SidePanel::left("settings-nav").resizable(false).exact_width(190.0).frame(nav).show(ctx, |ui| {
-                ui.label(RichText::new("Settings").size(22.0).strong());
+                theme::page_title(ui, "Settings");
                 ui.add_space(10.0);
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                     ui.spacing_mut().button_padding = egui::vec2(10.0, 7.0);
                     for t in SettingsTab::ALL {
-                        ui.selectable_value(&mut self.settings_tab, t, t.name());
+                        theme::choice_value(ui, &mut self.settings_tab, t, t.name());
                     }
                 });
             });
@@ -69,7 +139,7 @@ impl App {
             egui::TopBottomPanel::top("settings-tabs").frame(nav).show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for t in SettingsTab::ALL {
-                        ui.selectable_value(&mut self.settings_tab, t, t.name());
+                        theme::choice_value(ui, &mut self.settings_tab, t, t.name());
                     }
                 });
             });
@@ -78,20 +148,28 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
             // Each category keeps its own place in the scroll.
             egui::ScrollArea::vertical().id_salt(("settings", tab.name())).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(760.0));
-                ui.label(RichText::new(tab.name()).size(22.0).strong());
-                ui.label(RichText::new("Changes are saved right away.").color(muted()));
-                ui.add_space(12.0);
-                match tab {
-                    SettingsTab::General => self.general_settings(ui),
-                    SettingsTab::Display => self.display_settings(ui),
-                    SettingsTab::Editor => self.editor_settings(ui),
-                    SettingsTab::Libraries => self.library_settings(ui),
-                    SettingsTab::Pedal => self.pedal_settings(ui),
-                    SettingsTab::Effects => self.effect_settings(ui),
-                    SettingsTab::Assistant => self.assistant_settings(ui),
-                    SettingsTab::About => self.about_settings(ui),
-                }
+                // A column of at most 760 points, in the middle of a wide window.
+                let column = ui.available_width().min(760.0);
+                let pad = ((ui.available_width() - column) / 2.0).max(0.0);
+                ui.horizontal_top(|ui| {
+                    ui.add_space(pad);
+                    ui.vertical(|ui| {
+                        ui.set_width(column);
+                        theme::page_title(ui, tab.name());
+                        ui.label(RichText::new("Changes are saved right away.").color(muted()));
+                        ui.add_space(12.0);
+                        match tab {
+                            SettingsTab::General => self.general_settings(ui),
+                            SettingsTab::Display => self.display_settings(ui),
+                            SettingsTab::Editor => self.editor_settings(ui),
+                            SettingsTab::Libraries => self.library_settings(ui),
+                            SettingsTab::Pedal => self.pedal_settings(ui),
+                            SettingsTab::Effects => self.effect_settings(ui),
+                            SettingsTab::Assistant => self.assistant_settings(ui),
+                            SettingsTab::About => self.about_settings(ui),
+                        }
+                    });
+                });
             });
         });
     }
@@ -407,6 +485,60 @@ impl App {
                         }
                     });
                 });
+                // The box's Bluetooth MIDI switch: read when the page shows it, changed with the pairing token.
+                let connected_here =
+                    self.link.is_some() && matches!(&self.last_target, Some(crate::device::Target::Box { host, .. }) if *host == b.host);
+                let token = self.settings.token_for(b);
+                let row = self.ble_midi.entry(b.host.clone()).or_default();
+                row.poll();
+                if !row.asked && row.job.is_none() {
+                    row.ask(&b.host);
+                }
+                if row.job.is_some() || row.recheck_at.is_some() {
+                    ui.ctx().request_repaint_after(Duration::from_millis(300));
+                }
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    match &row.state {
+                        _ if row.job.is_some() => {
+                            ui.add(egui::Spinner::new().size(12.0));
+                            ui.label(RichText::new("Bluetooth MIDI ...").small().color(muted()));
+                        }
+                        Some(Ok(boxes::BleMidi::Known { enabled, .. })) => {
+                            let mut on = *enabled;
+                            if crate::theme::checkbox(ui, &mut on, "Bluetooth MIDI").changed() {
+                                if connected_here {
+                                    row.msg = Some("Disconnect from this Box first: it restarts when you change this.".into());
+                                } else if let Some(t) = &token {
+                                    row.set(&b.host, t, on);
+                                } else {
+                                    row.msg = Some("Pair with this Box first (left panel).".into());
+                                }
+                            }
+                            theme::help(
+                                ui,
+                                "Lets a setlist app (OnSong and others) change presets on the pedal over Bluetooth. Off unless you switch it on. \
+                                 The Box restarts when you change it, so ToneStrand must not be connected to it. While it is on, anyone within \
+                                 Bluetooth range can pair with the Box, and the Box's Wi-Fi gets slower (in one test, replies took about 48 ms instead of 7 ms).",
+                            );
+                        }
+                        Some(Ok(boxes::BleMidi::Unsupported)) => {
+                            ui.label(RichText::new("Bluetooth MIDI: needs newer Box firmware").small().color(muted()));
+                        }
+                        Some(Err(_)) | None => {
+                            ui.label(RichText::new("Bluetooth MIDI: the Box did not answer").small().color(muted()));
+                            if row.recheck_at.is_none() && ui.small_button("Check again").clicked() {
+                                row.asked = false;
+                            }
+                        }
+                    }
+                });
+                if let Some(m) = &row.msg {
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        ui.label(RichText::new(m).small().color(orange()));
+                    });
+                }
             }
             if let Some(i) = forget {
                 let b = self.settings.saved.remove(i);

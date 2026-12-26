@@ -12,6 +12,7 @@ pub mod icons;
 pub mod library;
 #[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
 pub mod listen;
+pub mod localtime;
 pub mod modelinfo;
 pub mod platform;
 pub mod refaudio;

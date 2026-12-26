@@ -2,7 +2,7 @@
 
 use super::*;
 use tonestrand_core::llmbridge::settings::{Guitar, MAX_GUITARS};
-use tonestrand_core::llmbridge::{channel, connect, Mode};
+use tonestrand_core::llmbridge::{connect, Mode};
 
 const PLAYS_THROUGH: [&str; 6] = [
     "Headphones",
@@ -228,17 +228,39 @@ impl App {
         });
         ui.add_space(10.0);
         theme::card(ui, |ui| {
-            theme::section(ui, "What it did");
+            theme::section(ui, "Assistant log");
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("What the assistant asked for, and what you answered. Kept between sessions.").small().color(muted()));
+                theme::help(ui, "One line per request, newest first, with the time. Lines starting with \"you:\" are your own clicks: approving, declining, undoing. Only short descriptions are kept, never file locations, sign-ins or recordings.");
+            });
+            self.llm_audit_open();
             let lines: Vec<String> = self.llm_audit_lines();
             if lines.is_empty() {
                 ui.label(RichText::new("Nothing yet.").color(muted()));
+            } else {
+                egui::ScrollArea::vertical().id_salt("assistant-log").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
+                    for l in lines.iter().rev() {
+                        let mine = l.contains("  you: ");
+                        let text = RichText::new(l).small().monospace();
+                        ui.label(if mine { text.color(ink()) } else { text.color(muted()) });
+                    }
+                });
             }
-            for l in lines.iter().rev().take(12) {
-                ui.label(RichText::new(l).small().monospace());
-            }
-            if let Some(d) = channel::config_dir() {
-                ui.label(RichText::new(format!("The full log: {}", d.join("assistant-log.txt").display())).small().color(muted()));
-            }
+            ui.horizontal(|ui| {
+                if !cfg!(target_os = "android") && ui.button("Show log file").clicked() {
+                    if let Some(f) = self.llm_audit_file() {
+                        if let Some(dir) = f.parent() {
+                            crate::folders::open_in_explorer(dir);
+                        }
+                    }
+                }
+                if ui.add_enabled(!lines.is_empty(), egui::Button::new("Clear the log")).clicked() {
+                    self.llm_audit_clear();
+                }
+                if let Some(f) = self.llm_audit_file() {
+                    theme::help(ui, &format!("The file: {}", f.display()));
+                }
+            });
         });
         if changed {
             self.settings.save();

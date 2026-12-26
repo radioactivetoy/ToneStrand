@@ -172,6 +172,9 @@ pub struct App {
     pub(super) gig: Option<gig_window::GigState>,
     /// The live level meter through a Box, while its window is open.
     pub(super) meter: Option<meter_window::MeterState>,
+    pub(super) box_update: Option<box_update_window::BoxUpdateState>,
+    /// Settings: each saved box's Bluetooth MIDI switch, by host.
+    pub(super) ble_midi: std::collections::HashMap<String, settings::BleRow>,
     /// The "IR slots in use" window, when it is open.
     pub(super) ir_usage: Option<irusage_window::IrUsageState>,
     /// What the current (or last) link was made to: a USB pedal or a ToneStrand Box.

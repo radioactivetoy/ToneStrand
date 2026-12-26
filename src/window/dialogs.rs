@@ -68,6 +68,7 @@ impl App {
         self.compare_window(ctx);
         self.gig_window(ctx);
         self.meter_window(ctx);
+        self.box_update_window(ctx);
         self.ir_usage_window(ctx);
         if let Some((text, cmd)) = self.confirm.take() {
             let mut result = None;
