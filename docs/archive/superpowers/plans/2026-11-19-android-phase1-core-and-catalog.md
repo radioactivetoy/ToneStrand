@@ -14,7 +14,7 @@ embedded by `build.rs` from the newest `catalogs/<version>/`.
 
 **Tech Stack:** Rust stable, eframe/egui 0.31 (app crate only), serde/serde_json, flate2 (already a dependency).
 
-**Spec:** `docs/superpowers/specs/2026-11-19-android-app-design.md` (sections 1, 4, 7; phase 1 in section 8).
+**Spec:** `docs/archive/superpowers/specs/2026-11-19-android-app-design.md` (sections 1, 4, 7; phase 1 in section 8).
 
 ## Global Constraints
 

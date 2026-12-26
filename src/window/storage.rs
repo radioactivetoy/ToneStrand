@@ -168,6 +168,7 @@ impl App {
             skip: self.lib.skip.clone(),
             top: self.library_dir.clone(),
             cat: self.catalog.clone(),
+            cache: self.scan.cache.clone(),
         };
         self.scan.last_check = Instant::now();
         if self.screenshot.is_some() {
@@ -253,6 +254,8 @@ impl App {
     pub(super) fn reload_catalog(&mut self) {
         self.catalog = crate::catalog::load_best(self.settings.hx_edit.as_deref()).map(Arc::new);
         self.catalog_why = catalog_why(self.catalog.as_deref(), self.settings.hx_edit.as_deref());
+        // The cards show effect names and colours from the list: read every file again.
+        self.scan.cache.clear();
         self.scan_library();
         match self.catalog.as_ref().map(|c| c.source().clone()) {
             Some(crate::catalog::CatalogSource::HxEdit(dir)) => {
@@ -288,6 +291,7 @@ struct ScanJob {
     /// The library folder, for the count of preset files at its top.
     top: PathBuf,
     cat: Option<Arc<Catalog>>,
+    cache: library::PresetCache,
 }
 
 /// What a scan found.
@@ -303,7 +307,7 @@ pub(super) struct ScanDone {
 impl ScanJob {
     fn run(self) -> ScanDone {
         let seen = library::fingerprint(&self.root, &self.skip);
-        let found = library::scan_folder(&self.root, &self.skip, self.cat.as_deref());
+        let found = library::scan_folder(&self.root, &self.skip, self.cat.as_deref(), &self.cache);
         let mut top_files = Vec::new();
         if let Ok(rd) = std::fs::read_dir(&self.top) {
             for e in rd.flatten() {
@@ -325,20 +329,41 @@ pub(super) struct ScanState {
     tx: std::sync::mpsc::Sender<ScanDone>,
     rx: Receiver<ScanDone>,
     /// To wake the window when a result is ready.
-    ctx: egui::Context,
+    pub(super) ctx: egui::Context,
     /// The fingerprint of the folder as the last scan saw it, and the checks for changes made by hand (`watch_library`).
     seen: Option<u64>,
     last_check: Instant,
     checking: bool,
     watch_tx: std::sync::mpsc::Sender<(PathBuf, u64)>,
     watch_rx: Receiver<(PathBuf, u64)>,
+    /// What the scans read from preset files that have not changed since.
+    pub(super) cache: library::PresetCache,
+    /// Imports running on their own threads, and where they report.
+    pub(super) importing: usize,
+    pub(super) import_tx: std::sync::mpsc::Sender<super::library_page::ImportDone>,
+    pub(super) import_rx: Receiver<super::library_page::ImportDone>,
 }
 
 impl ScanState {
     pub(super) fn new(ctx: egui::Context) -> ScanState {
         let (tx, rx) = channel();
         let (watch_tx, watch_rx) = channel();
-        ScanState { gen: 0, tx, rx, ctx, seen: None, last_check: Instant::now(), checking: false, watch_tx, watch_rx }
+        let (import_tx, import_rx) = channel();
+        ScanState {
+            gen: 0,
+            tx,
+            rx,
+            ctx,
+            seen: None,
+            last_check: Instant::now(),
+            checking: false,
+            watch_tx,
+            watch_rx,
+            cache: Default::default(),
+            importing: 0,
+            import_tx,
+            import_rx,
+        }
     }
 
     /// A new scan is starting: the number it carries; results of earlier ones are stale from now on.
@@ -394,7 +419,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("Gig")).unwrap();
         std::fs::write(dir.join("a.hlx"), r#"{"version":6,"data":{"meta":{"name":"Alpha"},"device":0,"tone":{}}}"#).unwrap();
         std::fs::write(dir.join("Gig").join("b.hlx"), r#"{"version":6,"data":{"meta":{"name":"Beta"},"device":0,"tone":{}}}"#).unwrap();
-        let job = ScanJob { gen: 7, root: dir.clone(), skip: Vec::new(), top: dir.clone(), cat: None };
+        let job = ScanJob { gen: 7, root: dir.clone(), skip: Vec::new(), top: dir.clone(), cat: None, cache: Default::default() };
         let out = job.run();
         assert_eq!(out.gen, 7);
         assert_eq!(out.found.entries.len(), 2);

@@ -1,6 +1,6 @@
 # Android: file picker and a backups folder that survives uninstall
 
-Builds on `docs/superpowers/specs/2026-11-19-android-app-design.md` (section 6, phases 4 and 6). This
+Builds on `docs/archive/superpowers/specs/2026-11-19-android-app-design.md` (section 6, phases 4 and 6). This
 change pulls forward the part of those phases the owner asked for first.
 
 ## Intent

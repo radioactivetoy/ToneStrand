@@ -10,7 +10,7 @@
 
 **Tech Stack:** Rust workspace (core + app), serde_json, egui. MCP over stdio as hand-written JSON-RPC unless Task 5 finds a crate worth adding.
 
-**Spec:** `docs/superpowers/specs/2026-12-22-llm-mcp-bridge-design.md`
+**Spec:** `docs/archive/superpowers/specs/2026-12-22-llm-mcp-bridge-design.md`
 
 ## Global Constraints
 

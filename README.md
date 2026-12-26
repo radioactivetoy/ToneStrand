@@ -193,7 +193,7 @@ To add it by hand, save that line as `/etc/udev/rules.d/70-tonestrand.rules`, th
 `sudo udevadm control --reload-rules && sudo udevadm trigger` and replug the pedal.
 
 The rule is **only for the USB cable**. A ToneStrand Box over Wi-Fi (a network connection) needs no rule and no special rights.
-"Update now" in the program works on Windows only; on Linux install the new .deb or tarball yourself.
+"Update now" in the program works on Windows only. On Linux the program still tells you when a newer version is out, with a button that opens the .deb (or the tarball, if you did not install from the .deb) in your browser; install it yourself.
 
 ## Quick start (build from source)
 
@@ -238,6 +238,8 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 
 | File | For |
 |---|---|
+| [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) | From download to the first edit: install, connect over USB or a Box, backups, Gig check |
+| [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | The messages ToneStrand shows, what they mean and what to do |
 | [docs/BUILDING.md](docs/BUILDING.md) | Toolchains, platform requirements, build and test commands |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the program is organised: modules, threads, data flow, UI |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The pedal's USB protocol and the box relay (ToneRelay) |
@@ -250,9 +252,9 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 | [docs/EARS.md](docs/EARS.md) | Listening to the pedal: what is recorded, the measurements, drivers per system, what was tried |
 | [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
 | [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
-| [docs/ROADMAP.md](docs/ROADMAP.md), [docs/BOX_PLAN.md](docs/BOX_PLAN.md) | Historical plans (out of date, kept for reference) |
+| [docs/archive/](docs/archive/README.md) | Historical plans, specs and the old 0.2.0 code review (out of date, kept for reference) |
 | [docs/HARDWARE-TEST.md](docs/HARDWARE-TEST.md) | Checklist for testing on a pedal |
-| [docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md) | The December 2026 code review (docs/CODE_REVIEW.md is the old 0.2.0 one) |
+| [docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md) | The December 2026 code review (the old 0.2.0 one is in docs/archive/) |
 | [docs/ANDROID.md](docs/ANDROID.md) | The Android app: building, what has been tried, releasing |
 | [AGENTS.md](AGENTS.md) | Working rules and checklists for coding agents (Claude, Antigravity, ...) |
 
