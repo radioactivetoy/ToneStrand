@@ -276,7 +276,9 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             let mut c = Ctl::knob(*exp, w, *index);
             c.cab = *cab;
             (c.min, c.max, c.cc, c.snaps) = (to_value(&old, *min), to_value(&old, *max), 4, vec![None; preset.snapshot_names().len()]);
-            list.push(c);
+            // The pedal's order: by controller, then slot, then knob (an expression pedal sorts before snapshot control).
+            let at = list.iter().position(|x| (x.controller, x.wire, x.index) > (c.controller, c.wire, c.index)).unwrap_or(list.len());
+            list.insert(at, c);
             preset.set_controllers(&list);
             if ctx.live {
                 cmds.push(Cmd::AssignExpression {
@@ -2026,6 +2028,17 @@ mod tests {
         let list = p.controllers();
         assert_eq!(list.len(), 1);
         assert_eq!((list[0].controller, list[0].index, list[0].kind), (1, 0, 0));
+        // Next to a snapshot-controlled knob the pedal's order holds: the expression pedal comes first, and the
+        // snapshot knob keeps its values.
+        let mut q = preset(&c, 2).with_snapshots_for_tests(2);
+        let own = q.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0));
+        let own_before = q.snapshot_controlled();
+        assert!(own && !own_before.is_empty(), "the toy preset has a knob on snapshots to protect");
+        let pl = plan("", &[assign(0, 1, None, None)], &[], &q, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert_eq!(q.snapshot_controlled(), own_before, "snapshot values survive");
+        let order: Vec<i64> = q.controllers().iter().map(|x| x.controller).collect();
+        assert!(order.windows(2).all(|w| w[0] <= w[1]), "{order:?}");
         // The same knob cannot get a second controller.
         assert!(plan("", &[assign(0, 2, None, None)], &[], &p, &ctx(&c, false)).is_err());
         // Undo takes it off again.
