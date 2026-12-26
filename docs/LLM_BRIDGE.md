@@ -179,3 +179,13 @@ Settings > Assistant > "Write presets into pedal slots": **Off** (default: the t
 - It uses the same command as "Send to pedal" in the editor (`Cmd::WriteSlot`): the slot is backed up first (Pedal backups in the library), the document is checked against the unit's layout, and the write is read back. A preset made for another unit is refused.
 - The answer says what the pedal's list shows afterwards; it says so when it could not confirm. Only one write runs at a time, and a card left unanswered for 150 s declines.
 - Not tried on a pedal yet.
+
+## `.hlx` files (`list_hlx_files`, `open_hlx`, `save_hlx`)
+
+Settings > Assistant > "Use my .hlx files (library)": **Off** (default), **Ask each time** (confirms every file it writes) or **Allowed**. Reading needs only that it is not Off.
+
+- `list_hlx_files` gives the names of the `.hlx` files in the library (and in "Assistant presets"), never locations.
+- `open_hlx` converts one for the unit ToneStrand is set to (`DevicePreset::from_hlx`, as the command line does) and opens it as a draft tab; the reply is `get_loaded_preset`-shaped plus `not_carried_over`. The file is not changed. It needs a preset made for the unit to start from (an open one, or one in the backups or library), as `create_draft` does.
+- `save_hlx` writes a draft as a NEW file in the library's `Assistant presets` folder (`DevicePreset::to_hlx`), with a plain file name, and adds a number rather than overwrite. It can write nowhere else. The reply lists what the conversion left out or changed.
+- Editing an existing `.hlx` therefore means open it, edit the draft, save a new file; the original stays.
+- Not tried with the pedal or HX Edit; the unit tests cover the file handling (names, no overwriting, Off, Ask) but the conversions need HX Edit's files and are covered by the existing conversion tests.
