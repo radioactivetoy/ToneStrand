@@ -3932,6 +3932,7 @@ dependencies = [
  "dirs",
  "eframe",
  "image",
+ "libc",
  "mdns-sd",
  "png 0.17.16",
  "rfd",
