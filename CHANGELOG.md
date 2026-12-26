@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Update the Box over Wi-Fi.** A paired ToneStrand Box now has an "Update the Box" button next to "Gig check" in the connection menu. It looks up the newest Box release on GitHub, says whether the Box needs it, downloads the file, checks it against the release's checksum, sends it to the Box over Wi-Fi and watches the Box restart. The Box itself decides whether to take the file: it checks the pairing, that the file is genuine (a signature only the maintainer can make), that it is not older, and that it fits, and it goes back to its old version by itself if the new one does not start. It needs a Box with the new firmware (1.5.0 and newer); a Box on 1.4.x is updated once by cable first, which also changes how its flash is laid out. Disconnect from the pedal before updating. Not tried on a Box yet.
 - **Draggable divider in the editor.** Drag the bar between the chain and the knobs to give either more room, so the lower knobs are not cut off; ToneStrand remembers where you left it, and a double click goes back to fitting the chain.
 - **Tablet.** The chain's OUT block is no longer cut off on a 1280-wide window (blocks can now be a little narrower), and when a chain is still wider than the window its scroll bar is shown. On a phone (a window under 600 wide) the app now says it is made for tablets and computers; phones are not supported yet.
 - **Settings** keeps its column in the middle of a wide window, and a block's "based on ..." line gets more room (a "?" carries it when there is little).

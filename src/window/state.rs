@@ -170,6 +170,7 @@ pub struct App {
     pub(super) restore_all: Option<restore_all::RestoreAllState>,
     pub(super) compare: Option<compare_window::CompareState>,
     pub(super) gig: Option<gig_window::GigState>,
+    pub(super) box_update: Option<box_update_window::BoxUpdateState>,
     /// Settings: each saved box's Bluetooth MIDI switch, by host.
     pub(super) ble_midi: std::collections::HashMap<String, settings::BleRow>,
     /// The "IR slots in use" window, when it is open.

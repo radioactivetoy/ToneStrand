@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod boxes;
+pub mod boxupdate;
 pub mod catalog;
 pub mod cmdslots;
 pub mod cmdtool;
