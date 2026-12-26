@@ -53,6 +53,10 @@ Android cloud backup must not copy it.
 
 Android drops Wi-Fi multicast packets, which hides the Box's mDNS announcements. At start `android/src/multicast.rs` takes a `WifiManager.MulticastLock` (tag `tonestrand`, not reference counted) through JNI, using the `CHANGE_WIFI_MULTICAST_STATE` permission, and logs `multicast lock acquired` (or the error; start-up never fails because of it). The emulator can't see mDNS, so only the log line is checked there; finding the Box by name needs a real device on the same Wi-Fi.
 
+## Tablets only
+
+The app is laid out for tablets (about 1280 points wide, touch sizes). On a phone (a window under 600 points wide) the top bar overlaps, the document bar and the library pages are cut off, so the app says so on a line at the top ("made for tablets and computers"). Phone support is a later option, not a promise.
+
 ## Files and the ToneStrand folder
 
 The activity is `com.tonestrand.app.MainActivity` (extends GameActivity; Java in `android/app/app/src/main/java`). `android/src/files.rs` installs the `tonestrand::platform` backends that call it and implements its native methods (`Java_com_tonestrand_app_MainActivity_*`).

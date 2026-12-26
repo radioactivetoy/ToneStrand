@@ -396,16 +396,21 @@ impl Library {
     pub fn ui(&mut self, ui: &mut egui::Ui, can_send: bool) -> Vec<Action> {
         let mut actions = Vec::new();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Your library").size(24.0).strong());
+            theme::page_title(ui, "Your library");
+            theme::help(
+                ui,
+                if can_send {
+                    "Presets kept on this computer, in real folders."
+                } else {
+                    "Presets kept on this computer, in real folders. To send presets to the pedal, connect and pick a slot in the pedal list."
+                },
+            );
             ui.label(RichText::new("Presets kept on this computer").color(muted()));
             if self.scanning {
                 ui.label(RichText::new("Scanning...").small().color(accent()));
             }
             if self.importing {
                 ui.label(RichText::new("Importing...").small().color(accent()));
-            }
-            if !can_send {
-                ui.label(RichText::new("· To send presets to the pedal, connect and pick a slot in the pedal list").small().color(muted()));
             }
         });
         ui.add_space(8.0);
@@ -435,7 +440,7 @@ impl Library {
                 for t in &tags {
                     let query = format!("#{t}");
                     let on = self.search.trim().eq_ignore_ascii_case(&query);
-                    if ui.selectable_label(on, t).clicked() {
+                    if theme::choice(ui, on, t.as_str()).clicked() {
                         self.search = if on { String::new() } else { query };
                     }
                 }

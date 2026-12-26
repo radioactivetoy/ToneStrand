@@ -77,6 +77,9 @@ pub struct Settings {
     pub units_seen: Vec<i64>,
     /// Editor page layout: 0 normal, 1 chain maximized, 2 block panel maximized.
     pub editor_layout: u8,
+    /// Height in points of the chain area in the normal editor layout, where the person dragged the divider
+    /// (0: fit the chain by itself).
+    pub chain_height: f32,
     /// The effects list is pinned beside the editor, to try one effect after another.
     pub pin_effects: bool,
     /// Write the messages the pedal sends on its own (a footswitch pressed, a knob turned on it) to the
@@ -135,6 +138,7 @@ impl Default for Settings {
             pin_effects: false,
             record_pedal_messages: false,
             editor_layout: 0,
+            chain_height: 0.0,
             trusted_hosts: BTreeMap::new(),
             gig_seen: BTreeMap::new(),
             tone3000_client_id: String::new(),
@@ -300,6 +304,15 @@ mod tests {
         let s = Settings { editor_layout: 2, ..Settings::default() };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.editor_layout, 2);
+    }
+
+    #[test]
+    fn chain_height_defaults_to_automatic_and_round_trips() {
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(s.chain_height, 0.0);
+        let s = Settings { chain_height: 310.0, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.chain_height, 310.0);
     }
 
     #[test]

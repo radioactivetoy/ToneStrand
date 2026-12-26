@@ -158,7 +158,7 @@ page. For Windows, in either form:
   administrator rights needed), adds a Start menu entry and an uninstaller. Beside it is
   `ToneStrand-Setup-<version>.exe.sha256`, its SHA-256 checksum (the app's "Update now" checks it for you).
 - **`ToneStrand-<version>-windows.zip`**: portable. Unzip anywhere and run `tonestrand.exe`.
-- **`ToneStrand-<version>-android-arm64.apk`**: the Android app, a work in progress for arm64 tablets and phones. The
+- **`ToneStrand-<version>-android-arm64.apk`**: the Android app, a work in progress for arm64 **tablets** (phones are not supported yet: some pages are cut off, and the app says so). The
   author has tried it on one tablet only; its main use is editing through the ToneStrand Box. It is not on the Play
   Store: sideload it (allow installing unknown apps for your browser or file manager, then open the file). Google Play
   Protect may warn because the app comes from outside the Play Store. If you have a debug test build installed,
