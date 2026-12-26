@@ -272,13 +272,16 @@ impl App {
 /// One ability row: its name, the levels it offers as radio buttons, and a help bubble. True when the level changed.
 fn access_row(ui: &mut egui::Ui, name: &str, levels: &[Access], current: &mut Access, help: &str) -> bool {
     let before = *current;
-    ui.horizontal(|ui| {
-        ui.add_sized([300.0, 20.0], egui::Label::new(name).truncate());
+    // The name takes the whole width and wraps (never cut off, at any window size or text size); the levels sit below it.
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(name).wrap());
+    ui.horizontal_wrapped(|ui| {
         for &lv in levels {
             crate::theme::radio_value(ui, current, lv, lv.label());
         }
         theme::help(ui, help);
     });
+    ui.add_space(2.0);
     *current != before
 }
 
