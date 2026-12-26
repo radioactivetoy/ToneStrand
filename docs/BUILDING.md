@@ -67,7 +67,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check   # run `cargo fmt` to fix
 ```
 
-Over 300 tests (two crates, `cargo test --workspace`): the session against a fake pedal (`fakepedal.rs`: handshake order, refusals,
+Over 600 tests (two crates, `cargo test --workspace`): the session against a fake pedal (`fakepedal.rs`: handshake order, refusals,
 timeouts, chunked writes, half-finished transfers, pings), the MessagePack codec, the pedal document round trip, `.hlx` editing,
 snapshots and controllers, unit conversion, IR/NAM conversion, icons, catalog value formatting.
 Some tests read HX Edit's files when present and skip themselves otherwise; the built-in effects list tests always run.

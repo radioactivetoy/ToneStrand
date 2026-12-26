@@ -127,7 +127,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   unit's limits. Every change is checked as a whole first, asks where it matters (a big level, gain, mix or feedback raise always
   asks), can be undone, and it never saves to a slot ([docs/ASSISTANT.md](docs/ASSISTANT.md), [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md)).
 - **Ears** (optional, part of the assistant, off until you switch it on): the assistant can record you playing or play a quiet test
-  signal through the pedal, over USB or through a ToneStrand Box with the newer firmware, and gets loudness, a frequency curve,
+  signal through the pedal, over USB or through a ToneStrand Box (firmware 1.4.0 or newer), and gets loudness, a frequency curve,
   dynamics, noise and distortion as numbers, never the audio. It is used to level snapshots and presets, compare two takes, check a
   preset for muddy or harsh sound, and match a tone to a recording. Every recording waits for your click, and a panel shows what is
   happening. It has been tried on an HX Stomp on Windows, over USB and through a Box ([docs/EARS.md](docs/EARS.md)).
@@ -231,7 +231,8 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 - A box that appears at a **new address** is not followed by itself once it is paired: the app asks ("Box ... is now at ... Use this address?")
   before it sends that address the saved pairing token. The box talks plain HTTP, so use it on **trusted networks only** (home, studio).
   Anywhere else, use the direct connection: the box's own network (hold BOOT for 2 to 4 seconds), address 192.168.4.1.
-- Tested so far on one board with an HX Stomp (Wi-Fi and direct mode). See the box repository's `docs/status.md` for what is and is not verified.
+- **Known issue:** after a restart or update of the box that leaves the pedal powered, the pedal can stop answering ToneStrand ("did not answer the opening handshake") until the box's power is switched off and on, or the pedal's USB cable is replugged.
+- Tested so far on one board with an HX Stomp (Wi-Fi, direct mode and listening). See the box repository's `docs/status.md` for what is and is not verified.
 
 ## Documentation
 
@@ -249,6 +250,9 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 | [docs/EARS.md](docs/EARS.md) | Listening to the pedal: what is recorded, the measurements, drivers per system, what was tried |
 | [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
 | [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
+| [docs/ROADMAP.md](docs/ROADMAP.md), [docs/BOX_PLAN.md](docs/BOX_PLAN.md) | Historical plans (out of date, kept for reference) |
+| [docs/HARDWARE-TEST.md](docs/HARDWARE-TEST.md) | Checklist for testing on a pedal |
+| [docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md) | The December 2026 code review (docs/CODE_REVIEW.md is the old 0.2.0 one) |
 | [docs/ANDROID.md](docs/ANDROID.md) | The Android app: building, what has been tried, releasing |
 | [AGENTS.md](AGENTS.md) | Working rules and checklists for coding agents (Claude, Antigravity, ...) |
 

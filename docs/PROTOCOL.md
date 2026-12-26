@@ -30,7 +30,7 @@ is theirs. ToneStrand talks to a ToneStrand Box, a Helrig Box or a plain ToneRel
 | Rule | Value |
 |---|---|
 | Discovery | mDNS service types `_tonestrandbox._tcp.local.`, `_helrigbox._tcp.local.` and `_tonerelay._tcp.local.`; fallback names `tonestrandbox.local`, `helrigbox.local`, `tonerelay.local`, looked up again every few seconds while a box does not answer (a box that moved to another network is found at its new address, matched by its id; for a paired box the app asks before using that address) |
-| Status | `GET http://<box>/api/relay` → JSON (box id, pedal attached, relay mode, client connected, `direct`: the box is in direct mode, on its own network at `192.168.4.1`) |
+| Status | `GET http://<box>/api/relay` → JSON (box id, pedal attached, relay mode, client connected, `direct`: the box is in direct mode, on its own network at `192.168.4.1`; `audio`: present only when the firmware can record the pedal's audio (ToneStrand Box 1.4.0 and later), see `docs/EARS.md` and the box repository's `firmware/docs/audio-capture-protocol.md`) |
 | Pairing | `POST /api/pair` → nonce, 30 s window; the person presses BOOT on the box; poll `GET /api/pair?nonce=<n>` until it returns `token` (32 hex characters) |
 | Relay mode | `POST /api/relay {"on": true}` with the token |
 | Relay link | WebSocket `ws://<box>/raw` (port 80), header `Authorization: Bearer <token>` on the upgrade |
