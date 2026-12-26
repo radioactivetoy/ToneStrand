@@ -17,6 +17,9 @@ pub enum Action {
     ReadInput,
     /// Start the listening (in the helper); its result comes to `on_listened`.
     StartListening,
+    /// The pedal is out of reach with the Input block switched: put the original back when it is reachable again (the
+    /// window keeps this, and only does it if the Input block still reads the re-amp input).
+    RestoreLater { block: i64, orig: i64 },
     /// Answer the assistant. The run is over.
     Reply(Result<Value, String>),
 }
@@ -35,6 +38,7 @@ enum Phase {
     },
     /// Put back, waiting for the read-back; `result` goes to the assistant afterwards.
     Restoring {
+        block: i64,
         orig: i64,
         result: Result<Value, String>,
     },
@@ -94,7 +98,7 @@ impl Sweep {
     }
 
     fn restore(&mut self, block: i64, orig: i64, result: Result<Value, String>) -> Vec<Action> {
-        self.phase = Phase::Restoring { orig, result };
+        self.phase = Phase::Restoring { block, orig, result };
         vec![Action::SetInput { block, value: orig }, Action::ReadInput]
     }
 
@@ -159,7 +163,7 @@ impl Sweep {
                     }
                 }
             }
-            Phase::Restoring { orig, result } => {
+            Phase::Restoring { orig, result, .. } => {
                 let back = matches!(read, Ok(Some((_, now))) if now == orig);
                 if back {
                     return self.reply(result);
@@ -205,11 +209,11 @@ impl Sweep {
         }
     }
 
-    /// The pedal's connection is gone: nothing can be put back from here.
+    /// The pedal's connection is gone (the USB cable, or the Box's Wi-Fi): nothing can be put back from here now.
     pub fn on_link_lost(&mut self) -> Vec<Action> {
         let orig = match self.phase {
-            Phase::Switching { orig, .. } | Phase::Restoring { orig, .. } => Some(orig),
-            Phase::Running { restore: Some((_, orig)) } => Some(orig),
+            Phase::Switching { block, orig } | Phase::Restoring { block, orig, .. } => Some((block, orig)),
+            Phase::Running { restore: Some(r) } => Some(r),
             _ => None,
         };
         let result = match std::mem::replace(&mut self.phase, Phase::Done) {
@@ -218,9 +222,14 @@ impl Sweep {
         };
         self.phase = Phase::Done;
         match orig {
-            Some(o) => {
-                let w = self.by_hand(o);
-                self.reply(add_warning(result, &w))
+            Some((block, o)) => {
+                let w = format!(
+                    "{} ToneStrand will put it back by itself when the pedal is connected again, if the same preset is still loaded.",
+                    self.by_hand(o)
+                );
+                let mut out = vec![Action::RestoreLater { block, orig: o }];
+                out.extend(self.reply(add_warning(result, &w)));
+                out
             }
             None => self.reply(result),
         }
@@ -351,7 +360,9 @@ mod tests {
         s.on_read(Ok(Some((IN, GUITAR))));
         s.on_read(Ok(Some((IN, USB))));
         let done = s.on_link_lost();
-        assert!(reply_of(&done).as_ref().unwrap_err().contains("Set it back to Main L/R"));
+        assert_eq!(done[0], Action::RestoreLater { block: IN, orig: GUITAR }, "kept to do when the pedal is back");
+        let e = reply_of(&done).as_ref().unwrap_err();
+        assert!(e.contains("Set it back to Main L/R") && e.contains("by itself when the pedal is connected again"), "{e}");
         // Switched off in the middle: a restore is still sent.
         let (mut s, _) = stomp();
         s.on_read(Ok(Some((IN, GUITAR))));

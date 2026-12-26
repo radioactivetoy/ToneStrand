@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use tonestrand_core::ears::capture::Capture;
 use tonestrand_core::ears::drivers::{candidates, map_for, Map};
+use tonestrand_core::ears::progress::{self, Update};
 use tonestrand_core::ears::samples::SampleType;
 use tonestrand_core::ears::session::{Pair, PairIo};
 use windows::core::{Interface, GUID, PCWSTR};
@@ -161,6 +162,8 @@ pub struct Asio {
     frames: i32,
     ins: usize,
     outs: usize,
+    /// How many test sweeps this driver has played (shown as "sweep 1 of 2").
+    sweeps: u32,
     in_types: Vec<(SampleType, String)>,
     out_types: Vec<(SampleType, String)>,
 }
@@ -252,6 +255,7 @@ impl Asio {
                 frames: 0,
                 ins: 0,
                 outs: 0,
+                sweeps: 0,
                 in_types: vec![],
                 out_types: vec![],
             };
@@ -343,6 +347,8 @@ impl Asio {
     /// Runs for `seconds` (plus what the driver needs) and returns the recorded channels.
     fn run(&mut self, seconds: f64, play: Vec<f32>) -> Result<Vec<Vec<f32>>, String> {
         let target = (seconds * self.rate as f64) as usize;
+        let play_len = play.len();
+        progress::report(Update::Starting);
         {
             let mut g = engine();
             let e = g.as_mut().ok_or("the driver is not open")?;
@@ -356,11 +362,28 @@ impl Asio {
         }
         let t0 = Instant::now();
         let mut done = false;
+        let mut said = -1.0;
+        self.sweeps += u32::from(play_len > 0);
+        let run = if play_len > 0 { self.sweeps } else { 0 };
+        let runs = if play_len > 0 { 2 } else { 0 };
         while t0.elapsed() < Duration::from_secs_f64(seconds + 3.0) {
             std::thread::sleep(Duration::from_millis(20));
-            if engine().as_ref().is_some_and(|e| e.cap.done() || e.failed) {
+            if progress::cancelled() {
+                unsafe { (v.stop)(self.obj) };
+                return Err(progress::CANCELLED.into());
+            }
+            let (finished, frames) = engine().as_ref().map_or((false, 0), |e| (e.cap.done() || e.failed, e.cap.frames()));
+            if finished {
                 done = true;
                 break;
+            }
+            // What the driver has really delivered, not the clock: recording is shown only once blocks arrive.
+            if frames > 0 {
+                let left = ((target.saturating_sub(frames)) as f64 / self.rate as f64 * 5.0).round() / 5.0;
+                if (left - said).abs() > 0.01 {
+                    said = left;
+                    progress::report(Update::Recording { seconds, left, run, runs });
+                }
             }
         }
         unsafe { (v.stop)(self.obj) };
@@ -377,6 +400,7 @@ impl Asio {
 
     fn pair(&mut self, seconds: f64, play: Vec<f32>) -> Result<Pair, String> {
         let wet_dry = self.run(seconds, play)?;
+        progress::report(Update::Measuring);
         let mean = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x + y) * 0.5).collect::<Vec<f32>>();
         let wet = mean(&wet_dry[0], &wet_dry[1]);
         let (dry, dry_from) = if wet_dry.len() >= 4 {

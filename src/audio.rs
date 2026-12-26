@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig};
+use tonestrand_core::ears::progress::{self, Update};
 use tonestrand_core::ears::session::{AudioIo, Recording};
 
 /// Names the pedals show up under in the sound settings (lower case).
@@ -19,6 +20,8 @@ const NAMES: [&str; 4] = ["helix", "hx ", "line 6", "pod go"];
 const PLAY_CHANNELS: [usize; 2] = [4, 5];
 /// Which input channels (from 0) are the pedal's main output: USB 1/2.
 const HEAR_CHANNELS: [usize; 2] = [0, 1];
+
+static SWEEPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub struct PedalAudio {
     input: Device,
@@ -142,12 +145,27 @@ impl PedalAudio {
             }
             None => None,
         };
+        // Which test sweep this is (the helper plays two, one after the other).
+        let run = if play.is_some() { SWEEPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 } else { 0 };
+        progress::report(Update::Starting);
         let start = Instant::now();
+        let (per_second, mut said) = (self.rate as f64 * cfg.channels.max(1) as f64, -1.0);
         while start.elapsed() < Duration::from_secs_f64(seconds) {
             std::thread::sleep(Duration::from_millis(20));
+            if progress::cancelled() {
+                return Err(progress::CANCELLED.into());
+            }
+            // What the device has really delivered, not the clock: shown as recording once samples arrive.
+            let got = sink.lock().unwrap_or_else(|e| e.into_inner()).len() as f64 / per_second;
+            let left = ((seconds - got).max(0.0) * 5.0).round() / 5.0;
+            if got > 0.0 && (left - said).abs() > 0.01 {
+                said = left;
+                progress::report(Update::Recording { seconds, left, run, runs: if play.is_some() { 2 } else { 0 } });
+            }
         }
         drop(_ostream);
         drop(istream);
+        progress::report(Update::Measuring);
         let samples = std::mem::take(&mut *sink.lock().unwrap());
         Ok(Recording {
             samples,

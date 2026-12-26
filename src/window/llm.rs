@@ -52,6 +52,8 @@ struct Pending {
 pub(super) struct ListenAsk {
     pub(super) test_signal: bool,
     pub(super) seconds: u32,
+    /// Test signal only: the sweep's peak level (already limited to the cap); `None` is the default level.
+    pub(super) level_dbfs: Option<f64>,
     pub(super) reply: Sender<Reply>,
     pub(super) since: Instant,
 }
@@ -72,8 +74,25 @@ struct SnapWait {
     since: Instant,
 }
 
+/// Records the player through the Box (the pedal stays connected to it) and measures it. A Box whose firmware cannot record
+/// gets the plain "needs USB" answer.
+fn listen_via_box(host: String, token: String, paths: usize, seconds: u32) -> Result<serde_json::Value, String> {
+    use tonestrand_core::ears::boxaudio;
+    let dry_pair = if paths == 1 { "56" } else { "78" };
+    let mut http = boxaudio::UreqBox::new(host, token);
+    boxaudio::listen_played(&mut http, dry_pair, seconds as f64)?.ok_or_else(|| VIA_BOX.to_owned())
+}
+
+/// The test sweep through the Box (the Input block is switched by the window, over the same Box). A Box whose firmware
+/// cannot record gets the plain "needs USB" answer; one that cannot play the signal says so.
+pub(super) fn listen_signal_via_box(host: String, token: String, level_dbfs: Option<f64>) -> Result<serde_json::Value, String> {
+    use tonestrand_core::ears::boxaudio;
+    let mut http = boxaudio::UreqBox::new(host, token);
+    boxaudio::listen_signal(&mut http, level_dbfs, std::time::Duration::from_millis(25))?.ok_or_else(|| VIA_BOX.to_owned())
+}
+
 /// What the assistant is told when listening is asked for while the pedal is connected through the Box.
-const VIA_BOX: &str = "cannot listen now: the pedal is connected through the ToneStrand Box, which carries only editing, not sound. Listening needs the pedal plugged into this computer by USB. Ask the player to move the pedal's USB cable from the Box to the computer, connect ToneStrand to the pedal by USB, and try again. Do not ask them to check drivers.";
+const VIA_BOX: &str = "cannot listen now: the pedal is connected through a ToneStrand Box whose firmware is too old to listen through. Ask the player to update the ToneStrand Box to 1.4.0 or newer to listen through it, or to plug the pedal into this computer by USB and connect ToneStrand to it, and try again. Do not ask them to check drivers.";
 
 #[derive(Default)]
 pub(super) struct Llm {
@@ -85,14 +104,20 @@ pub(super) struct Llm {
     /// The snapshot (0-based) the player was on before the assistant's first switch of this round.
     snap_home: Option<usize>,
     pub(super) listen_ask: Option<ListenAsk>,
+    /// The listening panel: countdown, recording, fetching, measuring, and how it ended.
+    pub(super) listening: Option<super::llm_listen::Listening>,
     /// What the player last played through the pedal (seconds, frequency curve), for the tone match.
     pub(super) heard: super::llm_match::Heard,
+    /// The last `played` answer and when it came, so the next one can say what changed.
+    pub(super) last_take: std::sync::Arc<std::sync::Mutex<Option<(Instant, serde_json::Value)>>>,
     pub(super) match_ask: Option<super::llm_match::MatchAsk>,
     pub(super) match_run: Option<super::llm_match::MatchRun>,
     /// The reference recording, measured (numbers only), kept for the session.
     pub(super) reference: Option<tonestrand_core::ears::tonematch::Reference>,
     /// The test sweep that is under way (the Input block is read, switched, listened through and put back).
     pub(super) sweep: Option<super::llm_sweep::SweepRun>,
+    /// An Input block that could not be put back because the pedal was out of reach; done when it is back.
+    pub(super) restore_later: Option<super::llm_sweep::PendingRestore>,
     /// "Allow for 5 minutes": test signals need no click until then.
     pub(super) allow: Option<super::llm_sweep::Allowance>,
     pub(super) server: Option<Server>,
@@ -134,7 +159,7 @@ impl Llm {
 pub(super) use crate::listen::listen_now;
 
 #[cfg(not(any(windows, target_os = "macos", feature = "linux-audio")))]
-pub(super) fn listen_now(_: bool, _: u32) -> Result<serde_json::Value, String> {
+pub(super) fn listen_now(_: bool, _: u32, _: Option<f64>) -> Result<serde_json::Value, String> {
     Err("this build of ToneStrand cannot listen to the pedal's audio".into())
 }
 
@@ -207,6 +232,8 @@ impl App {
         self.llm_snapshot_confirm(now);
         self.llm_preset_poll(now);
         self.llm_sweep_poll();
+        self.llm_restore_poll();
+        self.llm_listen_poll();
         self.llm_match_poll();
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
@@ -279,7 +306,7 @@ impl App {
             }),
             Call::SelectPreset { target } => self.llm_select_preset(target.clone(), &reply),
             Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
-            Call::Listen { test_signal, seconds } => self.llm_listen_ask(*test_signal, *seconds, &reply),
+            Call::Listen { test_signal, seconds, level_dbfs } => self.llm_listen_ask(*test_signal, *seconds, *level_dbfs, &reply),
             Call::MatchReference { new_file } => self.llm_match_ask(*new_file, &reply),
             Call::SearchCaptures { query, gear, limit } => {
                 if let Err(r) = self.llm_captures_allowed() {
@@ -496,7 +523,7 @@ impl App {
     }
 
     /// The assistant asks to listen: only if the player allowed it, then it waits for their click on the card.
-    fn llm_listen_ask(&mut self, test_signal: bool, seconds: u32, reply: &Sender<Reply>) -> Option<Reply> {
+    fn llm_listen_ask(&mut self, test_signal: bool, seconds: u32, level_dbfs: Option<f64>, reply: &Sender<Reply>) -> Option<Reply> {
         if !self.settings.llm.listen {
             return Some(Reply::err(
                 "the player has not allowed listening (Settings > Assistant). Ask them to switch it on, or ask them how it sounds.",
@@ -505,13 +532,11 @@ impl App {
         if !cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             return Some(Reply::err("this build of ToneStrand cannot listen to the pedal's audio. Ask the player how it sounds."));
         }
-        if self.llm_via_box() {
-            return Some(Reply::err(VIA_BOX));
-        }
-        if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() {
+        if self.llm.listen_ask.is_some() || self.llm.sweep.is_some() || self.llm.listening.as_ref().is_some_and(|l| l.busy()) {
             return Some(Reply::err("a listening request is already waiting for the player"));
         }
-        let ask = ListenAsk { test_signal, seconds, reply: reply.clone(), since: Instant::now() };
+        let level_dbfs = level_dbfs.map(|l| l.min(tonestrand_core::ears::signal::MAX_LEVEL_DBFS));
+        let ask = ListenAsk { test_signal, seconds, level_dbfs, reply: reply.clone(), since: Instant::now() };
         // "Allow for 5 minutes" was given and still holds: no new click.
         if test_signal && self.llm_allowance_ok() {
             self.llm_listen_go(ask);
@@ -521,8 +546,18 @@ impl App {
         None
     }
 
-    /// Whether the connected pedal is reached through a ToneStrand Box (which carries only editing, no audio, for now).
-    fn llm_via_box(&self) -> bool {
+    /// The Box the pedal is connected through (address, pairing token, the unit's number of paths), if it is.
+    pub(super) fn llm_box_target(&self) -> Option<(String, String, usize)> {
+        match (&self.last_target, self.llm_via_box()) {
+            (Some(Target::Box { host, token, .. }), true) => {
+                Some((host.clone(), token.clone(), crate::snapshots::family_of_device(self.unit).paths))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the connected pedal is reached through a ToneStrand Box.
+    pub(super) fn llm_via_box(&self) -> bool {
         self.link.is_some() && matches!(self.last_target, Some(Target::Box { .. }))
     }
 
@@ -538,7 +573,11 @@ impl App {
         if allow5 && a.test_signal {
             self.llm_allow_five_minutes();
         }
-        self.llm_listen_go(a);
+        if a.test_signal {
+            self.llm_listen_go(a);
+        } else {
+            self.llm_listen_begin(a);
+        }
     }
 
     /// Plays or records now: a test signal goes through the Input block check and switch when a pedal is connected.
@@ -549,13 +588,44 @@ impl App {
         }
         let ctx = self.llm.ctx.clone();
         let heard = self.llm.heard.clone();
+        let last_take = self.llm.last_take.clone();
+        let via_box = self.llm_box_target();
+        if self.llm.listening.is_none() {
+            self.llm.listening = Some(super::llm_listen::Listening::new(a.test_signal, via_box.is_some(), a.seconds));
+        }
+        let outcome = self.llm_listening_sink();
+        let track = self.llm_track_start();
         std::thread::spawn(move || {
-            let out = listen_now(a.test_signal, a.seconds);
-            if let (false, Ok(v)) = (a.test_signal, &out) {
+            let mut out = match via_box {
+                Some((host, token, paths)) => listen_via_box(host, token, paths, a.seconds),
+                None => listen_now(a.test_signal, a.seconds, a.level_dbfs),
+            };
+            // Which preset and snapshot this was, so the assistant need not guess, and whether they changed midway.
+            if let (Ok(v), Some(t)) = (out.as_mut(), &track) {
+                v["pedal"] = t.lock().unwrap_or_else(|e| e.into_inner()).to_json();
+            }
+            if let (false, Ok(v)) = (a.test_signal, &mut out) {
                 super::llm_match::remember_heard(&heard, v);
+                // What changed since the take before (the pedal entry above is already in), then this becomes the take before.
+                let mut slot = last_take.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((at, prev)) = slot.as_ref() {
+                    v["change_since_previous_take"] = tonestrand_core::ears::compare::compare_takes(prev, v, at.elapsed().as_secs());
+                }
+                *slot = Some((Instant::now(), v.clone()));
+            }
+            let shown = match &out {
+                Ok(_) => Ok(()),
+                Err(e) if e == tonestrand_core::ears::progress::CANCELLED => Err("Cancelled. Nothing was measured.".to_owned()),
+                Err(e) => Err(e.clone()),
+            };
+            if let Some(o) = outcome {
+                o.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(shown);
             }
             let _ = a.reply.send(match out {
                 Ok(v) => Reply::ok(v.to_string()),
+                Err(e) if e == tonestrand_core::ears::progress::CANCELLED => {
+                    Reply::err("the player cancelled the listening. Nothing was recorded or measured.")
+                }
                 Err(e) => Reply::err(e),
             });
             if let Some(c) = ctx {
@@ -642,7 +712,7 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx = self.llm.ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(listen_now(false, 10));
+            let _ = tx.send(listen_now(false, 10, None));
             if let Some(c) = ctx {
                 c.request_repaint();
             }
@@ -1029,6 +1099,8 @@ impl App {
 
     /// The review card, and the strip that shows the assistant is on.
     pub(super) fn llm_windows(&mut self, ctx: &egui::Context) {
+        // Whatever happens to the assistant, a listening that is under way stays visible until it ends.
+        self.llm_listen_panel(ctx);
         if self.llm.server.is_none() && self.llm.batches.is_empty() {
             return;
         }
@@ -1071,6 +1143,7 @@ impl App {
             let mut choice = None;
             let signal = a.test_signal;
             let switches = tonestrand_core::ears::input::can_switch(self.unit) && self.link.is_some();
+            let via_box = self.llm_via_box();
             let mut five = false;
             egui::Window::new("The assistant wants to listen to your pedal")
                 .collapsible(false)
@@ -1080,14 +1153,21 @@ impl App {
                     ui.set_max_width(520.0);
                     if signal {
                         ui.label("ToneStrand will play a quiet test sweep through your pedal twice (about 14 seconds in all) and measure what comes back. It gives no figures unless both sweeps come back clearly and agree.");
-                        ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped. Turn the volume down first if you like.").color(orange()));
+                        ui.label(RichText::new("The sweep comes out of whatever your pedal is connected to (amp, headphones, speakers). It starts very quiet and is capped, but to be safe for your amp and your ears, unplug the amp and headphones from the pedal first, or turn the pedal's VOLUME knob fully down (on the HX Stomp that does not change what is recorded). Unplug anything on the Send output too: the knob may not silence it.").color(orange()));
+                        if via_box {
+                            ui.label(RichText::new("The sweep is played by your ToneStrand Box into the pedal's USB 5/6 and recorded there, then sent over Wi-Fi. Nothing comes out of the Box itself; the sound goes where your pedal's outputs go.").color(muted()));
+                        }
                         if switches {
                             ui.label(RichText::new("ToneStrand switches the preset's Input block to USB 5/6 for the test and puts it back afterwards, so your guitar is silent meanwhile. The preset is not saved.").color(orange()));
                         } else {
                             ui.label(RichText::new("Set the preset's Input block to USB 5/6 first (USB 3/4 on a Helix), or nothing goes through the preset; ToneStrand does not change it on this unit. On Windows this uses the pedal's multichannel driver.").color(muted()));
                         }
                     } else {
-                        ui.label(format!("ToneStrand will record {} seconds from your pedal while you play, and measure it.", a.seconds));
+                        if via_box {
+                            ui.label(format!("ToneStrand will ask your ToneStrand Box to record {} seconds (at most 10) from your pedal while you play, fetch it over Wi-Fi, and measure it.", a.seconds));
+                        } else {
+                            ui.label(format!("ToneStrand will record {} seconds from your pedal while you play, and measure it.", a.seconds));
+                        }
                     }
                     ui.label(RichText::new("The assistant gets numbers (loudness and frequency curve), never the recording. Nothing is saved.").color(muted()));
                     ui.add_space(6.0);
@@ -1575,12 +1655,12 @@ mod tests {
     #[test]
     fn listening_is_off_by_default_and_waits_for_the_click() {
         let mut a = app();
-        let r = ask(&mut a, Call::Listen { test_signal: false, seconds: 5 });
+        let r = ask(&mut a, Call::Listen { test_signal: false, seconds: 5, level_dbfs: None });
         assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
         assert!(a.llm.listen_ask.is_none());
         a.settings.llm.listen = true;
         let (tx, rx) = std::sync::mpsc::channel();
-        a.llm_handle(Request { call: Call::Listen { test_signal: true, seconds: 5 }, reply: tx });
+        a.llm_handle(Request { call: Call::Listen { test_signal: true, seconds: 5, level_dbfs: None }, reply: tx });
         if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             assert!(rx.try_recv().is_err(), "nothing plays or records before the click");
             assert!(a.llm.listen_ask.is_some());
@@ -1606,30 +1686,46 @@ mod tests {
     }
 
     #[test]
-    fn listening_through_a_box_says_to_use_usb_not_to_check_drivers() {
+    fn through_a_box_both_kinds_of_listening_wait_for_the_click() {
         let mut a = app();
         a.settings.llm.listen = true;
         a.link = Some(Link::for_tests().0);
         a.last_target = Some(Target::Box { host: "box.invalid".into(), token: "t".into(), label: "Box".into() });
-        for test_signal in [false, true] {
+        if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
             let (tx, _rx) = std::sync::mpsc::channel();
-            let r = a.llm_listen_ask(test_signal, 5, &tx);
-            // Without an audio build the earlier message about the build comes first; with one, this one.
-            let r = r.unwrap();
-            assert!(r.is_error);
-            if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
-                assert!(
-                    r.text.contains("Box") && r.text.contains("USB cable") && r.text.contains("Do not ask them to check drivers"),
-                    "{r:?}"
-                );
-            }
+            assert!(a.llm_listen_ask(true, 5, None, &tx).is_none());
+            assert!(a.llm.listen_ask.is_some());
+            a.llm_listen_decide_with(false, false);
+            assert!(a.llm_listen_ask(false, 5, None, &tx).is_none());
+            assert!(a.llm_box_target().is_some());
         }
-        assert!(a.llm.listen_ask.is_none());
-        // Connected by USB the card is shown as before.
-        a.last_target = Some(Target::Usb { pid: 0x4246 });
+    }
+
+    #[test]
+    fn after_the_click_a_recording_counts_down_first_and_cancel_in_the_countdown_records_nothing() {
+        let mut a = app();
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_listen_begin(ListenAsk { test_signal: false, seconds: 5, level_dbfs: None, reply: tx, since: Instant::now() });
+        assert!(rx.try_recv().is_err(), "nothing is recorded during the countdown");
+        assert!(a.llm.listening.as_ref().unwrap().busy());
+        a.llm_listen_poll();
+        assert!(a.llm.listening.as_ref().unwrap().busy(), "three seconds have not passed");
+        a.llm_listen_cancel();
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("cancelled") && r.text.contains("Nothing was recorded"), "{r:?}");
+        assert!(!a.llm.listening.as_ref().unwrap().busy(), "the panel shows how it ended");
+    }
+
+    #[test]
+    fn the_assistant_can_ask_for_a_quieter_sweep_but_never_a_louder_one_than_the_cap() {
+        let mut a = app();
+        a.settings.llm.listen = true;
         let (tx, _rx) = std::sync::mpsc::channel();
         if cfg!(any(windows, target_os = "macos", feature = "linux-audio")) {
-            assert!(a.llm_listen_ask(false, 5, &tx).is_none());
+            assert!(a.llm_listen_ask(true, 6, Some(-40.0), &tx).is_none());
+            assert_eq!(a.llm.listen_ask.take().unwrap().level_dbfs, Some(-40.0));
+            assert!(a.llm_listen_ask(true, 6, Some(-3.0), &tx).is_none());
+            assert_eq!(a.llm.listen_ask.take().unwrap().level_dbfs, Some(-24.0), "clamped to the cap");
         }
     }
 
@@ -1638,7 +1734,7 @@ mod tests {
         let mut a = app();
         a.unit = 2162689; // a unit whose Input block is set by hand
         let (tx, rx) = std::sync::mpsc::channel();
-        a.llm_start_sweep(ListenAsk { test_signal: true, seconds: 6, reply: tx, since: Instant::now() });
+        a.llm_start_sweep(ListenAsk { test_signal: true, seconds: 6, level_dbfs: None, reply: tx, since: Instant::now() });
         a.llm_input_read(Ok(Some((0, 1)))); // the guitar input
         let r = rx.try_recv().unwrap();
         assert!(r.is_error && r.text.contains("USB 3/4") && r.text.contains("Nothing was played"), "{r:?}");
@@ -1745,6 +1841,36 @@ mod tests {
         assert!(a.llm_resolve_preset("").is_err());
         a.unit = 2162689; // Helix: banks A to D
         assert_eq!(a.llm_resolve_preset("01D").ok(), Some(4));
+    }
+
+    #[test]
+    fn an_input_block_left_on_usb_is_put_back_when_the_pedal_is_reachable_again() {
+        use super::super::llm_sweep::PendingRestore;
+        let mut a = app();
+        a.unit = 2162694;
+        let (link, cmds) = Link::for_tests();
+        let sent = |cmds: &std::sync::mpsc::Receiver<Cmd>| {
+            cmds.try_iter()
+                .map(|c| matches!(c, Cmd::ReadInput) as u8 + 2 * matches!(c, Cmd::SetRoute { value: 1, .. }) as u8)
+                .collect::<Vec<_>>()
+        };
+        a.llm.restore_later = Some(PendingRestore::new(0, 1, None));
+        a.llm_restore_poll(); // no connection yet: nothing is sent
+        assert!(sent(&cmds).is_empty());
+        a.link = Some(link);
+        a.llm_restore_poll(); // connected: asks what the Input block is
+        assert_eq!(sent(&cmds), vec![1]);
+        a.llm_input_read(Ok(Some((0, 6)))); // still on USB 5/6: set it back and read again
+        assert_eq!(sent(&cmds), vec![2, 1]);
+        a.llm_input_read(Ok(Some((0, 1)))); // confirmed
+        assert!(a.llm.restore_later.is_none());
+        assert!(a.log.iter().any(|(_, m)| m.contains("is back on Main L/R")));
+        // Not on the test input any more: left alone, nothing is written.
+        a.llm.restore_later = Some(PendingRestore::new(0, 1, None));
+        a.llm_restore_poll();
+        sent(&cmds);
+        a.llm_input_read(Ok(Some((0, 1))));
+        assert!(a.llm.restore_later.is_none() && sent(&cmds).is_empty());
     }
 
     #[test]

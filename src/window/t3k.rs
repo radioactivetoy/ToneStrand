@@ -121,6 +121,12 @@ enum Act {
 }
 
 impl T3k {
+    /// The state of a new app. In a test the saved sign-in is never read: a test must not use the player's own TONE3000
+    /// account (it would start a real search), so the page counts as already loaded and signed out.
+    pub(super) fn new_for_app() -> T3k {
+        T3k { loaded: cfg!(test), ..T3k::default() }
+    }
+
     pub(super) fn signed_in(&self) -> bool {
         self.tokens.is_some()
     }

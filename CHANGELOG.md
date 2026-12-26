@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.2.0 - 2026-12-26
+
+Listening through the ToneStrand Box, and more for the assistant to hear. Nothing changes for people who leave the assistant off (it is off by default). Listening through the Box needs **ToneStrand Box 1.4.0 or newer** (the Box reports no version, so ToneStrand reads `audio.revision` 2 or more from `GET /api/relay`). With an older Box, including the test builds, ToneStrand tells the assistant "Update the ToneStrand Box to 1.4.0 or newer to listen through it" (or to use USB), and listening by USB works as before.
+
+### Added
+
+- The assistant can ask for a quieter test sweep (`level_dbfs` on `listen_to_pedal`, default -34 dBFS). ToneStrand never goes above its -24 dBFS cap, and the approval card still asks first. A sweep through the Box is no longer fetched while it records, so nothing can hold up the Box's 6-second safety check.
+- Through a ToneStrand Box whose firmware allows it, the recording is fetched while it is still being recorded, so the wait after you stop playing is shorter. If that fails, the rest is fetched after the recording as before.
+- The test sweep's approval card now suggests unplugging the amp and headphones from the pedal, or turning its VOLUME knob fully down (on the HX Stomp that does not change what is recorded), before the sweep plays; anything on the Send output should be unplugged.
+- More measurements for the assistant from the same recording of your playing: dynamics (how squashed the playing is, against your dry guitar too), noise in a pause of the take (hiss or hum), how much sound the preset added where your dry guitar had none (distortion), and what changed since the previous take, with whether the preset and snapshot were the same. Still numbers only.
+- The assistant can listen through a ToneStrand Box whose firmware can record: the Box records a short riff of the pedal (the pedal stays connected to it) and ToneStrand fetches it in small pieces over Wi-Fi and measures it like over USB. The test signal works through the Box too (same approval, level limits and Input block switch); if the connection drops during a test, ToneStrand puts the Input block back as soon as the pedal can be reached again, and tells you if it could not.
+- A listening panel in the ToneStrand window for every listening (USB or Box): a short countdown before a recording of you, "Recording: play now" with the seconds left (from what the Box or the audio driver really reports), "You can stop playing" at the end, the fetch over Wi-Fi with progress, "Measuring", and the result or the error in plain words. A Cancel button stops it at any point and frees the clip on the Box. A listening that gets stuck now ends with an error after 150 seconds.
+
+### Fixed
+
+- The assistant no longer gets the Box's dropout count (over a hundred per clip is normal with live fetching) and so stops warning about it; it gets the lost milliseconds and whether they matter.
+- A recording from the Box that looks damaged (loud white noise) is fetched again in full after the recording before it is thrown away, and if it is still damaged the assistant gets a plain error instead of measurements.
+- The assistant's "response to your playing" figures no longer carry the test sweep's "match clarity" (a riff scores low on it even when it matches perfectly, so it was read as unreliable). They carry the similarity of the dry and processed sound instead, with a plain note.
+- A recording through the Box that answers "the pedal sent no audio" right after the Box restarted is tried once more before an error is shown.
+- Listening to the player no longer gives gain figures for bands where the dry guitar had little energy (a distorting preset fills them, which read as +37 dB), and gives no response figures at all unless the dry and processed sound are clearly alike.
+- Every listening answer now says which preset, slot and snapshot were active, and warns when they changed while it was listening.
+- Fetching a recording from the Box is much faster: one connection, half-second pieces, and the dry guitar as a single channel (needs the newer Box firmware; older firmware still works, slowly).
+
+### Status
+
+**Known issue (Box firmware):** after a Box restart that leaves the pedal powered, the editing channel may not answer; switching the Box's power off and on, or replugging the pedal's USB cable, fixes it.
+
+Tried on an HX Stomp on Windows with a ToneStrand Box: listening to a played riff through the Box, a quiet test sweep (-40 dBFS) through the Box, and a before-and-after comparison of a Tube Screamer through the Box with live fetching. The effect of the pedal's VOLUME knob and of the Output block's Level on the USB recording was measured too (the knob changes nothing; Level -60 dB silences it), which is why the card asks to turn the amp down or unplug it. **Not yet tried on a pedal or a Box:**
+- a played take on the very newest Box firmware (the one that fixes quiet takes being read too loud);
+- the damaged-clip check on a really damaged clip (its limits come from measurements on one bad take and one wrongly decoded quiet take);
+- the new measurement thresholds (dynamics, noise, distortion, the similarity gate for the response figures) on more than a few takes;
+- the test signal's real level at the pedal at other levels than -40 dBFS;
+- other units than the HX Stomp, and the pedal-stuck case after a Box restart (a power cycle of the Box is the cure).
+
 ## 1.1.1 - 2026-12-25
 
 A bugfix release. It fixes effects being lost when an effect is dragged onto another, or added or moved by the assistant (a problem since 1.1.0). Nothing else changes.

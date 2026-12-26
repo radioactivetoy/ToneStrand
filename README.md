@@ -127,9 +127,10 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   unit's limits. Every change is checked as a whole first, asks where it matters (a big level, gain, mix or feedback raise always
   asks), can be undone, and it never saves to a slot ([docs/ASSISTANT.md](docs/ASSISTANT.md), [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md)).
 - **Ears** (optional, part of the assistant, off until you switch it on): the assistant can record you playing or play a quiet test
-  signal through the pedal over USB and gets loudness and a frequency curve as numbers, never the audio. It is used to level
-  snapshots and presets, check a preset for muddy or harsh sound, and match a tone to a recording. Every recording waits for your
-  click. It needs the pedal on USB (not through a Box) and has been tried on an HX Stomp on Windows ([docs/EARS.md](docs/EARS.md)).
+  signal through the pedal, over USB or through a ToneStrand Box with the newer firmware, and gets loudness, a frequency curve,
+  dynamics, noise and distortion as numbers, never the audio. It is used to level snapshots and presets, compare two takes, check a
+  preset for muddy or harsh sound, and match a tone to a recording. Every recording waits for your click, and a panel shows what is
+  happening. It has been tried on an HX Stomp on Windows, over USB and through a Box ([docs/EARS.md](docs/EARS.md)).
 - **HXtra** (optional community firmware for HX Stomp): its snapshots 4-6 shown read only ([docs/HXTRA.md](docs/HXTRA.md)).
 - Effect photos and descriptions, real-gear names (optional), effect-type icons, DSP estimate
   per path, a dark or light look (or follow the computer), and a choice of accent colour in Settings.
@@ -253,7 +254,7 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 
 ## Status
 
-**Version 1.1.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
+**Version 1.2.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
 and have not been tried on real hardware, so back up before writing to them.
 
 Used daily on an HX Stomp, over USB and through a ToneStrand Box (live editing, IR upload and

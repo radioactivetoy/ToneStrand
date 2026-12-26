@@ -40,6 +40,11 @@ impl Capture {
         self.outputs.iter().map(|t| t.bytes()).collect()
     }
 
+    /// How many frames of this take have gone by (what the driver has really delivered).
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
     pub fn done(&self) -> bool {
         self.done
     }

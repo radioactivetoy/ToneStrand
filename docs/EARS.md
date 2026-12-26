@@ -73,7 +73,7 @@ that do say it, like this page and the README's credits.
   the channel order (channel i = USB i+1) are untested. The answer names the channels it used (`recorded_from`).
 - Other units (Helix Floor/LT/Rack) have other channel maps (re-amp in is USB 3/4 there); only the HX Stomp's is built in.
 - The Input switch is on for the HX Stomp only; other units still have it by hand (see below). Switching back to the original source was not separately checked on a pedal.
-- Not covered: sound over the Box's Wi-Fi (the Box firmware does not carry audio; see the evaluation in the project thread).
+- Sound over the Box's Wi-Fi is covered by the Box firmware's audio API, see "Through the ToneStrand Box" below.
 
 ## Failures stay out of the window
 
@@ -132,3 +132,93 @@ reverb and delay, stereo width, and whether the two players played similar notes
 **Untested**: the file dialog and decoding with real MP3/FLAC/M4A files (tests use generated WAV files and signals), the
 thresholds on real recordings (they come from generated signals and typical guitar spectra, not measured data), and how an
 assistant uses the answer.
+
+## Through the ToneStrand Box
+
+The Box must be **ToneStrand Box 1.4.0 or newer**. It reports no firmware version, so the app reads the audio capability in `GET /api/relay`: `audio.version` 1 and `audio.revision` 2 or more. Revision 2 has correct sample bytes in every fetch (live pieces and whole clip alike, quiet clips too), the sweep, live fetching and 24000-frame pieces. A Box with no `audio`, or with audio but no revision (the test builds), counts as too old: the assistant is told to ask the player to update the Box to 1.4.0 or newer, or to use USB.
+
+When the pedal is connected through a Box (the app's link is a Box), `listen_to_pedal how=played` asks the Box to record
+instead of the computer's sound card. Protocol: `firmware/docs/audio-capture-protocol.md` in the tonestrand-box repository
+(version 1, draft). `core/src/ears/boxaudio.rs`: `GET /api/relay` says whether the firmware can record (`audio` present);
+`POST /api/audio/record?seconds=N` (at most 10), poll `/api/audio/status` until `ready`, fetch pair 1/2 (processed) and the dry
+pair (5/6 on a Stomp, 7/8 on a Helix), then `POST /api/audio/discard`. The fetch keeps one HTTP connection open and asks for half a
+second (24000 frames) per request with a 30 s timeout: the processed sound as pair `12` (stereo) and the dry guitar as its own
+channel (`pair=5`, mono, 3 bytes a frame). Each piece is repeated up to 3 times at the same offset; firmware that refuses long
+pieces or single channels gets 4096-frame pieces and the stereo pair instead. Fetching the whole clip is limited to 90 s.
+
+On firmware that says `audio.live_fetch` in `GET /api/relay`, the pieces are fetched while the Box is still recording: each time
+the status shows another half second, the app asks for it (`pair=12` and the dry channel; a sweep only `pair=12`); the Box answers
+409 `not_yet` for anything beyond what is recorded. The panel keeps saying "Recording" until the Box is done. Two failed live
+pieces end the live fetching for that clip; what was fetched stays and the rest comes after the recording, as without the flag
+(this is also what happens when the transfer is slower than the recording). Without the flag nothing changes.
+
+**Damaged clips.** After fetching, a clip is checked: the processed sound or the dry guitar is loud (RMS -30 dBFS or more) and as rough as
+white noise (mean difference between neighbouring samples over RMS above 0.6; processed music is about 0.04, a dry guitar 0.15, the test sweep
+0.23, a damaged Box clip 1.1 to 1.2). Neither alone is damage: a quiet room is rough but at -63 dBFS, and a clip decoded far too loud keeps its
+roughness. Such a clip is fetched again in full after the recording (live fetching off) before it is discarded, and the second fetch is the one
+measured. If that is still damaged, the answer is a plain error and no measurements (the Box's dropout count is not a trigger; the existing
+limit of 50 ms of lost audio still applies).
+The samples (24-bit, stereo) are mixed to mono and measured exactly as over USB, including the dry comparison. A clip with more
+than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording` as `lost_audio_ms` and `lost_audio_matters` (true from 10 ms). The Box's own dropout count is left out: it is over a hundred per clip when fetching while recording, for a few milliseconds, and made the assistant warn about nothing. The card says the Box
+records and that it sends the clip over Wi-Fi.
+
+### The test signal through the Box
+
+`listen_to_pedal how=test_signal` works through a Box whose capability lists the `sweep` signal. The same approval card
+(with "Allow for 5 minutes"), the same quiet level and -24 dBFS cap, the same two sweeps that must agree and the same Input
+block switch and put-back (the editing connection runs through the Box as before). Per sweep: `POST /api/audio/record?seconds=7&signal=sweep&level_db=-34.0`;
+the Box plays ToneStrand's exact sweep (1 s silence, 4 s log sweep 60 to 14000 Hz with 0.25 s fades, silence; formula in the
+protocol and in `core/src/ears/signal.rs`) into the pedal's USB 5/6 and records 1/2; ToneStrand fetches it and aligns it by
+cross-correlation. The status must report `signal.played` and a level at or under -24 dBFS and the level asked, else no figures.
+The Box also keeps its own -24 dBFS limit, mutes if it hears nothing from the app for 6 s, and ends the signal with the
+recording; `POST /api/audio/stop` ends it at once (sent when the assistant is switched off). It plays on USB 5/6 only, so a Helix
+(re-amp on 3/4) is not supported through the Box yet.
+
+**If the connection drops mid-test** (the Box's Wi-Fi, the USB cable): the assistant is told at once, with the source the
+Input block may still be on. ToneStrand keeps the original source and, when the pedal can be reached again, reads the Input
+block: if it still reads the re-amp input and the same preset is loaded, it sets the original back and reads it again, and says
+so in the activity log; if another preset was loaded (which already drops the edit buffer) or the source changed, it leaves it
+alone. After 10 minutes it gives up and tells the player which source to set by hand.
+
+A Box whose firmware cannot record, or cannot play the test signal, answers in plain words that the pedal has to be plugged into
+the computer by USB for that.
+
+## More measurements (`extras`) and the change since the last take
+
+`core/src/ears/extras.rs`, from the same samples: `dynamics` (crest and level spread of 100 ms levels while playing; against the dry
+guitar when recorded), `noise` (quietest tenth of the 100 ms blocks; a real figure only when the take has a pause 25 dB under the
+playing, `silence_found`, with hiss / hum / mixed), and `distortion` (share of the processed energy in third-octave bands where the
+dry guitar was 20 dB under its strongest, plus the crest change; needs the dry channel; no scale from number to words yet).
+`core/src/ears/compare.rs`: the answer for a second `played` take carries `change_since_previous_take` (loudness against dry,
+brightness, curve shape changes of 1.5 dB or more, dynamics, distortion, noise when both had a pause, and whether preset, slot and
+snapshot were the same). The previous take is kept in memory for the session. Not tuned on real riffs: thresholds are guesses.
+
+## What the answer says about the pedal
+
+Every listening answer has a `pedal` entry: the preset name, slot and snapshot that were active when it started (as ToneStrand
+knows them from the pedal link), `changed_during_listening`, and the state at the end plus a warning if it changed. Without a
+connected pedal it says it does not know. For playing, the response figures (gain per band) need the dry and processed sound
+to be alike (correlation of at least 0.3) and leave out bands where the dry guitar is more than 20 dB under its strongest band.
+
+`listen_to_pedal how=test_signal` takes an optional `level_dbfs` (peak of the sweep, default -34); the app clamps it to -24 and the
+helper process gets it as a fourth argument. Through the Box it is sent as `level_db` with one decimal.
+
+## The listening panel
+
+While anything listens (USB or Box), the ToneStrand window shows a panel at the top until it ends, with a Cancel button:
+
+- after the click on a recording of the player: "Get ready: recording starts in 3", so there is time to pick up the guitar;
+- "Recording: play now" with the seconds left, only while the Box (its status `frames`) or the audio driver (frames delivered
+  by its callbacks) really reports recording, never from a timer; a test sweep says "Playing the test sweep 1 of 2: you don't
+  need to play" instead;
+- "You can stop playing" as soon as the recording has ended, with the progress of the fetch over Wi-Fi, then "Measuring";
+- "Done", or the error in plain words (it stays up 10 s).
+
+The panel is in the middle of the window with a coloured frame (amber while getting ready or playing a sweep, red while the player must play, green once they can stop, orange for a problem); a finished panel has a Close button. For pictures, `TONESTRAND_LISTEN_DEMO=countdown|starting|recording|sweep|fetching|measuring|done|error|cancelled` shows it in one state.
+
+Cancel stops at any point: the Box is told to stop and its clip is discarded, the helper process is stopped, and a sweep puts
+the Input block back. A listening that is not over after 150 s is cancelled with an error. The helper prints its progress as
+JSON lines (`{"progress":{...}}`) before its answer; `core/src/ears/progress.rs` holds the sink and the cancel flag.
+
+**Untested**: everything against a real Box (the firmware is not built yet; the tests use a fake that follows the protocol),
+and whether the Wi-Fi stays up while the pieces are fetched (the Box thread saw a short drop after a large transfer).

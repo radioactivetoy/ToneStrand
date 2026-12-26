@@ -5,11 +5,15 @@
 //! the pedal, the sound card or the disk, so it is easy to test with made-up signals. Recording from the
 //! pedal's USB audio, and giving the numbers to the assistant, are separate steps built on top of this.
 
+pub mod boxaudio;
 pub mod capture;
+pub mod compare;
 pub mod drivers;
+pub mod extras;
 mod fft;
 pub mod input;
 mod loudness;
+pub mod progress;
 mod report;
 pub mod response;
 pub mod samples;

@@ -19,6 +19,8 @@ use super::protocol::{parse_call, Call};
 
 /// How long a call waits for the person (or the app) before the LLM is told it timed out.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(150);
+/// On top of the click wait: how long a listening (countdown, recording, fetching over Wi-Fi, measuring) may take.
+const LISTEN_EXTRA: Duration = Duration::from_secs(200);
 const FILE: &str = "llm-bridge.json";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,7 +158,7 @@ fn answer(line: &str, key: &str, tx: &Sender<Request>) -> Reply {
     if tx.send(Request { call, reply: rtx }).is_err() {
         return Reply::err("ToneStrand is closing");
     }
-    rrx.recv_timeout(ANSWER_WAIT + Duration::from_secs(5)).unwrap_or_else(|_| Reply::err("timed out: nobody answered"))
+    rrx.recv_timeout(ANSWER_WAIT + LISTEN_EXTRA).unwrap_or_else(|_| Reply::err("timed out: nobody answered"))
 }
 
 /// Make one call to the running app (what `tonestrand --mcp` does for each tool call).
@@ -167,7 +169,7 @@ pub fn call(dir: &Path, tool: &str, args: &Value) -> Result<Reply, String> {
     let key = cfg.get("key").and_then(Value::as_str).ok_or(NOT_RUNNING)?;
     let mut s = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2))
         .map_err(|_| NOT_RUNNING.to_owned())?;
-    s.set_read_timeout(Some(ANSWER_WAIT + Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(ANSWER_WAIT + LISTEN_EXTRA + Duration::from_secs(5))).map_err(|e| e.to_string())?;
     writeln!(s, "{}", json!({"key": key, "tool": tool, "args": args})).map_err(|e| e.to_string())?;
     let mut line = String::new();
     BufReader::new(s).read_line(&mut line).map_err(|e| format!("no answer from ToneStrand: {e}"))?;
