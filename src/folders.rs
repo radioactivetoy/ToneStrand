@@ -166,15 +166,29 @@ pub fn pane(
                     let new = crate::device::sanitize(&pane.renaming.as_ref().unwrap().1);
                     let from = root.join(f);
                     let to = from.parent().unwrap_or(root).join(&new);
-                    match std::fs::rename(&from, &to) {
-                        Ok(_) => {
-                            let parent = f.rsplit_once('/').map(|(p, _)| format!("{p}/")).unwrap_or_default();
-                            if current.as_deref() == Some(f.as_str()) {
-                                *current = Some(format!("{parent}{new}"));
+                    // On Linux and macOS `rename` replaces an empty folder of that name, so look first. A change of
+                    // letter case only ("a" to "A") names the same folder on a case-insensitive disk and is fine.
+                    let taken = name_taken(&from, &to);
+                    if new.is_empty() {
+                        pane.error = Some("Could not rename: the name is empty".into());
+                    } else if taken {
+                        pane.error = Some(format!("Could not rename: there is already a folder or file called \"{new}\" here"));
+                    } else {
+                        match std::fs::rename(&from, &to) {
+                            Ok(_) => {
+                                let parent = f.rsplit_once('/').map(|(p, _)| format!("{p}/")).unwrap_or_default();
+                                // The folder itself, or one inside it, was the one shown: follow it to the new name.
+                                match current.as_deref() {
+                                    Some(c) if c == f.as_str() => *current = Some(format!("{parent}{new}")),
+                                    Some(c) if c.strip_prefix(f.as_str()).is_some_and(|r| r.starts_with('/')) => {
+                                        *current = Some(format!("{parent}{new}{}", &c[f.len()..]));
+                                    }
+                                    _ => {}
+                                }
+                                events.push(FolderEvent::Changed);
                             }
-                            events.push(FolderEvent::Changed);
+                            Err(e) => pane.error = Some(format!("Could not rename: {e}")),
                         }
-                        Err(e) => pane.error = Some(format!("Could not rename: {e}")),
                     }
                     pane.renaming = None;
                 }
@@ -282,5 +296,34 @@ mod tests {
         assert_eq!(crate::files::read_name_sidecar(&to).as_deref(), Some("A/B: \"x\"?*"));
         assert!(!crate::files::name_sidecar_path(&f).exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Whether renaming `from` to `to` would land on something else that is already there. A change of letter case
+/// only ("a" to "A") on a case-insensitive disk names the same folder and is not taken.
+fn name_taken(from: &Path, to: &Path) -> bool {
+    if to.symlink_metadata().is_err() {
+        return false;
+    }
+    match (from.canonicalize(), to.canonicalize()) {
+        (Ok(a), Ok(b)) => a != b,
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::name_taken;
+
+    #[test]
+    fn an_existing_name_is_refused() {
+        let d = std::env::temp_dir().join(format!("ts-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("a")).unwrap();
+        std::fs::create_dir_all(d.join("b")).unwrap();
+        assert!(name_taken(&d.join("a"), &d.join("b")));
+        assert!(!name_taken(&d.join("a"), &d.join("c")));
+        assert!(!name_taken(&d.join("a"), &d.join("a")));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

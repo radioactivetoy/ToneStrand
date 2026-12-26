@@ -236,7 +236,8 @@ impl App {
     }
 
     /// Change the unit everything is made for, and convert the open .hlx presets to it.
-    pub(super) fn set_unit(&mut self, unit: i64) {
+    /// Switch to `unit` without touching any open preset.
+    fn apply_unit(&mut self, unit: i64) {
         self.unit = unit;
         crate::nam::set_unit(unit);
         crate::proto::set_unit(unit);
@@ -244,10 +245,22 @@ impl App {
             self.settings.unit = Some(unit);
             self.settings.save();
         }
+    }
+
+    pub(super) fn set_unit(&mut self, unit: i64) {
+        let before = self.unit;
+        self.apply_unit(unit);
         let mut refused = Vec::new();
         let mut adjusted = Vec::new();
+        let mut saved = Vec::new();
         for i in 0..self.docs.len() {
-            match self.convert_doc(i) {
+            let d = &self.docs[i];
+            let old = matches!(d.kind, DocKind::Hlx { .. }).then(|| (d.id, d.path.clone(), d.selected, d.dirty, d.kind.clone()));
+            let r = self.convert_doc(i);
+            if let (Some(Ok(_)), Some(old)) = (&r, old) {
+                saved.push(old);
+            }
+            match r {
                 Some(Err(lines)) => refused.push((self.docs[i].title.clone(), lines)),
                 Some(Ok(lines)) if lines.len() > 1 => adjusted.push((self.docs[i].title.clone(), lines)),
                 _ => {}
@@ -269,6 +282,24 @@ impl App {
             }
             self.unit_report = Some((format!("Presets converted to the {name}"), lines, false));
         }
+        // Only offered when something was converted; a refusal changes no tab.
+        self.unit_undo = (!saved.is_empty()).then_some(UnitUndo { unit: before, docs: saved });
+    }
+
+    /// "Undo" on the conversion card: the unit and the converted tabs go back as they were.
+    pub(super) fn undo_unit_change(&mut self) {
+        let Some(u) = self.unit_undo.take() else { return };
+        for (id, path, selected, dirty, kind) in u.docs {
+            if let Some(d) = self.docs.iter_mut().find(|d| d.id == id) {
+                d.path = path;
+                d.selected = selected;
+                d.dirty = dirty;
+                d.kind = kind;
+                d.snap = None;
+            }
+        }
+        self.apply_unit(u.unit);
+        self.unit_report = None;
     }
 
     /// Convert one open .hlx preset to the current unit. None when there was nothing to do.

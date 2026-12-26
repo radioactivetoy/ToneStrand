@@ -148,6 +148,9 @@ pub struct App {
     pub(super) unit: i64,
     /// A conversion report to show: title, lines, and whether it is a refusal.
     pub(super) unit_report: Option<(String, Vec<String>, bool)>,
+    /// What changing the unit converted, to put back with "Undo" in the report card: the unit before, and for each
+    /// converted .hlx tab its id, path, selection, unsaved mark and content as they were.
+    pub(super) unit_undo: Option<UnitUndo>,
     /// The pedal's User IRs in use (slot from 0, name), once read.
     pub(super) irs: Option<Vec<(i64, String)>>,
     pub(super) ir_sel: std::collections::BTreeSet<i64>,
