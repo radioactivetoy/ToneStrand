@@ -238,11 +238,15 @@ pub(super) fn scan_ir_backups(dirs: &[PathBuf]) -> Vec<IrBackup> {
     out
 }
 
-/// "16 Nov 2026 14:03 UTC" for Unix seconds.
+/// "16 Nov 2026 14:03" for Unix seconds, in this computer's local time (the file names keep UTC).
 pub(super) fn when_text(secs: u64) -> String {
-    let (year, month, day, hour, minute) = crate::files::civil(secs);
+    civil_text(crate::localtime::civil(secs))
+}
+
+/// "16 Nov 2026 14:03" for a calendar time.
+fn civil_text((year, month, day, hour, minute): (i64, u32, u32, u32, u32)) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    format!("{day} {} {year} {hour:02}:{minute:02} UTC", MONTHS[(month - 1) as usize])
+    format!("{day} {} {year} {hour:02}:{minute:02}", MONTHS[(month - 1) as usize])
 }
 
 /// The backups in a folder, newest first.
@@ -552,6 +556,9 @@ impl App {
                     self.storage_card(ui);
                 }
                 overview_ui(ui, &mut st, &dir, busy, &mut tidy_open, &mut tidy_go, &dirs, several, connected);
+                if !connected {
+                    ui.label(RichText::new("Connect your pedal to write a backup back into a slot.").small().color(muted()));
+                }
                 if let Some(t) = theme::segmented(ui, &["Presets", "IRs"], st.tab) {
                     st.tab = t;
                 }
@@ -646,7 +653,7 @@ impl App {
                                         pick = Some((f.clone(), t));
                                     }
                                 }
-                                if own.is_none() {
+                                if own.is_none() && connected {
                                     // The file name doesn't say which slot it came from: ask.
                                     let cur = st.asked.get(&f.path).copied();
                                     egui::ComboBox::from_id_salt(("restore-slot", &f.path))
@@ -828,11 +835,12 @@ mod tests {
     }
 
     #[test]
-    fn dates_read_in_utc() {
-        assert_eq!(when_text(0), "1 Jan 1970 00:00 UTC");
+    fn dates_read_plainly() {
+        assert_eq!(civil_text(crate::files::civil(0)), "1 Jan 1970 00:00");
         assert_eq!(crate::files::stamp_text(1_763_300_000), "2025-11-16 1333");
-        assert_eq!(when_text(1_763_300_000), "16 Nov 2025 13:33 UTC");
-        assert_eq!(when_text(951_782_400 + 3600 + 120), "29 Feb 2000 01:02 UTC");
+        assert_eq!(civil_text(crate::files::civil(1_763_300_000)), "16 Nov 2025 13:33");
+        assert_eq!(civil_text(crate::files::civil(951_782_400 + 3600 + 120)), "29 Feb 2000 01:02");
+        assert!(!when_text(1_763_300_000).contains("UTC"), "shown in the computer's own time, with no zone name");
     }
 
     fn file(path: &str, when: u64, before_write: bool, size: u64) -> BackupFile {
