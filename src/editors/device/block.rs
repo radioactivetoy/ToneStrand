@@ -144,8 +144,9 @@ fn slot_header(
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(mut on) = s.enabled {
-                let label = if on { "  ON  " } else { "  OFF  " };
-                if ui.toggle_value(&mut on, label).changed() {
+                let label = if on { "ON" } else { "OFF" };
+                if super::switch_response(ui, label, on).clicked() {
+                    on = !on;
                     preset.set_enabled(s.path, s.position, on);
                     *dirty = true;
                     if live {

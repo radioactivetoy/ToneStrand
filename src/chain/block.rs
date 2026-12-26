@@ -264,7 +264,7 @@ thread_local! {
 }
 
 /// Lay out an effect's name at the largest size (no bigger than `max_size`) at which it fits
-/// whole in `rows` lines (the smallest size gets one more when `rows` is 2). Returns the text
+/// whole (no word cut) in `rows` lines (the smallest size gets one more when `rows` is 2). Returns the text
 /// and the size used.
 pub(super) fn fit_name(
     p: &egui::Painter,
@@ -280,7 +280,12 @@ pub(super) fn fit_name(
         job.wrap.max_rows = rows + if rows == 2 { extra } else { 0 };
         job.wrap.break_anywhere = false;
         let laid = p.layout_job(job);
-        let fits = !laid.elided;
+        // A word wider than the box is cut in the middle by the layout without being "elided": that is not "whole" either.
+        let widest = title
+            .split_whitespace()
+            .map(|w| p.layout_no_wrap(w.to_owned(), egui::FontId::proportional(size), colour).size().x)
+            .fold(0.0_f32, f32::max);
+        let fits = !laid.elided && widest <= width;
         last = Some((laid, size));
         if fits {
             break;

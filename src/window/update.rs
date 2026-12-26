@@ -168,7 +168,8 @@ impl App {
         }
         theme::card(ui, |ui| {
             theme::section_help(ui, "Updates", "ToneStrand asks GitHub for the newest version when it starts. Nothing else is sent.");
-            changed |= ui.checkbox(&mut self.settings.check_updates, "Look for a newer version when ToneStrand starts").changed();
+            changed |=
+                crate::theme::checkbox(ui, &mut self.settings.check_updates, "Look for a newer version when ToneStrand starts").changed();
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let busy = self.update.checking.is_some();

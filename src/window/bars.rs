@@ -213,8 +213,8 @@ impl App {
                     let (dot, text) = match (&self.connected, self.connecting) {
                         (Some(n), _) => (good(), n.clone()),
                         (None, true) => (orange(), "Connecting...".to_owned()),
-                        _ if room < 430.0 => (muted(), "Pedal".to_owned()),
-                        _ if room < 580.0 => (muted(), "Not connected".to_owned()),
+                        _ if room < 480.0 => (muted(), "Pedal".to_owned()),
+                        _ if room < 620.0 => (muted(), "Not connected".to_owned()),
                         _ => (muted(), format!("{} · not connected", crate::units::unit_name(self.unit))),
                     };
                     // A status light (painted: the font has no round bullet), then the menu.

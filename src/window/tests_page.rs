@@ -81,12 +81,12 @@ impl App {
                         ui.add_space(6.0);
                         theme::section(ui, "What to test");
                         ui.label(RichText::new("✔ Always (reading only): backup of the setlist and the test IR, double reads, preset list, IR list, one IR download.").small().color(muted()));
-                        ui.checkbox(&mut self.tests.preset_writes, "Preset writes: write a test preset into the slot, verify, rename, verify, restore, verify");
-                        ui.checkbox(&mut self.tests.live_edit, "Live edit: set one knob of the loaded preset to the value it already has, verify, reload the preset (drops unsaved changes on the pedal)");
-                        ui.checkbox(&mut self.tests.ir_writes, "IR writes: upload a test IR, verify name and audio, rename, verify, restore, verify");
+                        crate::theme::checkbox(ui, &mut self.tests.preset_writes, "Preset writes: write a test preset into the slot, verify, rename, verify, restore, verify");
+                        crate::theme::checkbox(ui, &mut self.tests.live_edit, "Live edit: set one knob of the loaded preset to the value it already has, verify, reload the preset (drops unsaved changes on the pedal)");
+                        crate::theme::checkbox(ui, &mut self.tests.ir_writes, "IR writes: upload a test IR, verify name and audio, rename, verify, restore, verify");
                         let writes = self.tests.preset_writes || self.tests.live_edit || self.tests.ir_writes;
                         if writes {
-                            ui.checkbox(&mut self.tests.understood, RichText::new("I understand the chosen slots are changed for a moment and then restored from the backup").color(orange()));
+                            crate::theme::checkbox(ui, &mut self.tests.understood, RichText::new("I understand the chosen slots are changed for a moment and then restored from the backup").color(orange()));
                         }
                         let folder = self.tests.folder.clone().unwrap_or_else(|| self.library_dir.join("Self-test backups"));
                         ui.horizontal(|ui| {

@@ -467,7 +467,7 @@ impl Library {
             // Tags in use (tick one to give it to this preset or take it away), and a box for a new one.
             for t in self.all_tags() {
                 let mut on = e.tags.iter().any(|x| x.eq_ignore_ascii_case(&t));
-                if ui.checkbox(&mut on, &t).changed() {
+                if crate::theme::checkbox(ui, &mut on, &t).changed() {
                     let mut next: Vec<String> = e.tags.iter().filter(|x| !x.eq_ignore_ascii_case(&t)).cloned().collect();
                     if on {
                         next.push(t.clone());

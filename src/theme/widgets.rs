@@ -145,3 +145,41 @@ pub fn folder_icon(ui: &mut egui::Ui, colour: Color32) {
     p.rect_filled(egui::Rect::from_min_size(rect.min, egui::vec2(6.0, 4.0)), CornerRadius::same(1), colour);
     p.rect_filled(egui::Rect::from_min_max(rect.min + egui::vec2(0.0, 2.0), rect.max), CornerRadius::same(2), colour);
 }
+
+/// Make a check box or radio button readable: an outline when off, and (check box) an accent fill with a tick in
+/// `on_accent()` when on. egui draws both from the generic "inactive widget" look, which here has no outline and the
+/// same fill as the card behind it, so an unchecked box was nearly invisible. Only the stroke and fills are changed,
+/// for one widget, then put back, so buttons are untouched.
+fn with_toggle_look<R>(ui: &mut egui::Ui, on: bool, fill_on: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let before = ui.visuals().widgets.clone();
+    let outline = Stroke::new(1.0_f32, muted());
+    {
+        let w = &mut ui.visuals_mut().widgets;
+        for state in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+            state.bg_stroke = outline;
+            if on {
+                state.fg_stroke = Stroke::new(2.0_f32, if fill_on { on_accent() } else { accent_fill() });
+            }
+        }
+        if on && fill_on {
+            w.inactive.bg_fill = accent_fill();
+            w.hovered.bg_fill = accent_fill();
+            w.active.bg_fill = accent_fill();
+        }
+    }
+    let r = add(ui);
+    ui.visuals_mut().widgets = before;
+    r
+}
+
+/// `ui.checkbox`, with a clear off and on look (see `with_toggle_look`).
+pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let on = *checked;
+    with_toggle_look(ui, on, true, |ui| ui.checkbox(checked, text))
+}
+
+/// `ui.radio_value`, with a clear off and on look (see `with_toggle_look`).
+pub fn radio_value<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, alternative: V, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let on = *current == alternative;
+    with_toggle_look(ui, on, false, |ui| ui.radio_value(current, alternative, text))
+}

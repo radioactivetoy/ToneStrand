@@ -266,7 +266,7 @@ pub(super) fn bound_cell(ui: &mut egui::Ui, v: &Value, meta: Option<&crate::cata
     match v {
         Value::Bool(b) => {
             let mut x = *b;
-            ui.checkbox(&mut x, "").changed().then_some(Value::Bool(x))
+            crate::theme::checkbox(ui, &mut x, "").changed().then_some(Value::Bool(x))
         }
         _ => {
             let mut x = v.as_f64().unwrap_or(0.0);

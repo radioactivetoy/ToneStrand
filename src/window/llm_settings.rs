@@ -19,7 +19,7 @@ impl App {
         theme::card(ui, |ui| {
             theme::section(ui, "AI assistant");
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.llm.enabled, "Let an AI assistant work with ToneStrand").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.llm.enabled, "Let an AI assistant work with ToneStrand").changed();
                 theme::help(
                     ui,
                     "Turns on a local connection (this computer only) that an AI app such as Claude can use through MCP to look up effects, build presets and change the preset you are editing. It is off until you switch it on, and you can stop it any time.",
@@ -32,12 +32,14 @@ impl App {
             }
             ui.add_space(6.0);
             ui.label(RichText::new("How it works").color(muted()));
-            ui.radio_value(
+            crate::theme::radio_value(
+                ui,
                 &mut self.settings.llm.mode,
                 Mode::Drafts,
                 "Make drafts: changes go to a copy in a new tab and never to the pedal",
             );
-            ui.radio_value(
+            crate::theme::radio_value(
+                ui,
                 &mut self.settings.llm.mode,
                 Mode::Live,
                 "Edit live: changes go to the preset loaded on the pedal (not saved to a slot)",
@@ -45,7 +47,7 @@ impl App {
             changed |= ui.ctx().input(|i| i.pointer.any_released()) && self.settings.llm.enabled;
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.llm.approve_each, "Ask me before each change").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.llm.approve_each, "Ask me before each change").changed();
                 theme::help(
                     ui,
                     "With this on, every change shows what it will do and waits for your click. With it off, small changes apply at once, and you can still undo or flip between before and after. Saving to a slot, and raising a level, gain, mix or feedback past a safe limit, always ask.",
@@ -57,19 +59,19 @@ impl App {
         theme::card(ui, |ui| {
             theme::section(ui, "Optional extras (off until you switch them on)");
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.llm.read_saved, "Let the assistant read my saved presets").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.llm.read_saved, "Let the assistant read my saved presets").changed();
                 theme::help(ui, "So you can ask for \"a lead like my Pneuma one\". It sees the effects, settings and snapshots of presets saved in your library and backups. It cannot change or delete them, and file locations are not shared.");
             });
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.llm.remember_taste, "Let the assistant remember my taste").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.llm.remember_taste, "Let the assistant remember my taste").changed();
                 theme::help(ui, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
             });
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.llm.captures, "My pedal runs NAM captures: let the assistant look for them on TONE3000").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.llm.captures, "My pedal runs NAM captures: let the assistant look for them on TONE3000").changed();
                 theme::help(ui, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
             });
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.llm.listen, "Let the assistant listen to my pedal (measurements only)").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.llm.listen, "Let the assistant listen to my pedal (measurements only)").changed();
                 theme::help(ui, "Over USB. The assistant can ask ToneStrand to record you playing, or to play a quiet test sweep through the pedal, and gets back numbers: loudness and frequency curve. It never gets the recording, and every listening waits for your click. The test sweep comes out of whatever the pedal is connected to.");
             });
             ui.add_space(6.0);
@@ -178,7 +180,7 @@ impl App {
         theme::card(ui, |ui| {
             theme::section(ui, "Your rig");
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.llm.share_rig, "Tell the assistant about my rig").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.llm.share_rig, "Tell the assistant about my rig").changed();
                 theme::help(ui, "The same preset sounds very different through headphones and through a guitar amp. Nothing here is shared unless this is on, and it goes only to the AI app you connected.");
             });
             self.settings.llm.rig.tidy();
@@ -189,7 +191,7 @@ impl App {
                 let mut remove = None;
                 for (i, g) in rig.guitars.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
-                        changed |= ui.radio_value(&mut rig.current, i, "").on_hover_text("The guitar you are playing now").changed();
+                        changed |= crate::theme::radio_value(ui, &mut rig.current, i, "").on_hover_text("The guitar you are playing now").changed();
                         changed |= ui.add(egui::TextEdit::singleline(&mut g.name).hint_text("Guitar, e.g. Stratocaster").desired_width(170.0)).changed();
                         changed |= ui.add(egui::TextEdit::singleline(&mut g.pickups).hint_text("Pickups, e.g. single coils").desired_width(170.0)).changed();
                         changed |= ui.add(egui::TextEdit::singleline(&mut g.tuning).hint_text("Tuning").desired_width(90.0)).changed();
