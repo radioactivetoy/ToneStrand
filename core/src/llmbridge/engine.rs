@@ -707,7 +707,11 @@ impl Builder<'_, '_> {
                 if *shift && b.kind == Kind::Block && a.position != b.position {
                     return self.shift_block(&a, &b, m, *reinsert);
                 }
-                swap_commands(&self.sim, a.path, a.position, b.position)?;
+                // On the pedal two effects trade through a spare empty place. In a draft nothing is sent, so a full path
+                // swaps just as the editor window does when you drag one effect onto another in a tab that is not live.
+                if self.ctx.live {
+                    swap_commands(&self.sim, a.path, a.position, b.position)?;
+                }
                 let other = if b.kind == Kind::Block { b.model.map(|x| self.label(x)).unwrap_or_default() } else { "an empty slot".into() };
                 self.push(Change::Swap { path: a.path, a: a.position, b: b.position }, format!("Swap {} with {other}", self.label(m)))?;
             }
@@ -806,7 +810,8 @@ impl Builder<'_, '_> {
         if lane[lo..=hi].iter().any(|s| !matches!(s.kind, Kind::Block | Kind::Empty)) {
             return Err("a split or merge sits between the two slots; the effects cannot slide past it".into());
         }
-        let full = lane.iter().all(|s| s.kind != Kind::Empty);
+        // Only the pedal needs an empty place to slide through; a draft just reorders.
+        let full = self.ctx.live && lane.iter().all(|s| s.kind != Kind::Empty);
         if full && !reinsert {
             return Err(FULL_CHAIN_OFFER.into());
         }
@@ -1877,5 +1882,27 @@ mod tests {
         let (summary, j) = routing(&p, &c, 0).unwrap();
         assert_eq!(j["split"], false);
         assert!(summary.starts_with("Path 1: Input → Test Amp"), "{summary}");
+    }
+
+    #[test]
+    fn in_a_draft_a_full_path_can_swap_and_shift_like_the_window_does() {
+        let c = cat();
+        let p = two_blocks(&c, 0);
+        assert_eq!(p.slots().iter().filter(|s| s.kind == Kind::Empty).count(), 0, "no empty place");
+        let amp = p.slot_at(0).unwrap().model;
+        let swap = Op::Move { slot: 0, to: 1, shift: false, reinsert: false };
+        let pl = plan("", &[swap], &[], &p, &ctx(&c, false)).unwrap();
+        let mut q = p.clone();
+        let (cmds, _) = apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert!(cmds.is_empty(), "a draft sends nothing");
+        assert_eq!(q.slot_at(1).unwrap().model, amp);
+        let shift = Op::Move { slot: 0, to: 1, shift: true, reinsert: false };
+        let pl = plan("", &[shift], &[], &p, &ctx(&c, false)).unwrap();
+        let mut q = p.clone();
+        apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert_eq!(q.slot_at(1).unwrap().model, amp);
+        // On the pedal it is still refused: the window refuses it too.
+        let swap = Op::Move { slot: 0, to: 1, shift: false, reinsert: false };
+        assert!(plan("", &[swap], &[], &p, &ctx(&c, true)).is_err());
     }
 }
