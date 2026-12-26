@@ -135,6 +135,8 @@ assistant uses the answer.
 
 ## Through the ToneStrand Box
 
+The Box must be **ToneStrand Box 1.4.0 or newer**. It reports no firmware version, so the app reads the audio capability in `GET /api/relay`: `audio.version` 1 and `audio.revision` 2 or more. Revision 2 has correct sample bytes in every fetch (live pieces and whole clip alike, quiet clips too), the sweep, live fetching and 24000-frame pieces. A Box with no `audio`, or with audio but no revision (the test builds), counts as too old: the assistant is told to ask the player to update the Box to 1.4.0 or newer, or to use USB.
+
 When the pedal is connected through a Box (the app's link is a Box), `listen_to_pedal how=played` asks the Box to record
 instead of the computer's sound card. Protocol: `firmware/docs/audio-capture-protocol.md` in the tonestrand-box repository
 (version 1, draft). `core/src/ears/boxaudio.rs`: `GET /api/relay` says whether the firmware can record (`audio` present);

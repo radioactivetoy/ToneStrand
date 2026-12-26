@@ -119,7 +119,13 @@ fn explain(status: u16, v: &Value) -> String {
     format!("the Box could not record: {why}")
 }
 
-/// What the Box's firmware can do, from `GET /api/relay` (`audio` missing means it cannot record at all).
+/// The audio revision of ToneStrand Box 1.4.0: correct sample bytes in every fetch (live pieces and whole clip alike, quiet
+/// clips too), the sweep, live fetching and 24000-frame pieces. The Box reports no firmware version, so this decides: older
+/// test builds have audio but no `revision` and decode some clips wrongly.
+const MIN_AUDIO_REVISION: u64 = 2;
+
+/// What the Box's firmware can do, from `GET /api/relay` (`audio` missing, or without the needed revision, means it cannot
+/// be used to listen: the Box needs an update).
 pub struct Capability {
     /// The test signals it can play into the pedal ("sweep"); recording is always possible.
     pub signals: Vec<String>,
@@ -130,7 +136,7 @@ pub struct Capability {
 pub fn capability(http: &mut dyn BoxHttp) -> Result<Option<Capability>, String> {
     let r = http.call("GET", "/api/relay")?;
     let v = json(&r);
-    if v["audio"]["version"].as_u64() != Some(1) {
+    if v["audio"]["version"].as_u64() != Some(1) || v["audio"]["revision"].as_u64().unwrap_or(0) < MIN_AUDIO_REVISION {
         return Ok(None);
     }
     let signals =
@@ -584,6 +590,7 @@ mod tests {
         old_firmware: bool,
         /// Firmware with `live_fetch`: pieces are served while recording, up to the frames recorded so far.
         live: bool,
+        revision: u64,
         /// Fail every piece asked for while recording (500).
         live_fails: bool,
         /// Pieces served while recording are full-scale noise (damaged), or all pieces are.
@@ -613,6 +620,7 @@ mod tests {
                 wave: None,
                 old_firmware: false,
                 live: false,
+                revision: 2,
                 live_fails: false,
                 corrupt_live: false,
                 corrupt_all: false,
@@ -644,7 +652,7 @@ mod tests {
                 return reply(
                     200,
                     if self.audio {
-                        serde_json::json!({"audio": {"version": 1, "max_seconds": 10, "signals": self.signals, "live_fetch": self.live}})
+                        serde_json::json!({"audio": {"version": 1, "revision": self.revision, "max_seconds": 10, "signals": self.signals, "live_fetch": self.live}})
                     } else {
                         serde_json::json!({"relay_only": true})
                     },
@@ -952,6 +960,18 @@ mod tests {
         assert!(wet.iter().any(|s| *s < -0.05) && wet.iter().any(|s| *s > 0.05));
         let want = Fake::new().sample("12", 1000);
         assert!((wet[1000] - (want.0 + want.1) * 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn only_audio_revision_two_or_newer_counts_older_test_builds_need_an_update() {
+        let _g = serial();
+        for (revision, usable) in [(0, false), (1, false), (2, true), (3, true)] {
+            let mut f = Fake::new();
+            f.revision = revision;
+            assert_eq!(capability(&mut f).unwrap().is_some(), usable, "revision {revision}");
+            assert_eq!(run(&mut f).unwrap().is_some(), usable, "revision {revision}");
+            assert_eq!(f.calls.iter().any(|c| c.contains("/record")), usable, "an old Box is not asked to record");
+        }
     }
 
     #[test]

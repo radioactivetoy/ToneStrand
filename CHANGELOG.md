@@ -2,7 +2,7 @@
 
 ## 1.2.0 - 2026-12-26
 
-Listening through the ToneStrand Box, and more for the assistant to hear. Nothing changes for people who leave the assistant off (it is off by default). Listening through the Box needs a Box with the newer firmware; with an older Box ToneStrand says so and listening works by USB as before.
+Listening through the ToneStrand Box, and more for the assistant to hear. Nothing changes for people who leave the assistant off (it is off by default). Listening through the Box needs **ToneStrand Box 1.4.0 or newer** (the Box reports no version, so ToneStrand reads `audio.revision` 2 or more from `GET /api/relay`). With an older Box, including the test builds, ToneStrand tells the assistant "Update the ToneStrand Box to 1.4.0 or newer to listen through it" (or to use USB), and listening by USB works as before.
 
 ### Added
 
@@ -24,6 +24,8 @@ Listening through the ToneStrand Box, and more for the assistant to hear. Nothin
 - Fetching a recording from the Box is much faster: one connection, half-second pieces, and the dry guitar as a single channel (needs the newer Box firmware; older firmware still works, slowly).
 
 ### Status
+
+**Known issue (Box firmware):** after a Box restart that leaves the pedal powered, the editing channel may not answer; switching the Box's power off and on, or replugging the pedal's USB cable, fixes it.
 
 Tried on an HX Stomp on Windows with a ToneStrand Box: listening to a played riff through the Box, a quiet test sweep (-40 dBFS) through the Box, and a before-and-after comparison of a Tube Screamer through the Box with live fetching. The effect of the pedal's VOLUME knob and of the Output block's Level on the USB recording was measured too (the knob changes nothing; Level -60 dB silences it), which is why the card asks to turn the amp down or unplug it. **Not yet tried on a pedal or a Box:**
 - a played take on the very newest Box firmware (the one that fixes quiet takes being read too loud);

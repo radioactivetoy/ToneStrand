@@ -92,7 +92,7 @@ pub(super) fn listen_signal_via_box(host: String, token: String, level_dbfs: Opt
 }
 
 /// What the assistant is told when listening is asked for while the pedal is connected through the Box.
-const VIA_BOX: &str = "cannot listen now: the pedal is connected through the ToneStrand Box, which carries only editing, not sound. Listening needs the pedal plugged into this computer by USB. Ask the player to move the pedal's USB cable from the Box to the computer, connect ToneStrand to the pedal by USB, and try again. Do not ask them to check drivers.";
+const VIA_BOX: &str = "cannot listen now: the pedal is connected through a ToneStrand Box whose firmware is too old to listen through. Ask the player to update the ToneStrand Box to 1.4.0 or newer to listen through it, or to plug the pedal into this computer by USB and connect ToneStrand to it, and try again. Do not ask them to check drivers.";
 
 #[derive(Default)]
 pub(super) struct Llm {
@@ -556,7 +556,7 @@ impl App {
         }
     }
 
-    /// Whether the connected pedal is reached through a ToneStrand Box (which carries only editing, no audio, for now).
+    /// Whether the connected pedal is reached through a ToneStrand Box.
     pub(super) fn llm_via_box(&self) -> bool {
         self.link.is_some() && matches!(self.last_target, Some(Target::Box { .. }))
     }
