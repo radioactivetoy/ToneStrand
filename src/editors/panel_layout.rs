@@ -16,7 +16,12 @@ fn block_extra(ui: &mut egui::Ui, extra: &str) {
     if extra.is_empty() {
         return;
     }
-    let room = (ui.available_width() - 470.0).max(60.0);
+    // The buttons need about 350; in less room than a few words, a "?" carries the line instead of "based ...".
+    let room = ui.available_width() - 370.0;
+    if room < 110.0 {
+        theme::help(ui, extra);
+        return;
+    }
     ui.scope(|ui| {
         ui.set_max_width(room);
         ui.add(egui::Label::new(RichText::new(extra).color(muted())).truncate()).on_hover_text(extra);

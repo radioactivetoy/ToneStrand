@@ -172,6 +172,7 @@ impl eframe::App for App {
         if !cfg!(target_os = "android") && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T)) {
             self.view = if self.view == View::Tests { View::Editor } else { View::Tests };
         }
+        self.phone_notice(ctx);
         self.studio_top_bar(ctx);
         self.status_bar(ctx);
         self.left_panel(ctx);

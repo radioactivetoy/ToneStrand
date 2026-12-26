@@ -104,6 +104,7 @@ page or file.
 | `TONESTRAND_TOUCH` | Any value: use the touch layouts (bigger Focus pad, buttons and snap radius) on the desktop |
 | `TONESTRAND_TABS` | Press Tab this many times in a picture (to see where the keyboard focus goes) |
 | `TONESTRAND_SETTINGS` | With `TONESTRAND_PAGE=settings`: the category to show (`general`, `display`, `editor`, `libraries`, `pedal`, `effects`, `assistant`, `about`) |
+| `TONESTRAND_CHAIN_H` | `300`: the chain area's height in points in the editor, as if the divider between the chain and the knobs had been dragged (for pictures) |
 | `TONESTRAND_PIN` | `1`: show the effects list pinned beside the editor (not saved) |
 | `TONESTRAND_T3K` | `demo` or `demo-detail`: with `TONESTRAND_PAGE=irs`, draw the TONE3000 page with made-up results (for pictures) |
 | `TONESTRAND_PICK` | With `TONESTRAND_OPEN` and `TONESTRAND_SELECT` (a pedal preset): open "Change the effect" on the selected block, searching for this text (for pictures) |

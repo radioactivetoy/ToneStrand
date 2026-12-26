@@ -21,7 +21,7 @@ impl App {
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Pedal self-test").size(24.0).strong());
+                    theme::page_title(ui, "Pedal self-test");
                     theme::pill(ui, "HIDDEN · Ctrl+Shift+T", orange());
                     theme::help(
                         ui,

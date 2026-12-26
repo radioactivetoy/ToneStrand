@@ -28,6 +28,34 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         .inner
 }
 
+/// The title of a page, the same on every page (Library, IRs, Settings, self-test): 22 points, bold.
+pub fn page_title(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    ui.label(egui::RichText::new(text).size(22.0).strong())
+}
+
+/// A choice in a list or a row of chips, picked or not: the picked one has the same look as the page switch at the
+/// top and the segmented controls (accent fill, `on_accent()` text), the others are plain. `ui.selectable_label` takes
+/// its look from egui's text selection colours instead, which is not the same.
+pub fn choice(ui: &mut egui::Ui, on: bool, text: impl Into<String>) -> egui::Response {
+    let text = egui::RichText::new(text.into()).color(if on { on_accent() } else { ink() });
+    ui.add(
+        egui::Button::new(text)
+            .fill(if on { accent_fill() } else { Color32::TRANSPARENT })
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(7)),
+    )
+}
+
+/// `ui.selectable_value` with `choice`'s look.
+pub fn choice_value<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, value: V, text: impl Into<String>) -> egui::Response {
+    let mut r = choice(ui, *current == value, text);
+    if r.clicked() && *current != value {
+        *current = value;
+        r.mark_changed();
+    }
+    r
+}
+
 /// A small section title.
 pub fn section(ui: &mut egui::Ui, text: &str) {
     ui.label(egui::RichText::new(text).small().strong().color(muted()));

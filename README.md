@@ -158,7 +158,7 @@ page. For Windows, in either form:
   administrator rights needed), adds a Start menu entry and an uninstaller. Beside it is
   `ToneStrand-Setup-<version>.exe.sha256`, its SHA-256 checksum (the app's "Update now" checks it for you).
 - **`ToneStrand-<version>-windows.zip`**: portable. Unzip anywhere and run `tonestrand.exe`.
-- **`ToneStrand-<version>-android-arm64.apk`**: the Android app, a work in progress for arm64 tablets and phones. The
+- **`ToneStrand-<version>-android-arm64.apk`**: the Android app, a work in progress for arm64 **tablets** (phones are not supported yet: some pages are cut off, and the app says so). The
   author has tried it on one tablet only; its main use is editing through the ToneStrand Box. It is not on the Play
   Store: sideload it (allow installing unknown apps for your browser or file manager, then open the file). Google Play
   Protect may warn because the app comes from outside the Play Store. If you have a debug test build installed,
@@ -220,7 +220,7 @@ pairings as the box's own documentation describes, then pair again.
 A small box (a Waveshare ESP32-P4-NANO) that you plug the pedal into by USB. It puts the pedal on your Wi-Fi, so ToneStrand edits it
 with no cable to the computer. Where there is no Wi-Fi, hold BOOT on the box for a few seconds and it makes its own network
 (**direct mode**) that the computer joins instead. For editing, the box only passes the pedal's USB traffic along; it never reads or
-changes your presets. It is also a Bluetooth MIDI device for setlist apps.
+changes your presets. It can also be a Bluetooth MIDI device for setlist apps: that is off until you switch it on (Settings, ToneStrand Boxes; needs Box firmware newer than 1.4.2).
 
 - Firmware, browser flasher (desktop Chrome or Edge), build and setup guides: **[radioactivetoy/tonestrand-box](https://github.com/radioactivetoy/tonestrand-box)**
   (flash it from https://radioactivetoy.github.io/tonestrand-box/).
