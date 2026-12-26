@@ -40,6 +40,10 @@ impl App {
         // TONESTRAND_LISTEN_DEMO=countdown|starting|recording|sweep|fetching|measuring|done|error|cancelled shows the listening panel.
         app.llm.listening = std::env::var("TONESTRAND_LISTEN_DEMO").ok().and_then(|v| llm_listen::Listening::demo(&v));
         app.picture_pick = std::env::var("TONESTRAND_PICK").ok();
+        // TONESTRAND_GIG_DEMO=1 shows the Gig check window with made-up findings, for a picture.
+        if std::env::var_os("TONESTRAND_GIG_DEMO").is_some() {
+            app.gig = Some(gig_window::GigState::demo());
+        }
         // TONESTRAND_REFUSAL=1 shows a made-up refusal, for a picture.
         app.refusal = std::env::var_os("TONESTRAND_REFUSAL").map(|_| {
             let action = device::RefusedAction::Change { block: 3, model: 0 };

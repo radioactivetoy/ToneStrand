@@ -19,6 +19,31 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+impl GigState {
+    /// Made-up findings, for a picture (`TONESTRAND_GIG_DEMO`).
+    pub(super) fn demo() -> GigState {
+        use tonestrand_core::gigcheck::Line;
+        let l = |what, level, says: &str| Line { what, level, says: says.to_owned() };
+        let lines = vec![
+            l("The Box", Level::Good, "It answers."),
+            l("Pedal", Level::Good, "Answers the opening handshake."),
+            l("Wi-Fi signal", Level::Warn, "Fair signal (-70 dBm). Move the Box or the router closer if you can."),
+            l("Wi-Fi drops", Level::Warn, "Lost the router 3 times since it started; the last was 10 minutes ago: the Box lost the router's signal (too weak, or the router was busy)."),
+            l("Restarts", Level::Note, "It was restarted since the last check (power on, 8 seconds ago), not by a fault."),
+            l("Memory", Level::Bad, "The Box's memory ran down to 20 KB since it started: it may crash. Restart it before the gig."),
+            l("Box software", Level::Unknown, "Could not be checked."),
+        ];
+        GigState {
+            name: "ToneStrand Box".into(),
+            host: "192.168.1.20".into(),
+            token: String::new(),
+            key: "demo".into(),
+            job: None,
+            report: Some(Report { lines, seen: None }),
+        }
+    }
+}
+
 impl App {
     /// Opens the window for a box and starts the check.
     pub(super) fn open_gig_check(&mut self, name: String, host: String, token: String) {
