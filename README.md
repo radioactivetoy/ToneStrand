@@ -2,7 +2,8 @@
 
 A desktop preset editor for Line 6 Helix-family pedals (HX Stomp, HX Stomp XL, HX Effects,
 Helix Floor / LT / Rack), connected over **USB** or wirelessly through a [**ToneStrand Box**](https://github.com/radioactivetoy/tonestrand-box).
-Besides editing every knob, you can steer an effect's character on a **Focus** pad (see below).
+Besides editing every knob, you can steer an effect's character on a **Focus** pad, and, if you switch it on, ask an
+**AI assistant** such as Claude to build and tweak presets with you (see below).
 
 Written in Rust with [egui](https://github.com/emilk/egui) / eframe. One self-contained
 program; no account, no cloud, and your presets are not sent to any online service. It does ask GitHub for a newer
@@ -26,6 +27,10 @@ the pad and several parameters move together, blended between the tones; the kno
 follows live. Nothing is written until you click or drag, a gesture is one undo step, and Revert goes back to how the effect
 was before. On a preset with snapshots it changes only the current one: the knobs it moves are put on snapshots. It has been used on an HX Stomp (the other Helix-family pedals share the effects but have not been tried), and it is something HX Edit does not have.
 Read [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) for how to use it and where the tones come from.
+
+![Settings, Assistant: the switch, Make drafts or Edit live, the buttons that add ToneStrand to an AI app, and the optional extras](docs/images/assistant-settings.png)
+
+*Settings > Assistant. It is off until you switch it on; here you choose between drafts and live editing and connect your AI app.*
 
 ![The ToneStrand editor connected to an HX Stomp: the pedal's presets on the left, the loaded preset's signal chain on top, the selected amp's knobs below](docs/images/editor.png)
 
@@ -117,7 +122,14 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   pictures and details, like captures, and download one to your library on request. Each download keeps its creator, license and
   TONE3000 page beside it, is checked for the A2 Lite block, and can be checked later for a newer version. Powered by TONE3000
   ([docs/TONE3000.md](docs/TONE3000.md)).
-- **AI assistant** (optional, off until you switch it on): an AI app such as Claude builds and edits presets with you and can listen to the pedal over USB; every change is checked, asks where it matters, and never saves to a slot ([docs/ASSISTANT.md](docs/ASSISTANT.md)).
+- **AI assistant** (optional, off until you switch it on): an AI app such as Claude looks up effects, builds presets and variations
+  of a sound, and edits the open preset, as a draft copy or live on the pedal. It knows your rig (guitars, pickups, tuning) and the
+  unit's limits. Every change is checked as a whole first, asks where it matters (a big level, gain, mix or feedback raise always
+  asks), can be undone, and it never saves to a slot ([docs/ASSISTANT.md](docs/ASSISTANT.md), [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md)).
+- **Ears** (optional, part of the assistant, off until you switch it on): the assistant can record you playing or play a quiet test
+  signal through the pedal over USB and gets loudness and a frequency curve as numbers, never the audio. It is used to level
+  snapshots and presets, check a preset for muddy or harsh sound, and match a tone to a recording. Every recording waits for your
+  click. It needs the pedal on USB (not through a Box) and has been tried on an HX Stomp on Windows ([docs/EARS.md](docs/EARS.md)).
 - **HXtra** (optional community firmware for HX Stomp): its snapshots 4-6 shown read only ([docs/HXTRA.md](docs/HXTRA.md)).
 - Effect photos and descriptions, real-gear names (optional), effect-type icons, DSP estimate
   per path, a dark or light look (or follow the computer), and a choice of accent colour in Settings.
@@ -233,6 +245,7 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 | [docs/TONE3000.md](docs/TONE3000.md) | The TONE3000 capture browser: sign-in, search, download, what the API gives and what was checked live |
 | [docs/ASSISTANT.md](docs/ASSISTANT.md) | The AI assistant in plain words: switching it on, what it can and cannot do, what always asks, listening to the pedal |
 | [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md) | The AI assistant (MCP): what it can do, the safety rules, how to connect it |
+| [docs/EARS.md](docs/EARS.md) | Listening to the pedal: what is recorded, the measurements, drivers per system, what was tried |
 | [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
 | [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
 | [docs/ANDROID.md](docs/ANDROID.md) | The Android app: building, what has been tried, releasing |
@@ -240,11 +253,11 @@ changes your presets. It is also a Bluetooth MIDI device for setlist apps.
 
 ## Status
 
-**Version 1.0.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
+**Version 1.1.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
 and have not been tried on real hardware, so back up before writing to them.
 
 Used daily on an HX Stomp, over USB and through a ToneStrand Box (live editing, IR upload and
-preset writes have been exercised with the self-test). Things not yet tried on real hardware
+preset writes have been exercised with the self-test). The AI assistant and its ears were tried on an HX Stomp on Windows only. Things not yet tried on real hardware
 are listed in [AGENTS.md](AGENTS.md#known-gaps-and-unverified-areas).
 
 **Helix LT (a user report, not tried by the author):** a user reported a Helix LT working over USB: connecting, presets,
