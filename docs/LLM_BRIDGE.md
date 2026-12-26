@@ -68,7 +68,7 @@ looper, or TONE3000 (and so none for its sign-in).
   step) are not measured on real sound. Say what you tried when you report a problem. The plain-language guide is
   [ASSISTANT.md](ASSISTANT.md).
 - Code: `core/src/llmbridge/` (rules, engine, channel), `src/cli/mcp.rs` (`--mcp`), `src/window/llm.rs` and
-  `llm_settings.rs` (app side). Design: `docs/superpowers/specs/2026-12-22-llm-mcp-bridge-design.md`.
+  `llm_settings.rs` (app side). Design: `docs/archive/superpowers/specs/2026-12-22-llm-mcp-bridge-design.md`.
 
 ## Tempo and what a draft copies
 

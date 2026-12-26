@@ -124,7 +124,7 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
   a Momentary switch for CC Toggle and Hotkey. Slot order is from live capture. On the loaded preset a
   change is written to the pedal's own requests where they suffice (ops 67/68/58, checked by reading back, else the edit buffer, op 21) and kept by "Save on pedal". A `.hlx` sent to the
   pedal carries its Command Center. The other units use a per-unit slot table from the documentation (not checked
-  on a unit; see docs/ROADMAP.md). An edit for a snapshot the pedal has not selected goes through the edit buffer (op 21),
+  on a unit; see docs/archive/ROADMAP.md). An edit for a snapshot the pedal has not selected goes through the edit buffer (op 21),
   because selecting it (op 88) would recall it.
   `docs/COMMAND_CENTER.md` has every type's field order and the live requests.
 - Device-preset lower lanes are drawn packed; `.hlx` lower lanes are still drawn by stored

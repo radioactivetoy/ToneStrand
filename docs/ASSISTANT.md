@@ -81,7 +81,7 @@ differ:
   channels, the test signal is refused.
 - **Linux:** the downloads (.deb, AppImage, tarball) do not include listening. Build it yourself with
   `libasound2-dev` installed and `cargo build --features linux-audio`.
-- **Over the ToneStrand Box (Wi-Fi):** not possible yet.
+- **Over the ToneStrand Box (Wi-Fi):** needs Box firmware 1.4.0 or newer; the Box records and sends the clip over Wi-Fi. Tried on an HX Stomp (see [EARS.md](EARS.md#through-the-tonestrand-box)).
 
 On an HX Stomp the test signal switches the preset's Input block to USB 5/6 for a few seconds and puts your own source
 back afterwards (not saved to the pedal). Your guitar is silent during it. Other units only get a check and a message
@@ -96,5 +96,5 @@ measure-edit-measure round.
 **Not tried yet:** the Input source, snapshot and preset coming back by themselves after a test signal or a comparison, stopping in the middle of a round, variations, the loudness reference, other units (Stomp XL, HX Effects, Helix), macOS and Linux listening, the safety limits on a real
 sound (the 80% / 30% caps are from knob ranges, not measured), the Antigravity and OpenAI buttons, the noise gate
 settings, comparing with MP3 or other non-WAV recordings (only generated WAV files were tried), whether the pedal's volume knob changes the recorded loudness,
-and recording through the Box. Use "Make drafts" first, keep your presets backed up, and report what you see with
+and long sessions through the Box. Use "Make drafts" first, keep your presets backed up, and report what you see with
 Activity > Problem report.
