@@ -1,4 +1,5 @@
 use super::*;
+use crate::msgpack::Value;
 use crate::session::Session;
 
 /// Commands on controllers, footswitches and the Command Center of the loaded preset.
@@ -20,6 +21,37 @@ pub(super) fn control_ops(s: &mut Session, send: &dyn Fn(Event), cmd: Cmd) -> Re
             s.assign_controller(block, cab, index, controller, cc).map_err(|e| e.to_string())?;
             read_live(s, send)?;
             send(Event::Done("Controller assigned".into()));
+        }
+        Cmd::AssignExpression { block, cab, index, controller, min, max } => {
+            s.assign_controller(block, cab, index, controller, 4).map_err(|e| e.to_string())?;
+            s.controller_bound(false, block, cab, index, min.clone()).map_err(|e| e.to_string())?;
+            s.controller_bound(true, block, cab, index, max.clone()).map_err(|e| e.to_string())?;
+            // Ask the pedal what it now holds, and show that in the window whatever it is.
+            let blob = s.read_current().map_err(|e| e.to_string())?;
+            let held = crate::devpreset::DevicePreset::parse(&blob).ok().and_then(|p| {
+                p.controllers().into_iter().find(|c| c.kind == 0 && c.wire == block && c.cab == cab && c.index as i64 == index)
+            });
+            read_live(s, send)?;
+            match held {
+                Some(c) if c.controller == controller && same_bound(&c.min, &min) && same_bound(&c.max, &max) => {
+                    send(Event::Done("Expression pedal assigned, range checked on the pedal".into()));
+                }
+                Some(c) => {
+                    return Err(format!(
+                        "The pedal did not keep the expression pedal as asked: it holds pedal {} from {} to {} (asked pedal {controller} from {} to {}). Check the assignment in ToneStrand.",
+                        c.controller,
+                        shown_bound(&c.min),
+                        shown_bound(&c.max),
+                        shown_bound(&min),
+                        shown_bound(&max)
+                    ));
+                }
+                None => {
+                    return Err(
+                        "The pedal does not show the expression pedal assignment after it was made. Check the preset in ToneStrand.".into(),
+                    )
+                }
+            }
         }
         Cmd::SnapshotKnobs { block, controller, indices } => {
             for index in indices {
@@ -51,4 +83,29 @@ pub(super) fn control_ops(s: &mut Session, send: &dyn Fn(Event), cmd: Cmd) -> Re
         _ => unreachable!("`execute` sends only this group's commands here"),
     }
     Ok(())
+}
+
+/// Two controller ends are the same when they differ by less than a rounding error (the pedal stores single floats).
+fn same_bound(a: &Value, b: &Value) -> bool {
+    match (a.as_f64(), b.as_f64()) {
+        (Some(x), Some(y)) => (x - y).abs() <= 1e-4 * (1.0 + x.abs().max(y.abs())),
+        _ => a == b,
+    }
+}
+
+fn shown_bound(v: &Value) -> String {
+    v.as_f64().map_or_else(|| "?".into(), |x| format!("{x:.2}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_controller_end_that_was_reset_to_the_full_range_is_not_the_same() {
+        assert!(same_bound(&Value::F32(3.0), &Value::F64(3.0)));
+        assert!(same_bound(&Value::F32(0.1), &Value::F64(0.1)));
+        assert!(!same_bound(&Value::F32(10.0), &Value::F64(6.0)));
+        assert!(!same_bound(&Value::F32(0.0), &Value::F64(3.0)));
+    }
 }

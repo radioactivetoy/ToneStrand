@@ -541,8 +541,8 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
             param: need_s(v, "param")?,
             cab: v.get("cab").and_then(Value::as_bool).unwrap_or(false),
             exp: u8::try_from(need_uint(v, "exp", "the expression pedal number, from 1")?).map_err(|_| ProtocolError::Bad("'exp' is 1 to 3".into()))?,
-            min: v.get("min").and_then(Value::as_f64).filter(|x| x.is_finite()),
-            max: v.get("max").and_then(Value::as_f64).filter(|x| x.is_finite()),
+            min: end(v, "min")?,
+            max: end(v, "max")?,
         },
         "unassign_exp" => Op::UnassignExp {
             slot: slot()?,
@@ -555,6 +555,24 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
         )))
         }
     })
+}
+
+/// One end of an expression pedal's range: absent means the knob's own end, but a value that is there and is not a
+/// finite number is refused, so a wrong range is never silently turned into the full one.
+fn end(v: &Value, key: &str) -> Result<Option<f64>, ProtocolError> {
+    for wrong in ["from", "to"] {
+        if v.get(wrong).is_some() {
+            return Err(ProtocolError::Bad(format!("assign_exp takes 'min' and 'max' for the range, not '{wrong}'")));
+        }
+    }
+    match v.get(key) {
+        None => Ok(None),
+        Some(x) => x
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map(Some)
+            .ok_or_else(|| ProtocolError::Bad(format!("'{key}' must be a number (the knob's value at that end of the pedal)"))),
+    }
 }
 
 fn sources(v: &Value) -> Result<Vec<Source>, ProtocolError> {
@@ -925,6 +943,23 @@ mod tests {
         }
         for n in ["set_access", "set_settings", "update_settings", "grant_access", "set_permission"] {
             assert!(matches!(parse_call(n, &json!({})), Err(ProtocolError::NotAllowed(_))), "{n}");
+        }
+    }
+
+    #[test]
+    fn an_expression_range_that_is_not_a_number_is_refused_not_turned_into_the_full_range() {
+        let edit = |op: serde_json::Value| parse_call("edit_preset", &json!({"ops": [op]}));
+        let base = |extra: serde_json::Value| {
+            let mut v = json!({"op": "assign_exp", "slot": 1, "param": "Drive", "exp": 1});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        assert!(edit(base(json!({"min": 3, "max": 6}))).is_ok());
+        assert!(edit(base(json!({}))).is_ok(), "no range at all means the knob's own range");
+        for bad in [json!({"min": "3", "max": 6}), json!({"min": 3, "max": null}), json!({"from": 3, "to": 6})] {
+            assert!(edit(base(bad.clone())).is_err(), "{bad}");
         }
     }
 

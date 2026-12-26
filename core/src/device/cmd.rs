@@ -209,6 +209,16 @@ pub enum Cmd {
         controller: i64,
         cc: i64,
     },
+    /// An expression pedal on a knob, with its range: assign, set both ends, then read the preset back and check that
+    /// the pedal kept exactly that (a wrong range is reported, never left silently).
+    AssignExpression {
+        block: i64,
+        cab: bool,
+        index: i64,
+        controller: i64,
+        min: Value,
+        max: Value,
+    },
     UnassignController {
         block: i64,
         cab: bool,
@@ -365,6 +375,7 @@ impl Cmd {
                     | Cmd::SetCommand { .. }
                     | Cmd::SnapshotKnobs { .. }
                     | Cmd::ControllerBound { .. }
+                    | Cmd::AssignExpression { .. }
                     | Cmd::ControllerCc { .. }
             )
     }
@@ -384,6 +395,7 @@ impl Cmd {
                 | Cmd::RestoreBlock { .. }
                 | Cmd::CopySnapshot { .. }
                 | Cmd::AssignController { .. }
+                | Cmd::AssignExpression { .. }
                 | Cmd::UnassignController { .. }
                 | Cmd::AssignFootswitch { .. }
                 | Cmd::UnassignFootswitch { .. }

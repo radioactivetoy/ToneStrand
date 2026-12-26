@@ -279,9 +279,14 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             list.push(c);
             preset.set_controllers(&list);
             if ctx.live {
-                cmds.push(Cmd::AssignController { block: w, cab: *cab, index: *index as i64, controller: *exp, cc: 4 });
-                cmds.push(Cmd::ControllerBound { max: false, block: w, cab: *cab, index: *index as i64, value: to_value(&old, *min) });
-                cmds.push(Cmd::ControllerBound { max: true, block: w, cab: *cab, index: *index as i64, value: to_value(&old, *max) });
+                cmds.push(Cmd::AssignExpression {
+                    block: w,
+                    cab: *cab,
+                    index: *index as i64,
+                    controller: *exp,
+                    min: to_value(&old, *min),
+                    max: to_value(&old, *max),
+                });
             }
             Ok(vec![Change::UnassignExp { path: *path, position: *position, cab: *cab, index: *index }])
         }
@@ -2058,7 +2063,8 @@ mod tests {
         assert!(plan("", &[assign(0, 9, None, None)], &[], &p, &ctx(&c, false)).is_err());
         let pl = plan("", &[assign(0, 1, Some(0.1), Some(0.8))], &[], &p, &ctx(&c, true)).unwrap();
         let (cmds, _) = apply(&pl, &mut p, &ctx(&c, true)).unwrap();
-        assert!(matches!(cmds[0], Cmd::AssignController { controller: 1, .. }), "assigned first");
-        assert!(cmds.iter().filter(|c| matches!(c, Cmd::ControllerBound { .. })).count() == 2, "both ends set");
+        assert_eq!(cmds.len(), 1, "one command that assigns, sets both ends and checks them");
+        let Cmd::AssignExpression { controller, min, max, .. } = &cmds[0] else { panic!("not the expression command") };
+        assert_eq!((*controller, min.as_f64(), max.as_f64()), (1, Some(0.1f32 as f64), Some(0.8f32 as f64)));
     }
 }
