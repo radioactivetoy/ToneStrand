@@ -111,9 +111,9 @@ pub fn pane(
             match label.strip_prefix("📁 ") {
                 Some(rest) => {
                     theme::folder_icon(ui, muted());
-                    ui.selectable_label(selected, rest.to_owned())
+                    theme::choice(ui, selected, rest)
                 }
-                None => ui.selectable_label(selected, label),
+                None => theme::choice(ui, selected, label),
             }
         })
         .inner

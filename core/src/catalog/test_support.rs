@@ -13,7 +13,7 @@ pub fn mini_hx_edit_dir() -> PathBuf {
     w(
         "Helix.sym",
         r#"[
-  {"symbol": "TS_TestAmp", "parameters": ["TS_Drive", "TS_Mode"]},
+  {"symbol": "TS_TestAmp", "parameters": ["TS_Drive", "TS_Mode", "TS_Out"]},
   {"symbol": "TS_TestCab", "parameters": ["TS_Size"]},
   {"symbol": "TS_TestDelayStereo", "parameters": ["TS_Time", "TS_Mix"]},
   {"symbol": "TS_OldDelay", "parameters": ["TS_Time"]},
@@ -27,7 +27,8 @@ pub fn mini_hx_edit_dir() -> PathBuf {
   {"symbolicID": "TS_TestAmp", "name": "Test Amp", "load": 12.5, "cablink": "TS_TestCab",
    "params": [
      {"symbolicID": "TS_Drive", "name": "Drive", "valueType": 1, "displayType": "ts_percent", "min": 0, "max": 1, "default": 0.5},
-     {"symbolicID": "TS_Mode", "name": "Mode", "valueType": 0, "displayType": "ts_mode", "min": 0, "max": 2, "default": 1}
+     {"symbolicID": "TS_Mode", "name": "Mode", "valueType": 0, "displayType": "ts_mode", "min": 0, "max": 2, "default": 1},
+     {"symbolicID": "TS_Out", "name": "Output", "valueType": 1, "displayType": "ts_db", "min": -20, "max": 20, "default": 0}
    ]},
   {"symbolicID": "TS_TestCab", "name": "Test Cab", "load": 7,
    "params": [{"symbolicID": "TS_Size", "name": "Size", "valueType": 1, "displayType": "ts_percent", "min": 0, "max": 1, "default": 0.25}]},
@@ -51,6 +52,7 @@ pub fn mini_hx_edit_dir() -> PathBuf {
   "ts_percent": {"dspToDisplayScale": 100, "formatUnits": "%.0f %%"},
   "ts_time": {"format": [{"lowerBound": 0, "upperBound": 1, "unitsMultiplier": 1000, "formatUnits": "%.0f ms"},
                           {"lowerBound": 1, "upperBound": 100, "unitsMultiplier": 1, "formatUnits": "%.2f s"}]},
+  "ts_db": {"dspToDisplayScale": 1, "formatUnits": "%.1f dB"},
   "ts_mode": {"format": ["Clean", "Crunch", "Lead"]}
 }"#,
     );

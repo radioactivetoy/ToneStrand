@@ -38,6 +38,32 @@ struct Batch {
     /// slot positions, so it only goes ahead while that same preset is still loaded.
     preset: Option<(i64, i64)>,
     applied: bool,
+    /// What the preset looked like right after the edit (`fingerprint`), to tell later hand edits from the assistant's.
+    after_print: String,
+}
+
+/// What matters about a preset, as text: effects, their settings (rounded, so the pedal's echo does not count as a
+/// change), snapshot names and per-snapshot values. Two presets with the same print read the same to the player.
+fn fingerprint(kind: &DocKind) -> String {
+    use std::fmt::Write;
+    let num = |v: &crate::msgpack::Value| v.as_f64().map_or_else(|| format!("{v:?}"), |x| format!("{x:.4}"));
+    match kind {
+        DocKind::Hlx { json } => json.to_string(),
+        DocKind::Device { preset, .. } => {
+            let mut out = String::new();
+            for s in preset.slots() {
+                let vals: Vec<String> = s.values.iter().map(num).collect();
+                let _ =
+                    write!(out, "{}/{} {:?} {:?} {:?} {:?} {};", s.path, s.position, s.kind, s.model, s.paired, s.enabled, vals.join(","));
+            }
+            let _ = write!(out, "{:?};", preset.snapshot_names());
+            for (k, v) in preset.snapshot_controlled() {
+                let vals: Vec<String> = v.iter().map(|x| x.as_ref().map_or("-".to_owned(), num)).collect();
+                let _ = write!(out, "{k:?}={};", vals.join(","));
+            }
+            out
+        }
+    }
 }
 
 /// An edit waiting for the person's click.
@@ -138,6 +164,11 @@ pub(super) struct Llm {
     /// The tab the assistant is editing in drafts mode.
     work_doc: Option<u64>,
     audit: Option<Audit>,
+    /// "Undo all" was pressed while the preset holds changes of the player's own: the names of those tabs, waiting for
+    /// the answer to the warning.
+    pub(super) undo_warn: Option<Vec<String>>,
+    /// How many dB the assistant has raised the levels by since the take (when it was made) its measurement rests on.
+    raised_since: Option<(Instant, f64)>,
     pub(super) error: Option<String>,
     /// What the last "Add to ..." click did, per app.
     pub(super) connect_notes: Vec<(String, String)>,
@@ -298,8 +329,58 @@ impl App {
         self.llm.error = None;
     }
 
+    /// Reads the log file in if it has not been yet, so earlier sessions show even while the assistant is off.
+    pub(super) fn llm_audit_open(&mut self) {
+        self.llm.audit.get_or_insert_with(|| Audit::new(audit_path()));
+    }
+
     pub(super) fn llm_audit_lines(&self) -> Vec<String> {
         self.llm.audit.as_ref().map(|a| a.lines().to_vec()).unwrap_or_default()
+    }
+
+    /// What the pedal last measured for the preset and snapshot that are loaded now, from the player's own playing: only
+    /// for live edits, only while fresh, and carrying what the assistant has raised since. Never used to skip an ask.
+    fn llm_measured(&self, live: bool) -> Option<tonestrand_core::llmbridge::limits::Measured> {
+        if !live {
+            return None;
+        }
+        let guard = self.llm.last_take.lock().unwrap_or_else(|e| e.into_inner());
+        let (at, answer) = guard.as_ref()?;
+        let raised = self.llm.raised_since.filter(|(t, _)| t == at).map_or(0.0, |(_, db)| db);
+        let r = &self.settings.llm.levels;
+        tonestrand_core::llmbridge::limits::measured_from(
+            answer,
+            self.llm_pedal_state().as_ref(),
+            at.elapsed().as_secs(),
+            raised,
+            r.target_lufs + r.solo_db,
+        )
+    }
+
+    /// The assistant raised levels by `db`: the measurement no longer describes the sound, so the raise is added to it.
+    fn llm_note_raised(&mut self, db: f64) {
+        let at = self.llm.last_take.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(t, _)| *t);
+        if let Some(at) = at {
+            let before = self.llm.raised_since.filter(|(t, _)| *t == at).map_or(0.0, |(_, d)| d);
+            self.llm.raised_since = Some((at, before + db));
+        }
+    }
+
+    /// Something the player did, for the log.
+    fn llm_event(&mut self, text: &str) {
+        self.llm.audit.get_or_insert_with(|| Audit::new(audit_path())).event(text);
+    }
+
+    pub(super) fn llm_audit_clear(&mut self) {
+        if let Some(a) = &mut self.llm.audit {
+            a.clear();
+        } else {
+            Audit::new(audit_path()).clear();
+        }
+    }
+
+    pub(super) fn llm_audit_file(&self) -> Option<std::path::PathBuf> {
+        audit_path()
     }
 
     fn llm_record(&mut self, call: &Call, outcome: &str) {
@@ -698,7 +779,7 @@ impl App {
             Ok(p) => p,
             Err(_) => return Reply::err("that saved preset could not be read"),
         };
-        let ctx = Ctx { cat, unit: preset.unit_for(self.unit, false), live: false };
+        let ctx = Ctx { cat, unit: preset.unit_for(self.unit, false), live: false, measured: None };
         Reply::ok(engine::preset_json(&preset, &ctx, n, false).to_string())
     }
 
@@ -709,8 +790,12 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx =
-            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
+        let ctx = Ctx {
+            cat,
+            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
+            live,
+            measured: None,
+        };
         let json = engine::preset_json(preset, &ctx, &self.docs[i].name, live).to_string();
         if live {
             self.llm.read_preset = self.llm_preset_id();
@@ -799,8 +884,12 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx =
-            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
+        let ctx = Ctx {
+            cat,
+            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
+            live,
+            measured: None,
+        };
         Reply::ok(checkup::check(preset, &ctx, c).to_string())
     }
 
@@ -812,8 +901,12 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx =
-            Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
+        let ctx = Ctx {
+            cat,
+            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
+            live,
+            measured: None,
+        };
         match levels::plan(preset, &ctx, l) {
             Ok(j) => Reply::ok(j.to_string()),
             Err(e) => Reply::err(e),
@@ -831,11 +924,13 @@ impl App {
                 return Some(Reply::err(e));
             }
         }
+        let measured = self.llm_measured(live);
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Some(Reply::err("the tab is not a pedal preset")) };
         let ctx = Ctx {
             cat: &cat,
             unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
             live,
+            measured,
         };
         let plan = match engine::plan(summary, ops, sources, preset, &ctx) {
             Ok(p) => p,
@@ -872,8 +967,9 @@ impl App {
         let doc_id = self.docs[i].id;
         let live_preset = self.llm_preset_id();
         let before = self.docs[i].before_edit();
+        let measured = self.llm_measured(live);
         let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, live), live };
+        let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, live), live, measured };
         let plan = match engine::plan(summary, ops, sources, preset, &ctx) {
             Ok(p) => p,
             Err(e) => return Reply::err(e),
@@ -885,9 +981,13 @@ impl App {
             Ok(r) => r,
             Err(e) => return Reply::err(e),
         };
+        if live && plan.raised_db > 0.0 {
+            self.llm_note_raised(plan.raised_db);
+        }
         self.docs[i].dirty = !live;
         self.track_history(i, before.clone(), None);
         let after = Arc::new(self.docs[i].kind.clone());
+        let after_print = fingerprint(&after);
         for c in cmds {
             self.send(c);
         }
@@ -920,6 +1020,7 @@ impl App {
             live,
             preset: if live { live_preset } else { None },
             applied: true,
+            after_print,
         });
         Reply::ok(result.to_string())
     }
@@ -1033,7 +1134,7 @@ impl App {
             },
         };
         let preset = &base;
-        let ctx = Ctx { cat: &cat, unit, live: false };
+        let ctx = Ctx { cat: &cat, unit, live: false, measured: None };
         match engine::draft(name, summary, blocks, snapshot_names, tempo_bpm, sources, preset, &ctx) {
             Ok((d, mut plan)) => {
                 if let Some(f) = &from_file {
@@ -1058,6 +1159,7 @@ impl App {
                     forward: plan.changes,
                     inverse: Vec::new(),
                     before: kind.clone(),
+                    after_print: fingerprint(&kind),
                     after: kind,
                     live: false,
                     preset: None,
@@ -1076,6 +1178,8 @@ impl App {
             return;
         }
         let p = self.llm.pending.remove(0);
+        let what: String = if p.summary.is_empty() { p.plan.lines.first().cloned().unwrap_or_default() } else { p.summary.clone() };
+        self.llm_event(&format!("{}: {what}", if accept { "approved" } else { "declined" }));
         // The card was made for live or for drafts; if the setting changed while it was open, it no longer applies.
         if accept && self.llm_target().map(|(_, live)| live).ok() != Some(p.live) {
             let _ = p.reply.send(Reply::err(
@@ -1112,6 +1216,11 @@ impl App {
             return;
         };
         self.llm_set_state(i, self.llm.batches.len() - 1, live, !applied);
+        self.llm_event(if applied {
+            "heard the preset before the assistant's change"
+        } else {
+            "heard the preset after the assistant's change"
+        });
     }
 
     fn llm_set_state(&mut self, i: usize, b: usize, live: bool, apply: bool) {
@@ -1129,7 +1238,7 @@ impl App {
                 return;
             }
             let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return };
-            let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, true), live: true };
+            let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, true), live: true, measured: None };
             match engine::run(&changes, preset, &ctx) {
                 Ok(cmds) => cmds.into_iter().for_each(|c| self.send(c)),
                 Err(e) => {
@@ -1147,8 +1256,38 @@ impl App {
         self.llm.batches[b].applied = apply;
     }
 
+    /// The tabs whose preset has been changed by the player since the assistant's last edit there (their names).
+    /// Undo all puts such a preset back to how it was before the assistant, so those changes would go with it.
+    pub(super) fn llm_hand_edited(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (n, b) in self.llm.batches.iter().enumerate() {
+            let newest = self.llm.batches.iter().rposition(|x| x.doc_id == b.doc_id) == Some(n);
+            if !newest || !b.applied {
+                continue;
+            }
+            // Only edits of the player's own are looked for: a batch that was flipped to "before" is not applied.
+            if let Some(d) = self.docs.iter().find(|d| d.id == b.doc_id) {
+                if fingerprint(&d.kind) != b.after_print {
+                    out.push(d.name.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// "Undo all" as the player presses it: straight away, unless it would also take away changes of their own.
+    pub(super) fn llm_undo_all_ask(&mut self) {
+        let edited = self.llm_hand_edited();
+        if edited.is_empty() {
+            self.llm_undo_all();
+        } else {
+            self.llm.undo_warn = Some(edited);
+        }
+    }
+
     /// Put everything the assistant changed back, newest first.
     pub(super) fn llm_undo_all(&mut self) {
+        self.llm_event("undid everything the assistant changed");
         for b in (0..self.llm.batches.len()).rev() {
             if !self.llm.batches[b].applied {
                 continue;
@@ -1316,6 +1455,36 @@ impl App {
                 self.llm_decide(c);
             }
         }
+        if let Some(names) = &self.llm.undo_warn {
+            let mut choice = None;
+            egui::Window::new("Undo all will also remove your own changes")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(480.0);
+                    ui.label(format!("You changed {} after the assistant did.", names.join(", ")));
+                    ui.label("Undo all puts the preset back the way it was before the assistant started, so those changes of yours would go too.");
+                    ui.label(RichText::new("In a draft tab, Ctrl+Z brings them back. On the pedal's loaded preset it does not.").color(muted()));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Undo all anyway").clicked() {
+                            choice = Some(true);
+                        }
+                        if theme::primary_button(ui, "Keep my changes").clicked() {
+                            choice = Some(false);
+                        }
+                    });
+                });
+            if let Some(c) = choice {
+                self.llm.undo_warn = None;
+                if c {
+                    self.llm_undo_all();
+                } else {
+                    self.llm_event("kept their own changes (did not undo all)");
+                }
+            }
+        }
         let mut act = None;
         let mut guitar_changed = false;
         egui::Window::new("assistant-strip").title_bar(false).resizable(false).anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -44.0]).show(
@@ -1379,7 +1548,7 @@ impl App {
         }
         match act {
             Some(0) => self.llm_flip(),
-            Some(1) => self.llm_undo_all(),
+            Some(1) => self.llm_undo_all_ask(),
             Some(2) => {
                 self.settings.llm.enabled = false;
                 self.settings.save();
@@ -1507,6 +1676,44 @@ mod tests {
     }
 
     #[test]
+    fn undo_all_asks_first_when_the_player_changed_the_preset_after_the_assistant() {
+        let mut a = app_with_preset();
+        let original = encoded(&a, 0);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[("Mix", 0.3)]), reply: tx });
+        a.llm_decide(true);
+        let assistants = encoded(&a, 1);
+        // Nothing of the player's own yet: it goes straight through.
+        assert!(a.llm_hand_edited().is_empty());
+        a.llm_undo_all_ask();
+        assert!(a.llm.undo_warn.is_none());
+        assert_eq!(encoded(&a, 1), original);
+        a.llm_flip();
+        assert_eq!(encoded(&a, 1), assistants);
+        // The player removes the amp by hand.
+        if let DocKind::Device { preset, .. } = &mut a.docs[1].kind {
+            preset.clear_slot(0, 0);
+        }
+        assert_eq!(a.llm_hand_edited().len(), 1);
+        let edited = encoded(&a, 1);
+        a.llm_undo_all_ask();
+        assert!(a.llm.undo_warn.is_some(), "the player is asked first");
+        assert_eq!(encoded(&a, 1), edited, "and nothing has been undone yet");
+        a.llm_undo_all();
+        assert_eq!(encoded(&a, 1), original);
+    }
+
+    #[test]
+    fn the_players_clicks_are_in_the_log() {
+        let mut a = app_with_preset();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[]), reply: tx });
+        a.llm_decide(false);
+        let lines = a.llm_audit_lines();
+        assert!(lines.iter().any(|l| l.contains("you: declined: try it")), "{lines:?}");
+    }
+
+    #[test]
     fn undoing_a_live_edit_never_touches_another_preset_loaded_since() {
         let mut a = app_with_preset();
         let (link, cmds) = Link::for_tests();
@@ -1548,6 +1755,26 @@ mod tests {
         }
         a.current = Some((0, 0, "One".into()));
         (a, cmds)
+    }
+
+    #[test]
+    fn a_fresh_measurement_of_this_preset_counts_for_live_edits_only_and_carries_what_was_raised_since() {
+        let (mut a, _cmds) = live_app();
+        let state = a.llm_pedal_state().expect("a pedal state");
+        let take = serde_json::json!({"heard": {"lufs": -24.0, "peak_dbfs": -10.0},
+            "pedal": {"preset": state["preset"], "slot": state["slot"], "snapshot": state["snapshot"], "known": true, "changed_during_listening": false}});
+        assert!(a.llm_measured(true).is_none(), "nothing measured yet");
+        *a.llm.last_take.lock().unwrap() = Some((Instant::now(), take));
+        let m = a.llm_measured(true).expect("measured");
+        assert_eq!(m.lufs, Some(-24.0));
+        assert_eq!(m.reference_loudest_lufs, a.settings.llm.levels.target_lufs + a.settings.llm.levels.solo_db);
+        assert!(a.llm_measured(false).is_none(), "a draft makes no sound");
+        // The assistant raises the level by 5 dB: the measurement now stands for a louder sound.
+        a.llm_note_raised(5.0);
+        assert_eq!(a.llm_measured(true).unwrap().lufs, Some(-19.0));
+        // Another preset loaded: the measurement is not about it.
+        a.current = Some((0, 1, "Two".into()));
+        assert!(a.llm_measured(true).is_none());
     }
 
     #[test]

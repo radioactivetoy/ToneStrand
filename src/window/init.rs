@@ -29,6 +29,10 @@ impl App {
         };
         let mut app = App::bare(settings, cc.egui_ctx.clone(), tx_local.clone(), box_rx, library_dir);
         app.layout_override = layout_override;
+        // TONESTRAND_CHAIN_H=300: the chain area's height in points, as if the divider had been dragged (for pictures).
+        if let Some(h) = std::env::var("TONESTRAND_CHAIN_H").ok().and_then(|v| v.parse::<f32>().ok()) {
+            app.settings.chain_height = h;
+        }
         app.pin_override = std::env::var("TONESTRAND_PIN").is_ok_and(|v| v == "1");
         if let Some(v) = std::env::var("TONESTRAND_T3K").ok().filter(|v| v == "demo" || v == "demo-detail") {
             app.t3k = t3k::T3k::demo(v == "demo-detail");

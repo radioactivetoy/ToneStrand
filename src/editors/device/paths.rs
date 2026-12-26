@@ -292,7 +292,7 @@ pub(super) fn chain_section(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &m
             output,
             lower_output,
         };
-        let (hits, drawn) = egui::ScrollArea::horizontal().id_salt(format!("dchain-{path}")).show(ui, |ui| diagram.show_ends(ui)).inner;
+        let (hits, drawn) = chain::scrolling(ui, format!("dchain-{path}"), |ui| diagram.show_ends(ui));
         feeds.after_draw(ui, index, is_fed, &ends, drawn);
         for hit in hits {
             on_hit(hit, ui, ed, &lanes, selected, picker, &mut act);

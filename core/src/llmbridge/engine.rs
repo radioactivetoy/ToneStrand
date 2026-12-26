@@ -14,7 +14,8 @@ use crate::msgpack::Value;
 use crate::snapshots::family_of_device;
 
 use super::knowledge::{param_json, resolve_model};
-use super::limits::{judge, Verdict};
+use super::levels::leading_number;
+use super::limits::{judge, judge_measured, judge_raise_db, level_like, Measured, Verdict};
 use super::protocol::{BlockSpec, Op, Source};
 
 pub struct Ctx<'a> {
@@ -23,6 +24,9 @@ pub struct Ctx<'a> {
     pub unit: i64,
     /// The preset is the pedal's loaded preset: changes also go to the pedal.
     pub live: bool,
+    /// What the pedal last measured for the preset this edit is about (live edits only; `None`: nothing recent).
+    /// It only ever adds asks, on top of the caps.
+    pub measured: Option<Measured>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +106,8 @@ pub struct Plan {
     pub sources: Vec<Source>,
     /// Changes that undo this plan, in the order to apply them.
     pub inverse: Vec<Change>,
+    /// How many dB this plan raises the level knobs by (live edits; knobs that read in dB only).
+    pub raised_db: f64,
 }
 
 pub(super) fn wire(path: i64, position: usize) -> i64 {
@@ -429,11 +435,13 @@ struct Builder<'a, 'b> {
     sim: DevicePreset,
     plan: Plan,
     inverse: Vec<Vec<Change>>,
+    /// How many dB the level knobs of this edit are raised by together (knobs that read in dB only).
+    raised_db: f64,
 }
 
 impl Builder<'_, '_> {
     fn push(&mut self, c: Change, line: String) -> Result<(), String> {
-        let sim_ctx = Ctx { cat: self.ctx.cat, unit: self.ctx.unit, live: false };
+        let sim_ctx = Ctx { cat: self.ctx.cat, unit: self.ctx.unit, live: false, measured: None };
         // Per-snapshot changes are refused only on the live preset, which the sim is not.
         if self.ctx.live && matches!(c, Change::SnapOn { .. } | Change::SnapParam { .. } | Change::Tempo { .. }) {
             return Err("per-snapshot on/off and knob values can only be set in a draft (ask for a draft, or turn live editing off)".into());
@@ -535,7 +543,21 @@ impl Builder<'_, '_> {
         let to = clean_value(&meta, to, key)?;
         let vals = values_of(&self.sim, s, cab);
         let old = vals.get(index).and_then(Value::as_f64).ok_or_else(|| format!("{} knob '{key}' can't be set", self.label(model)))?;
-        if let Verdict::NeedsApproval(why) = judge(&meta, old, to) {
+        let mut verdict = judge(&meta, old, to);
+        if self.ctx.live {
+            // Live edits make sound now: what was measured (and how big a jump is) adds to the caps above.
+            if verdict == Verdict::Apply {
+                verdict = judge_measured(&meta, old, to, self.ctx.measured.as_ref());
+            }
+            if to > old && level_like(&meta) {
+                if let (Some(a), Some(b)) = (leading_number(&shown(&meta, old)), leading_number(&shown(&meta, to))) {
+                    if shown(&meta, to).contains("dB") && b > a {
+                        self.raised_db += b - a;
+                    }
+                }
+            }
+        }
+        if let Verdict::NeedsApproval(why) = verdict {
             self.plan.approvals.push(format!("{}: {why}", self.label(model)));
         }
         let line = format!(
@@ -885,6 +907,12 @@ impl Builder<'_, '_> {
 
     /// Checks on the whole preset after every step: the unit's limits and the document itself.
     fn finish(mut self) -> Result<Plan, String> {
+        self.plan.raised_db = self.raised_db;
+        if self.ctx.live {
+            if let Verdict::NeedsApproval(why) = judge_raise_db(self.raised_db, self.ctx.measured.as_ref()) {
+                self.plan.approvals.push(format!("Loudness: {why}"));
+            }
+        }
         let cat = self.ctx.cat;
         let fam = family_of_device(self.ctx.unit);
         let slots = self.sim.slots();
@@ -954,6 +982,7 @@ pub fn plan(summary: &str, ops: &[Op], sources: &[Source], preset: &DevicePreset
         sim: preset.clone(),
         plan: Plan { summary: summary.to_owned(), sources: sources.to_vec(), ..Plan::default() },
         inverse: Vec::new(),
+        raised_db: 0.0,
     };
     for (i, op) in ops.iter().enumerate() {
         b.op(op).map_err(|e| format!("step {} of {}: {e}. Nothing was changed.", i + 1, ops.len()))?;
@@ -990,7 +1019,7 @@ pub fn draft(
     for (i, n) in snapshot_names.iter().enumerate().take(base.snapshot_names().len()) {
         ops.push(Op::RenameSnapshot { snapshot: i + 1, name: n.clone() });
     }
-    let sim_ctx = Ctx { cat: ctx.cat, unit: ctx.unit, live: false };
+    let sim_ctx = Ctx { cat: ctx.cat, unit: ctx.unit, live: false, measured: None };
     let plan = plan(summary, &ops, sources, &base, &sim_ctx).map_err(|e| format!("draft '{name}': {e}"))?;
     let mut out = base;
     apply(&plan, &mut out, &sim_ctx)?;
@@ -1218,7 +1247,7 @@ mod tests {
     }
 
     fn ctx(cat: &Catalog, live: bool) -> Ctx<'_> {
-        Ctx { cat, unit: STOMP, live }
+        Ctx { cat, unit: STOMP, live, measured: None }
     }
 
     fn add(model: &str, params: &[(&str, f64)]) -> Op {
@@ -1654,13 +1683,40 @@ mod tests {
     }
 
     #[test]
+    fn a_live_raise_in_db_asks_by_what_was_measured_and_a_big_jump_asks_when_nothing_was_and_drafts_are_not_asked() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let out = |db: f64| Op::Set { slot: 0, param: "Output".into(), value: db, cab: false };
+        let live = |m: Option<Measured>| Ctx { cat: &c, unit: STOMP, live: true, measured: m };
+        let asks = |ops: &[Op], ctx: &Ctx| plan("", ops, &[], &p, ctx).unwrap().approvals;
+        // Nothing measured: 5 dB goes, 7 dB (inside the caps) asks, and it says why.
+        assert!(asks(&[out(5.0)], &live(None)).is_empty());
+        let a = asks(&[out(7.0)], &live(None));
+        assert!(a.iter().any(|l| l.contains("Loudness") && l.contains("nothing recent was measured")), "{a:?}");
+        // The same 7 dB on a quiet measurement goes ahead; on a loud one it asks, and so does any other raise.
+        let quiet = Measured { lufs: Some(-30.0), peak_dbfs: Some(-20.0), reference_loudest_lufs: -18.0 };
+        assert!(asks(&[out(7.0)], &live(Some(quiet))).is_empty());
+        let loud = Measured { lufs: Some(-12.0), peak_dbfs: Some(-4.0), reference_loudest_lufs: -18.0 };
+        assert!(!asks(&[out(2.0)], &live(Some(loud.clone()))).is_empty());
+        // Lowering is free, and the caps still apply on a quiet measurement (a raise past 80% of the range).
+        assert!(asks(&[out(-5.0)], &live(Some(loud))).is_empty());
+        let quiet = Measured { lufs: Some(-40.0), peak_dbfs: Some(-30.0), reference_loudest_lufs: -18.0 };
+        assert!(!asks(&[out(15.0)], &live(Some(quiet.clone()))).is_empty(), "the cap is not loosened");
+        // A draft makes no sound: no loudness asks there.
+        assert!(asks(&[out(7.0)], &Ctx { cat: &c, unit: STOMP, live: false, measured: None }).is_empty());
+        // The plan says how much it raises, for the app to carry.
+        let pl = plan("", &[out(7.0)], &[], &p, &live(Some(quiet))).unwrap();
+        assert!((pl.raised_db - 7.0).abs() < 1e-6, "{}", pl.raised_db);
+    }
+
+    #[test]
     fn the_input_block_is_read_by_name_and_set_by_name_with_the_guitar_silent_warning_and_one_undo() {
         use super::super::protocol::InputEdit;
         const REAL_STOMP: i64 = 2162694;
         let c = cat();
         let amp = c.number_of_symbol("TS_TestAmp").unwrap();
         let p = DevicePreset::path_for_tests(vec![DevicePreset::input_slot_for_tests(1), block_slot(&c, amp, None, true, true)]);
-        let ctx_live = Ctx { cat: &c, unit: REAL_STOMP, live: true };
+        let ctx_live = Ctx { cat: &c, unit: REAL_STOMP, live: true, measured: None };
         let j = preset_json(&p, &ctx_live, "Mine", true);
         let input = &j["inputs"][0];
         assert_eq!(input["source"], "Main L/R", "{j}");
@@ -1689,7 +1745,7 @@ mod tests {
         let j = preset_json(&q, &ctx_live, "Mine", true);
         assert_eq!(j["inputs"][0]["noise_gate"]["on"], false);
         // The same in a draft, with no pedal command; an unknown source is refused with the list; nothing to change is fine.
-        let ctx_draft = Ctx { cat: &c, unit: REAL_STOMP, live: false };
+        let ctx_draft = Ctx { cat: &c, unit: REAL_STOMP, live: false, measured: None };
         let pl = plan("", &[edit(Some("USB 5/6"), None, None)], &[], &p, &ctx_draft).unwrap();
         assert!(apply(&pl, &mut p.clone(), &ctx_draft).unwrap().0.is_empty());
         let e = plan("", &[edit(Some("Guitar"), None, None)], &[], &p, &ctx_draft).unwrap_err();
