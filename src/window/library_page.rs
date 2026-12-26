@@ -184,8 +184,9 @@ impl App {
                     let warning = dsp_warning(&cat, &json).map(|w| format!("\n\n{w}")).unwrap_or_default();
                     let name = crate::hlx::name(&json);
                     let now = self.presets.get(slot).cloned().unwrap_or_default();
+                    let preview = self.write_preview(slot, &now);
                     self.confirm = Some((
-                        format!("Write \"{name}\" into {} (now \"{now}\")?\n\nIt is converted from .hlx using the pedal's loaded preset as the template. The slot's current preset is backed up first.{warning}", slot_label(slot)),
+                        format!("Write \"{name}\" into {} (now \"{now}\")?\n\nIt is converted from .hlx using the pedal's loaded preset as the template.\n{preview}{warning}", slot_label(slot)),
                         Cmd::WriteHlx { setlist: self.setlist, index: slot as i64, name, json, cat, backup: self.backup_dir() },
                     ));
                 }
@@ -209,8 +210,9 @@ impl App {
                                 super::backups::strip_slot_label(stem).to_owned()
                             });
                             let now = self.presets.get(slot).cloned().unwrap_or_default();
+                            let preview = self.write_preview(slot, &now);
                             self.confirm = Some((
-                                format!("Write \"{name}\" into {} (now \"{now}\")?", slot_label(slot)),
+                                format!("Write \"{name}\" into {} (now \"{now}\")?\n\n{preview}", slot_label(slot)),
                                 Cmd::WriteSlot { setlist: self.setlist, index: slot as i64, name, doc, backup: self.backup_dir() },
                             ));
                         }
