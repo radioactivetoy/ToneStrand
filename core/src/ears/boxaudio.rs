@@ -20,26 +20,27 @@ const REPEATS: usize = 3;
 /// How long one request for a piece may take, and how long fetching a whole clip may take before it is given up.
 const PIECE_TIMEOUT: Duration = Duration::from_secs(30);
 const FETCH_LIMIT: Duration = Duration::from_secs(90);
-/// Why a fetched clip cannot be trusted, or `None`: nothing real is at full scale, that loud and as rough as white noise.
-/// A guitar through a preset peaks well under 0 dBFS. Even a very hot, distorted preset is smooth sample to sample: the mean
-/// absolute difference between neighbouring samples over the rms is 0.04 for processed music and 0.15 for a dry guitar, against
-/// 1.08 for the damaged clip from the Box, so only a ratio above `NOISE_RATIO` counts as damage.
+/// Why a fetched clip cannot be trusted, or `None`: nothing real is loud (rms -30 dBFS or more) and as rough as white noise.
+/// Real playing is smooth sample to sample: the mean absolute difference between neighbouring samples over the rms is 0.04 for
+/// processed music, 0.15 for a dry guitar and 0.23 for the test sweep, against 1.08 for the damaged live clip and 1.24 for a quiet
+/// room, which is rightly that rough but at -63 dBFS. A quiet clip decoded 256 times too loud keeps its roughness and is caught
+/// by the level. So only both together count as damage; roughness alone is a normal noise floor.
 const NOISE_RATIO: f64 = 0.6;
+const LOUD_DBFS: f64 = -30.0;
 fn damaged(wet: &[f32], dry: Option<&[f32]>) -> Option<&'static str> {
-    let loud_and_full_scale = |x: &[f32]| {
-        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+    let loud_noise = |x: &[f32]| {
         let rms = (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len().max(1) as f64).sqrt();
-        if peak < 0.99 || 20.0 * rms.max(1e-9).log10() < -9.0 {
+        if 20.0 * rms.max(1e-9).log10() < LOUD_DBFS {
             return false;
         }
         let rough = x.windows(2).map(|w| (w[1] - w[0]).abs() as f64).sum::<f64>() / x.len().saturating_sub(1).max(1) as f64;
         rough / rms.max(1e-9) > NOISE_RATIO
     };
-    if loud_and_full_scale(wet) {
-        return Some("the processed sound is at full scale and very loud, like noise");
+    if loud_noise(wet) {
+        return Some("the processed sound is loud and noise-like, not playing");
     }
-    if dry.is_some_and(loud_and_full_scale) {
-        return Some("the dry guitar is at full scale and very loud, like noise");
+    if dry.is_some_and(loud_noise) {
+        return Some("the dry guitar is loud and noise-like, not playing");
     }
     None
 }
@@ -865,6 +866,27 @@ mod tests {
         // A hot, clipped but smooth preset (full scale, rms about -3 dBFS) is not noise.
         let hot: Vec<f32> = (0..48_000).map(|i| ((i as f32 * 0.05).sin() * 3.0).clamp(-1.0, 1.0)).collect();
         assert_eq!(damaged(&hot, Some(&hot)), None);
+        // The same noise a quiet room makes, read 256 times too loud (-15 dBFS): damaged. At its true level (-63 dBFS): fine.
+        let room = |gain: f32| -> Vec<f32> {
+            let mut x = 12345u32;
+            (0..48_000)
+                .map(|_| {
+                    x = x.wrapping_mul(1664525).wrapping_add(1013904223);
+                    ((x >> 8) as f32 / 8_388_608.0 - 1.0) * gain
+                })
+                .collect()
+        };
+        assert!(damaged(&room(0.2), None).is_some());
+        assert_eq!(damaged(&room(0.2 / 256.0), None), None);
+        // The test sweep itself (60 to 14000 Hz, -24 dBFS) is smooth enough.
+        let sweep: Vec<f32> = (0..48_000 * 4)
+            .map(|i| {
+                let t = i as f64 / 48_000.0;
+                let k = (14000f64 / 60.0).ln() / 4.0;
+                (0.063 * (2.0 * std::f64::consts::PI * 60.0 * ((k * t).exp() - 1.0) / k).sin()) as f32
+            })
+            .collect();
+        assert_eq!(damaged(&sweep, None), None);
         let noise: Vec<f32> = (0..48_000).map(|i| if i % 2 == 0 { 1.0 } else { -1.0 }).collect();
         assert!(damaged(&noise, None).is_some() && damaged(&loud, Some(&noise)).is_some());
     }

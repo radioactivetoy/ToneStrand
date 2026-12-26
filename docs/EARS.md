@@ -150,11 +150,12 @@ the status shows another half second, the app asks for it (`pair=12` and the dry
 pieces end the live fetching for that clip; what was fetched stays and the rest comes after the recording, as without the flag
 (this is also what happens when the transfer is slower than the recording). Without the flag nothing changes.
 
-**Damaged clips.** After fetching, a clip is checked: the processed sound or the
-dry guitar is at full scale, very loud (peak at or above 0.99 and RMS at or above -9 dBFS) and as rough as white noise (mean difference between neighbouring samples over RMS above 0.6; processed music is about 0.04, a dry guitar 0.15, the damaged Box clip 1.08), which is noise, not playing. Such a clip is
-fetched again in full after the recording (live fetching off) before it is discarded, and the second fetch is the one measured. If that is
-still damaged, the answer is a plain error and no measurements (the Box's dropout count is not a trigger, since live fetching makes it count over a hundred for a few
-milliseconds; the existing limit of 50 ms of lost audio still applies).
+**Damaged clips.** After fetching, a clip is checked: the processed sound or the dry guitar is loud (RMS -30 dBFS or more) and as rough as
+white noise (mean difference between neighbouring samples over RMS above 0.6; processed music is about 0.04, a dry guitar 0.15, the test sweep
+0.23, a damaged Box clip 1.1 to 1.2). Neither alone is damage: a quiet room is rough but at -63 dBFS, and a clip decoded far too loud keeps its
+roughness. Such a clip is fetched again in full after the recording (live fetching off) before it is discarded, and the second fetch is the one
+measured. If that is still damaged, the answer is a plain error and no measurements (the Box's dropout count is not a trigger; the existing
+limit of 50 ms of lost audio still applies).
 The samples (24-bit, stereo) are mixed to mono and measured exactly as over USB, including the dry comparison. A clip with more
 than 50 ms of lost audio is refused ("try again"); smaller losses are reported in `box_recording` as `lost_audio_ms` and `lost_audio_matters` (true from 10 ms). The Box's own dropout count is left out: it is over a hundred per clip when fetching while recording, for a few milliseconds, and made the assistant warn about nothing. The card says the Box
 records and that it sends the clip over Wi-Fi.
