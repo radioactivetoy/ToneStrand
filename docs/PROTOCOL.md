@@ -40,7 +40,7 @@ is theirs. ToneStrand talks to a ToneStrand Box, a Helrig Box or a plain ToneRel
 | Liveness | the client must send something every 5 s (the box drops it after 6 s); ToneStrand sends `{"t":"ping"}` after 3 s of quiet |
 
 Direct mode (the box's own network, `192.168.4.1`, entered by holding BOOT for 2 to 4 seconds) uses the same protocol on that address.
-The box's Wi-Fi setup commands (`/api/cmd`) are not part of what ToneStrand uses and are not protected by the pairing token.
+The box's Wi-Fi setup commands (`/api/cmd`), `/ws` and the catalog upload are not part of what ToneStrand uses. Since Box 1.4.1 they need the pairing token (`Authorization: Bearer`), except for a device on the box's own network, which may set up Wi-Fi once that network has a password; older firmware answered to anyone on the network.
 
 Implemented in `wire.rs` (`BoxWire`) and `boxes.rs`. Large transfers through the box are paced
 more gently than over USB (see 3.4).

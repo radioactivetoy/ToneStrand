@@ -2,92 +2,132 @@
 
 use super::*;
 
-impl App {
-    /// Take the presets out of a device backup (.hxb) or setlist export (.hls) into the
-    /// library: a folder named after the file, with a folder per setlist, one .hlx per preset.
-    pub(super) fn import_backup(&mut self, file: &Path, into: &Path) -> Result<(usize, Vec<String>), String> {
-        let bytes = crate::files::read_capped(file, crate::backup::TOTAL_CEILING).map_err(|e| e.to_string())?;
-        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        let (setlists, irs) = if ext == "hxb" {
-            let c = crate::backup::read_hxb(&bytes)?;
-            (c.setlists, c.irs)
-        } else {
-            (vec![crate::backup::read_hls(&bytes)?], Vec::new())
-        };
-        let stem = device::sanitize(file.file_stem().and_then(|s| s.to_str()).unwrap_or("Backup"));
-        let base = into.join(&stem);
-        let mut n = 0;
-        let mut lines = Vec::new();
-        for s in &setlists {
-            let dir = if setlists.len() == 1 && ext == "hls" { base.clone() } else { base.join(device::sanitize(&s.name)) };
-            let _ = std::fs::create_dir_all(&dir);
-            let mut written = 0;
-            for p in &s.presets {
-                let path = crate::files::unique_path(&dir, &format!("{} {}.hlx", slot_label(p.slot), device::sanitize(&p.name)));
-                match crate::files::write_atomic(&path, &serde_json::to_vec_pretty(&p.hlx).unwrap_or_default()) {
-                    Ok(_) => written += 1,
-                    Err(e) => lines.push(format!("✖ {}: {e}", path.display())),
-                }
-            }
-            n += written;
-            let skipped = if s.skipped > 0 { format!(", {} unreadable slots skipped", s.skipped) } else { String::new() };
-            lines.push(format!(
-                "✔ {} -> {stem}/{}: {written} presets{skipped}",
-                file.file_name().and_then(|x| x.to_str()).unwrap_or("?"),
-                s.name
-            ));
-        }
-        if !irs.is_empty() {
-            // The backup's IRs go to the IR library, in a folder named after the backup.
-            let ir_dir = self.tone_dir().join(&stem);
-            let _ = std::fs::create_dir_all(&ir_dir);
-            let written = irs
-                .iter()
-                .filter(|ir| {
-                    crate::files::write_atomic(
-                        &crate::files::unique_path(&ir_dir, &crate::irs::file_name(ir.slot as i64, &ir.name)),
-                        &ir.wav,
-                    )
-                    .is_ok()
-                })
-                .count();
-            lines.push(format!("✔ {written} IRs -> IR library/{stem}"));
-            self.scan_tones();
-        }
-        Ok((n, lines))
-    }
+/// What an import did.
+pub(super) struct ImportDone {
+    n: usize,
+    report: Vec<String>,
+    /// IRs were written to the IR library (it needs a new look).
+    tones: bool,
+}
 
+/// Take the presets out of a device backup (.hxb) or setlist export (.hls) into `into`: a folder named after the
+/// file, with a folder per setlist, one .hlx per preset. The backup's IRs go to the IR library at `tone_dir`.
+/// Returns the preset count, report lines and whether IRs were written.
+fn import_backup(file: &Path, into: &Path, tone_dir: &Path) -> Result<(usize, Vec<String>, bool), String> {
+    let bytes = crate::files::read_capped(file, crate::backup::TOTAL_CEILING).map_err(|e| e.to_string())?;
+    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let (setlists, irs) = if ext == "hxb" {
+        let c = crate::backup::read_hxb(&bytes)?;
+        (c.setlists, c.irs)
+    } else {
+        (vec![crate::backup::read_hls(&bytes)?], Vec::new())
+    };
+    let stem = device::sanitize(file.file_stem().and_then(|s| s.to_str()).unwrap_or("Backup"));
+    let base = into.join(&stem);
+    let mut n = 0;
+    let mut lines = Vec::new();
+    for s in &setlists {
+        let dir = if setlists.len() == 1 && ext == "hls" { base.clone() } else { base.join(device::sanitize(&s.name)) };
+        let _ = std::fs::create_dir_all(&dir);
+        let mut written = 0;
+        for p in &s.presets {
+            let path = crate::files::unique_path(&dir, &format!("{} {}.hlx", slot_label(p.slot), device::sanitize(&p.name)));
+            match crate::files::write_atomic(&path, &serde_json::to_vec_pretty(&p.hlx).unwrap_or_default()) {
+                Ok(_) => written += 1,
+                Err(e) => lines.push(format!("✖ {}: {e}", path.display())),
+            }
+        }
+        n += written;
+        let skipped = if s.skipped > 0 { format!(", {} unreadable slots skipped", s.skipped) } else { String::new() };
+        lines.push(format!(
+            "✔ {} -> {stem}/{}: {written} presets{skipped}",
+            file.file_name().and_then(|x| x.to_str()).unwrap_or("?"),
+            s.name
+        ));
+    }
+    let tones = !irs.is_empty();
+    if tones {
+        // The backup's IRs go to the IR library, in a folder named after the backup.
+        let ir_dir = tone_dir.join(&stem);
+        let _ = std::fs::create_dir_all(&ir_dir);
+        let written = irs
+            .iter()
+            .filter(|ir| {
+                crate::files::write_atomic(&crate::files::unique_path(&ir_dir, &crate::irs::file_name(ir.slot as i64, &ir.name)), &ir.wav)
+                    .is_ok()
+            })
+            .count();
+        lines.push(format!("✔ {written} IRs -> IR library/{stem}"));
+    }
+    Ok((n, lines, tones))
+}
+
+/// The work of an import, apart from the window.
+fn run_import(files: &[PathBuf], dir: &Path, tone_dir: &Path) -> ImportDone {
+    let mut n = 0;
+    let mut tones = false;
+    let mut report = Vec::new();
+    for f in files {
+        let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        if ext == "hxb" || ext == "hls" {
+            match import_backup(f, dir, tone_dir) {
+                Ok((count, lines, t)) => {
+                    n += count;
+                    tones |= t;
+                    report.extend(lines);
+                }
+                Err(e) => report.push(format!("✖ {}: {e}", f.file_name().and_then(|s| s.to_str()).unwrap_or("?"))),
+            }
+        } else {
+            let shown = f.file_name().and_then(|s| s.to_str()).unwrap_or("?").to_owned();
+            match crate::files::copy_into(f, dir) {
+                Ok(to) => {
+                    n += 1;
+                    if to.file_name() != f.file_name() {
+                        let new = to.file_name().and_then(|s| s.to_str()).unwrap_or("?");
+                        report.push(format!("✔ {shown} was already there; kept both (new copy: {new})"));
+                    }
+                }
+                Err(e) => report.push(format!("✖ {shown}: {e}")),
+            }
+        }
+    }
+    ImportDone { n, report, tones }
+}
+
+impl App {
     /// Put preset files (.hlx, .hxpreset) and backups (.hxb, .hls) into the library folder
-    /// being shown, and report what happened. Used by Import and by dropping files.
+    /// being shown, and report what happened. Used by Import and by dropping files. The copying and unpacking
+    /// (a backup can be hundreds of MB) runs on another thread; `poll_imports` reports. Pictures (`--screenshot`)
+    /// do it here and now.
     pub(super) fn import_files(&mut self, files: Vec<PathBuf>) {
         let dir = self.lib.folder();
         let _ = std::fs::create_dir_all(&dir);
-        let mut n = 0;
-        let mut report = Vec::new();
-        for f in files {
-            let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            if ext == "hxb" || ext == "hls" {
-                match self.import_backup(&f, &dir) {
-                    Ok((count, lines)) => {
-                        n += count;
-                        report.extend(lines);
-                    }
-                    Err(e) => report.push(format!("✖ {}: {e}", f.file_name().and_then(|s| s.to_str()).unwrap_or("?"))),
-                }
-            } else {
-                let shown = f.file_name().and_then(|s| s.to_str()).unwrap_or("?").to_owned();
-                match crate::files::copy_into(&f, &dir) {
-                    Ok(to) => {
-                        n += 1;
-                        if to.file_name() != f.file_name() {
-                            let new = to.file_name().and_then(|s| s.to_str()).unwrap_or("?");
-                            report.push(format!("✔ {shown} was already there; kept both (new copy: {new})"));
-                        }
-                    }
-                    Err(e) => report.push(format!("✖ {shown}: {e}")),
-                }
-            }
+        let tone_dir = self.tone_dir();
+        if self.screenshot.is_some() {
+            let done = run_import(&files, &dir, &tone_dir);
+            self.finish_import(done);
+            return;
         }
+        self.scan.importing += 1;
+        let (tx, ctx) = (self.scan.import_tx.clone(), self.scan.ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(run_import(&files, &dir, &tone_dir));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Start of each frame: report the imports that finished.
+    pub(super) fn poll_imports(&mut self) {
+        while let Ok(done) = self.scan.import_rx.try_recv() {
+            self.scan.importing = self.scan.importing.saturating_sub(1);
+            self.finish_import(done);
+        }
+        self.lib.importing = self.scan.importing > 0;
+    }
+
+    fn finish_import(&mut self, done: ImportDone) {
+        let ImportDone { n, report, tones } = done;
         let failures = report.iter().filter(|l| l.starts_with('✖')).count();
         let (level, summary) = match (n, failures) {
             (_, 0) if n > 0 => (LogLevel::Good, format!("Imported {n} presets")),
@@ -97,6 +137,9 @@ impl App {
         self.note(level, summary);
         if !report.is_empty() {
             self.unit_report = Some((format!("Imported {n} presets"), report, false));
+        }
+        if tones {
+            self.scan_tones();
         }
         self.scan_library();
     }
@@ -293,5 +336,28 @@ impl App {
             Err(e) => self.note(LogLevel::Bad, format!("Could not save to the library: {e}")),
         }
         self.scan_library();
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    #[test]
+    fn an_import_copies_presets_and_reports_without_the_window() {
+        let d = std::env::temp_dir().join(format!("tonestrand-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (src, lib, tones) = (d.join("src"), d.join("lib"), d.join("tones"));
+        for x in [&src, &lib] {
+            std::fs::create_dir_all(x).unwrap();
+        }
+        std::fs::write(src.join("a.hlx"), "{}").unwrap();
+        std::fs::write(src.join("bad.hxb"), "not a backup").unwrap();
+        let done = run_import(&[src.join("a.hlx"), src.join("bad.hxb")], &lib, &tones);
+        assert_eq!(done.n, 1);
+        assert!(lib.join("a.hlx").exists());
+        assert!(!done.tones);
+        assert_eq!(done.report.iter().filter(|l| l.starts_with('✖')).count(), 1, "the unreadable backup is reported");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

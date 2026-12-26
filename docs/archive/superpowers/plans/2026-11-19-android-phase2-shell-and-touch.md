@@ -17,7 +17,7 @@ project packages it with `androidx.games:games-activity:4.4.0`. Platform-specifi
 0.6.1, cargo-ndk 4, NDK 27.2.12479018, Android SDK 35, Gradle 8.9 + AGP 8.7.3, JDK 17 (all installed under
 `%LOCALAPPDATA%\Android`), the `ToneStrand_Tablet` emulator (2560×1600, API 35, hardware keyboard on).
 
-**Spec:** `docs/superpowers/specs/2026-11-19-android-app-design.md` (sections 2, 3, 5, 7; phases 2 and 3 of section 8).
+**Spec:** `docs/archive/superpowers/specs/2026-11-19-android-app-design.md` (sections 2, 3, 5, 7; phases 2 and 3 of section 8).
 **Spike it builds on:** branch `spike-android` (`android/` there): what worked and every workaround below come from it.
 
 ## Global Constraints
@@ -60,14 +60,14 @@ project packages it with `androidx.games:games-activity:4.4.0`. Platform-specifi
 | `android/app/` (Gradle: `settings.gradle`, `build.gradle`, `gradle.properties`, `app/build.gradle`, `app/src/main/AndroidManifest.xml`) | Packaging with GameActivity. |
 | `android/build.ps1` | Build, strip, package, install and start on a device (`-Abi x86_64|arm64-v8a`, `-Device`). |
 | `docs/ANDROID.md` (new) | How to build and run the Android app; what was tried on what. |
-| `docs/superpowers/specs/2026-11-19-android-app-design.md` | Updated with the spike's findings (Task 1). |
+| `docs/archive/superpowers/specs/2026-11-19-android-app-design.md` | Updated with the spike's findings (Task 1). |
 | `.github/workflows/ci.yml` | An Android build job (informational). |
 
 ---
 
 ### Task 1: Library + desktop binary, platform pickers, spec update
 
-**Files:** Create `src/lib.rs`, `src/platform.rs`. Modify `src/main.rs`, `Cargo.toml`, the 10 files with `rfd::FileDialog` (`grep -rln "rfd::" src`), `docs/superpowers/specs/2026-11-19-android-app-design.md`.
+**Files:** Create `src/lib.rs`, `src/platform.rs`. Modify `src/main.rs`, `Cargo.toml`, the 10 files with `rfd::FileDialog` (`grep -rln "rfd::" src`), `docs/archive/superpowers/specs/2026-11-19-android-app-design.md`.
 
 **Interfaces:**
 - Produces: crate `tonestrand` (lib) with `pub mod window`, `pub mod cli`, `pub mod theme`, `pub mod editors`, `pub mod touch_text` (added in Task 3), the other app modules as `pub(crate)` or `pub` as needed, and `pub use tonestrand_core::{…}` exactly as `main.rs` has today. `window::App::new(cc, screenshot: Option<…>)` stays as is and is `pub`.

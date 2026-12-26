@@ -13,6 +13,9 @@ use crate::tone3000::http::UreqHttp;
 const MAX_SIDE: u32 = 360;
 /// The largest picture read.
 const MAX_BYTES: usize = 4 << 20;
+/// The widest or tallest picture decoded (a real cover is far smaller), and the most memory one decode may use.
+const MAX_DIMENSION: u32 = 8192;
+const MAX_ALLOC: u64 = 128 << 20;
 /// Downloads at once.
 const AT_ONCE: usize = 4;
 /// When this many are kept, the oldest are let go (all of them: they are fetched again when needed).
@@ -39,7 +42,14 @@ impl Default for Thumbs {
 }
 
 fn decode(bytes: &[u8]) -> Result<egui::ColorImage, String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    // A small file can claim huge dimensions (a decompression bomb): refuse those before any pixels are allocated.
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_DIMENSION);
+    limits.max_image_height = Some(MAX_DIMENSION);
+    limits.max_alloc = Some(MAX_ALLOC);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?;
     let small = img.thumbnail(MAX_SIDE, MAX_SIDE).to_rgba8();
     let size = [small.width() as usize, small.height() as usize];
     Ok(egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw()))
@@ -103,6 +113,26 @@ mod tests {
         let img = decode(&png).unwrap();
         assert_eq!(img.size, [360, 180]);
         assert!(decode(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn a_picture_that_claims_huge_dimensions_is_refused() {
+        // 20000 x 20000 grey pixels compress to a few KB, but would need 400 MB of memory to decode.
+        let mut png = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png, 20000, 20000);
+            enc.set_color(png::ColorType::Grayscale);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            let mut stream = w.stream_writer().unwrap();
+            let row = vec![0u8; 20000];
+            for _ in 0..20000 {
+                std::io::Write::write_all(&mut stream, &row).unwrap();
+            }
+            stream.finish().unwrap();
+        }
+        assert!(png.len() < MAX_BYTES, "small enough to be accepted for download");
+        assert!(decode(&png).is_err());
     }
 
     #[test]
