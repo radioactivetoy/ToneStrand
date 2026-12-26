@@ -7,6 +7,7 @@
 - Opening or comparing a `.hlx` or `.hxpreset` larger than 16 MB now says it is too large instead of freezing the window while the whole file is read.
 - "Hear before", "Hear after" and "Undo all" for the assistant's live changes now work only while the preset it changed is still the one loaded on the pedal. Before, after the pedal moved to another preset they ran the stored changes (by slot position) on that other preset's effects.
 - On Linux and macOS the settings file (which holds Box pairing tokens) is now readable by its owner only.
+- A `.nam` capture or a backup file larger than 8 MB / 16 MB is now refused with a clear message (library scan, IR upload, NAM conversion, restoring a backup) instead of being read whole into memory.
 - The Box audio sample decoding uses `as_chunks`, so the code is clean under newer Rust (clippy 1.100).
 
 ## 1.2.0 - 2026-12-26

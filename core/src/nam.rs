@@ -460,9 +460,28 @@ pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
     b
 }
 
+/// The most a `.nam` capture file may hold: real ones are a few hundred KB (an A2 Lite capture is about 40 KB).
+pub const MAX_NAM_FILE: u64 = 8 * 1024 * 1024;
+
+/// Read a capture file as text, refusing one over `max` bytes before it is loaded.
+pub fn read_text_capped(path: &Path, max: u64) -> Result<String, String> {
+    crate::files::read_to_string_capped(path, max).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::InvalidData && e.to_string().contains("larger") {
+            format!("it is too large for a capture ({} MB at most)", max / (1024 * 1024))
+        } else {
+            format!("can't read it ({e})")
+        }
+    })
+}
+
+/// Read a `.nam` file with the usual cap.
+pub fn read_file(path: &Path) -> Result<String, String> {
+    read_text_capped(path, MAX_NAM_FILE)
+}
+
 /// Convert one `.nam` file and write `<name> NAM.wav` into `out_dir`. Returns a one-line report.
 pub fn convert_file(src: &Path, out_dir: &Path, opts: Options) -> Result<String, String> {
-    let text = std::fs::read_to_string(src).map_err(|e| format!("can't read it ({e})"))?;
+    let text = read_file(src)?;
     let c = convert(&text, opts)?;
     let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("capture");
     // Never over a file that is there (another capture of the same name, or an IR with this name).
@@ -493,6 +512,16 @@ pub fn convert_file(src: &Path, out_dir: &Path, opts: Options) -> Result<String,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_huge_capture_file_is_refused_before_it_is_read() {
+        let p = std::env::temp_dir().join(format!("nam-cap-{}.nam", std::process::id()));
+        std::fs::write(&p, vec![b' '; 2048]).unwrap();
+        assert!(read_text_capped(&p, 4096).is_ok());
+        let e = read_text_capped(&p, 1024).unwrap_err();
+        assert!(e.contains("too large"), "{e}");
+        let _ = std::fs::remove_file(&p);
+    }
 
     #[test]
     fn only_finite_words_below_the_limit_fit_a_user_ir() {
