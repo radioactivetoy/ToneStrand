@@ -108,7 +108,7 @@ impl App {
                 for u in uses.iter().filter(|u| u.refs.iter().any(|r| r.slot == from)) {
                     let mut on = st.picked.contains(&u.index);
                     let what: Vec<String> = u.refs.iter().filter(|r| r.slot == from).map(|r| r.block.clone()).collect();
-                    if ui.checkbox(&mut on, format!("{:03} {} ({})", u.index + 1, u.name, what.join(", "))).changed() {
+                    if crate::theme::checkbox(ui, &mut on, format!("{:03} {} ({})", u.index + 1, u.name, what.join(", "))).changed() {
                         if on {
                             st.picked.insert(u.index);
                         } else {

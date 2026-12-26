@@ -148,7 +148,7 @@ impl App {
                                 .small()
                                 .color(muted()),
                         );
-                        ui.checkbox(&mut plan.firmware_ok, "My pedal has the NAM A2 Lite firmware");
+                        crate::theme::checkbox(ui, &mut plan.firmware_ok, "My pedal has the NAM A2 Lite firmware");
                     });
                 }
                 for p in &plan.problems {

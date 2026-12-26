@@ -223,7 +223,7 @@ pub fn panel(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catal
                                 ui.horizontal(|ui| {
                                     ui.label(format!("{} › On / Off", block_name(cat, b)));
                                     let mut m = *momentary;
-                                    if ui.checkbox(&mut m, "momentary").changed() {
+                                    if crate::theme::checkbox(ui, &mut m, "momentary").changed() {
                                         snapshots::set_footswitch(json, b, Some(n), m, &block_name(cat, b));
                                         *dirty = true;
                                     }
@@ -729,7 +729,7 @@ pub fn device_command_center(
                     if let Some(mut m) = preset.command_momentary(i) {
                         egui::Grid::new(("dev-cc-g1", i)).min_col_width(110.0).spacing([12.0, 8.0]).show(ui, |ui| {
                             ui.label(RichText::new("Momentary").color(muted()));
-                            let resp = ui.checkbox(&mut m, "").on_hover_text(
+                            let resp = crate::theme::checkbox(ui, &mut m, "").on_hover_text(
                                 "On: the value goes out while the switch is held and returns when it is released. Off: latching, each press toggles the command.",
                             );
                             ui.end_row();

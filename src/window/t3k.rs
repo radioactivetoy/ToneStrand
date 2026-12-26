@@ -800,15 +800,13 @@ impl App {
                         }
                     }
                     ui.add_space(8.0);
-                    if ui
-                        .checkbox(&mut t.verified, "Verified creators")
+                    if crate::theme::checkbox(ui, &mut t.verified, "Verified creators")
                         .on_hover_text("Only captures by creators TONE3000 has verified.")
                         .changed()
                     {
                         sort_changed = true;
                     }
-                    if ui
-                        .checkbox(&mut t.calibrated, "Calibrated")
+                    if crate::theme::checkbox(ui, &mut t.calibrated, "Calibrated")
                         .on_hover_text("Only captures with a calibrated model (a known input and output level).")
                         .changed()
                     {

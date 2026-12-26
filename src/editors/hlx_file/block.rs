@@ -153,8 +153,9 @@ fn block_title_row(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(obj) = hlx::block_mut(json, b) {
                 let mut on = obj.get("@enabled").and_then(|v| v.as_bool()).unwrap_or(true);
-                let label = if on { "  ON  " } else { "  OFF  " };
-                if ui.toggle_value(&mut on, label).on_hover_text("On/off is kept in the current snapshot").changed() {
+                let label = if on { "ON" } else { "OFF" };
+                if super::switch_response(ui, label, on).on_hover_text("On/off is kept in the current snapshot").clicked() {
+                    on = !on;
                     obj.insert("@enabled".into(), serde_json::Value::Bool(on));
                     *dirty = true;
                     switched = true;
@@ -266,7 +267,7 @@ fn footswitch_row(
         let mut momentary = current.map(|c| c.1).unwrap_or(false);
         let mut changed = choice_combo(ui, &format!("fs-{}-{}", b.dsp, b.key), &mut fs, &named);
         if fs > 0 {
-            changed |= ui.checkbox(&mut momentary, "Momentary").on_hover_text("On only while the switch is held").changed();
+            changed |= crate::theme::checkbox(ui, &mut momentary, "Momentary").on_hover_text("On only while the switch is held").changed();
         }
         if changed {
             snapshots::set_footswitch(json, b, (fs > 0).then_some(fs), momentary, name);

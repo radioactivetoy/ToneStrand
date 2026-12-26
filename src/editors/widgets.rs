@@ -361,10 +361,15 @@ fn capture_picker(ui: &mut egui::Ui, cur: i64, nam: bool) -> Option<i64> {
 /// A switch or one of a few fixed choices, drawn as a button in both states: filled with the accent when on, and a framed button (not bare
 /// text that seems to float) when off. Returns true when clicked.
 pub(super) fn switch_button(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
+    switch_response(ui, text, on).clicked()
+}
+
+/// `switch_button`, with the response (for a tooltip).
+pub(super) fn switch_response(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
     let label = RichText::new(text).color(if on { on_accent() } else { ink() });
     let mut b = egui::Button::new(label).min_size(Vec2::new(56.0, 26.0)).corner_radius(CornerRadius::same(6));
     b = if on { b.fill(accent_fill()) } else { b.fill(card_hi()).stroke(Stroke::new(1.0_f32, line())) };
-    ui.add(b).clicked()
+    ui.add(b)
 }
 
 fn value_widget(ui: &mut egui::Ui, meta: Option<&Param>, v: &Value) -> (Option<Value>, bool) {

@@ -100,21 +100,21 @@ impl App {
         let mut changed = false;
         theme::card(ui, |ui| {
             theme::section(ui, "At start");
-            changed |= ui.checkbox(&mut self.settings.start_in_library, "Start on the library page").changed();
+            changed |= crate::theme::checkbox(ui, &mut self.settings.start_in_library, "Start on the library page").changed();
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.reopen_tabs, "Reopen last session's presets at start").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.reopen_tabs, "Reopen last session's presets at start").changed();
                 theme::help(
                     ui,
                     "Opens the preset files that were open when you last closed ToneStrand. Presets read from the pedal aren't included: they have no file.",
                 );
             });
-            changed |= ui.checkbox(&mut self.settings.show_sample, "Open the sample preset at every start").changed();
+            changed |= crate::theme::checkbox(ui, &mut self.settings.show_sample, "Open the sample preset at every start").changed();
         });
         ui.add_space(10.0);
         theme::card(ui, |ui| {
             theme::section(ui, "Ask before");
-            changed |= ui.checkbox(&mut self.settings.confirm_pedal, "Writing to or clearing a slot on the pedal").changed();
-            changed |= ui.checkbox(&mut self.settings.confirm_delete, "Deleting a preset file").changed();
+            changed |= crate::theme::checkbox(ui, &mut self.settings.confirm_pedal, "Writing to or clearing a slot on the pedal").changed();
+            changed |= crate::theme::checkbox(ui, &mut self.settings.confirm_delete, "Deleting a preset file").changed();
         });
         if changed {
             self.settings.save();
@@ -195,7 +195,7 @@ impl App {
         theme::card(ui, |ui| {
             theme::section(ui, "Effects");
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut self.settings.focus_default, "Open effects in Focus mode when available").changed() {
+                if crate::theme::checkbox(ui, &mut self.settings.focus_default, "Open effects in Focus mode when available").changed() {
                     crate::editors::focus_set_default(self.settings.focus_default);
                     changed = true;
                 }
@@ -209,7 +209,8 @@ impl App {
             // Android keeps the list a pop-up.
             if !cfg!(target_os = "android") {
                 ui.horizontal(|ui| {
-                    changed |= ui.checkbox(&mut self.settings.pin_effects, "Pin the effects list beside the editor").changed();
+                    changed |=
+                        crate::theme::checkbox(ui, &mut self.settings.pin_effects, "Pin the effects list beside the editor").changed();
                     theme::help(
                         ui,
                         "Keeps the list of effects open next to the selected block, to try one after another. It needs a wide window. \
@@ -342,11 +343,11 @@ impl App {
         theme::card(ui, |ui| {
             theme::section(ui, "Connection");
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.auto_reconnect, "Connect again when the link drops").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.auto_reconnect, "Connect again when the link drops").changed();
                 theme::help(ui, "After the link drops (the pedal unplugged, it stopped answering, or the ToneStrand Box went away), ToneStrand tries again a few times, a little later each time; a USB pedal that has left the list is waited for. It does not do this after you press Disconnect.");
             });
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut self.settings.record_pedal_messages, "Write the pedal's own messages to Activity").changed() {
+                if crate::theme::checkbox(ui, &mut self.settings.record_pedal_messages, "Write the pedal's own messages to Activity").changed() {
                     crate::device::set_record_messages(self.settings.record_pedal_messages);
                     changed = true;
                 }
@@ -360,11 +361,11 @@ impl App {
             let mut kept = false;
             let s = &mut self.settings;
             ui.horizontal(|ui| {
-                kept |= ui.radio_value(&mut s.backup_by_age, false, "Keep the newest of each slot:").changed();
+                kept |= crate::theme::radio_value(ui, &mut s.backup_by_age, false, "Keep the newest of each slot:").changed();
                 kept |= ui.add_enabled(!s.backup_by_age, egui::DragValue::new(&mut s.backup_per_slot).range(1..=999)).changed();
             });
             ui.horizontal(|ui| {
-                kept |= ui.radio_value(&mut s.backup_by_age, true, "Keep this many days:").changed();
+                kept |= crate::theme::radio_value(ui, &mut s.backup_by_age, true, "Keep this many days:").changed();
                 kept |= ui.add_enabled(s.backup_by_age, egui::DragValue::new(&mut s.backup_days).range(1..=3650)).changed();
             });
             let old = if crate::files::HAS_RECYCLE_BIN { "go to the Recycle Bin" } else { "are deleted for good" };
@@ -388,8 +389,7 @@ impl App {
                 "ToneStrand Boxes",
                 "Boxes this computer is paired with. Forgetting one means pairing it again before you can connect.",
             );
-            changed |= ui
-                .checkbox(&mut self.settings.discover_boxes, "Look for boxes on the network")
+            changed |= crate::theme::checkbox(ui, &mut self.settings.discover_boxes, "Look for boxes on the network")
                 .on_hover_text("Takes effect the next time the app starts")
                 .changed();
             ui.add_space(4.0);
@@ -491,7 +491,7 @@ impl App {
                  It is unofficial: install it only if you accept the risk. This app doesn't install firmware.",
             );
             ui.horizontal(|ui| {
-                if ui.checkbox(&mut self.settings.nam_lite, "My pedal runs the NAM A2 Lite firmware").changed() {
+                if crate::theme::checkbox(ui, &mut self.settings.nam_lite, "My pedal runs the NAM A2 Lite firmware").changed() {
                     crate::nam::set_enabled(self.settings.nam_lite);
                     changed = true;
                 }
@@ -522,8 +522,8 @@ impl App {
                     "Turns NAM captures (3-channel \"A2 Lite\" size, 48 kHz) into .wav files. Import a .wav into a User IR slot with HX Edit, \
                      then set the NAM block's Model knob to that slot's number. The .wav isn't a sound: it carries the capture.",
                 );
-                changed |= ui.checkbox(&mut self.settings.nam_use_level, "Match input level").on_hover_text("Use the capture's recorded input level, so Input 5.0 drives it as the capture did").changed();
-                changed |= ui.checkbox(&mut self.settings.nam_use_loudness, "Even out loudness").on_hover_text("Use the capture's loudness so captures play at about the same volume").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.nam_use_level, "Match input level").on_hover_text("Use the capture's recorded input level, so Input 5.0 drives it as the capture did").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.nam_use_loudness, "Even out loudness").on_hover_text("Use the capture's loudness so captures play at about the same volume").changed();
             });
         });
         if convert {
@@ -540,7 +540,7 @@ impl App {
                  It is unofficial: install it only if you accept the risk. This app doesn't install firmware.",
             );
             ui.horizontal(|ui| {
-                changed |= ui.checkbox(&mut self.settings.hxtra, "HXtra firmware (HX Stomp)").changed();
+                changed |= crate::theme::checkbox(ui, &mut self.settings.hxtra, "HXtra firmware (HX Stomp)").changed();
                 theme::help(
                     ui,
                     "Shows the snapshots 4-6 that HXtra keeps in a preset, next to snapshots 1-3, and marks presets that have them \

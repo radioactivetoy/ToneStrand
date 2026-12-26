@@ -243,7 +243,7 @@ impl App {
                             ui.label(RichText::new(name).strong());
                         }
                         ui.horizontal(|ui| {
-                            ui.checkbox(&mut p.take, "");
+                            crate::theme::checkbox(ui, &mut p.take, "");
                             ui.label(RichText::new(slot_label(p.slot)).monospace().color(accent()));
                             ui.label(&p.name);
                             // Only the shown setlist's current names are known.
@@ -260,7 +260,7 @@ impl App {
                     }
                     for i in st.irs.iter_mut() {
                         ui.horizontal(|ui| {
-                            ui.checkbox(&mut i.take, "");
+                            crate::theme::checkbox(ui, &mut i.take, "");
                             ui.label(RichText::new(format!("{:03}", i.slot + 1)).monospace().color(accent()));
                             ui.label(&i.name);
                             if i.nam {
@@ -275,7 +275,7 @@ impl App {
                                 .small()
                                 .color(orange()),
                         );
-                        ui.checkbox(&mut st.firmware_ok, "My pedal has the NAM A2 Lite firmware");
+                        crate::theme::checkbox(ui, &mut st.firmware_ok, "My pedal has the NAM A2 Lite firmware");
                     }
                     if !st.problems.is_empty() {
                         ui.add_space(6.0);
