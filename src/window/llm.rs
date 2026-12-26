@@ -34,6 +34,9 @@ struct Batch {
     before: Arc<DocKind>,
     after: Arc<DocKind>,
     live: bool,
+    /// For a live batch: the pedal's loaded preset (setlist, slot) when it was applied. Flipping or undoing it works on
+    /// slot positions, so it only goes ahead while that same preset is still loaded.
+    preset: Option<(i64, i64)>,
     applied: bool,
 }
 
@@ -826,6 +829,7 @@ impl App {
             i = self.llm_start_draft(i);
         }
         let doc_id = self.docs[i].id;
+        let live_preset = self.llm_preset_id();
         let before = self.docs[i].before_edit();
         let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
         let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, live), live };
@@ -870,6 +874,7 @@ impl App {
             before,
             after,
             live,
+            preset: if live { live_preset } else { None },
             applied: true,
         });
         Reply::ok(result.to_string())
@@ -1011,6 +1016,7 @@ impl App {
                     before: kind.clone(),
                     after: kind,
                     live: false,
+                    preset: None,
                     applied: true,
                 });
                 Reply::ok(json!({"draft_opened": name, "made_for_unit": knowledge::unit_json(ctx.unit), "changes": plan.lines, "notes": plan.notes,
@@ -1063,6 +1069,12 @@ impl App {
         if live {
             if self.link.is_none() {
                 self.note(LogLevel::Info, "The pedal is not connected.");
+                return;
+            }
+            // The live tab follows whatever the pedal plays; the stored changes are by slot position, so on another
+            // preset they would remove or replace the player's own effects.
+            if self.llm.batches[b].preset != self.llm_preset_id() {
+                self.note(LogLevel::Info, "The pedal has another preset loaded now, so the assistant's change was left alone there.");
                 return;
             }
             let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return };
@@ -1441,6 +1453,34 @@ mod tests {
         assert_eq!(encoded(&a, 1), after, "after");
         a.llm_undo_all();
         assert_eq!(encoded(&a, 1), original);
+    }
+
+    #[test]
+    fn undoing_a_live_edit_never_touches_another_preset_loaded_since() {
+        let mut a = app_with_preset();
+        let (link, cmds) = Link::for_tests();
+        a.link = Some(link);
+        a.settings.llm.mode = Mode::Live;
+        a.settings.llm.approve_each = false;
+        a.llm.live_ok = true;
+        if let DocKind::Device { origin, .. } = &mut a.docs[0].kind {
+            *origin = Origin::Live { setlist: 0, index: 0 };
+        }
+        a.current = Some((0, 0, "One".into()));
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(!r.is_error, "{r:?}");
+        cmds.try_iter().for_each(drop);
+        // The player steps to another preset: the one live tab now shows that one.
+        a.current = Some((0, 1, "Two".into()));
+        let two = encoded(&a, 0);
+        a.llm_undo_all();
+        a.llm_flip();
+        assert_eq!(encoded(&a, 0), two, "the other preset was not edited");
+        assert!(cmds.try_recv().is_err(), "and nothing was sent to the pedal");
+        // Back on the first one, the undo goes ahead.
+        a.current = Some((0, 0, "One".into()));
+        a.llm_undo_all();
+        assert!(cmds.try_recv().is_ok());
     }
 
     #[test]
