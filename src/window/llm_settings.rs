@@ -58,6 +58,17 @@ impl App {
             changed |= access_bool_row(ui, "Read my saved presets", &mut l.read_saved, "So you can ask for \"a lead like my Pneuma one\". It sees the effects, settings and snapshots of presets saved in your library and backups. It cannot change or delete them, and file locations are not shared.");
             changed |= access_bool_row(ui, "Remember my taste", &mut l.remember_taste, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
             changed |= access_bool_row(ui, "Look for NAM captures on TONE3000 (my pedal runs them)", &mut l.captures, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
+            let mut aud = l.audition;
+            if access_row(
+                ui,
+                "Try its drafts on my pedal",
+                &[Access::Off, Access::Ask, Access::Allowed],
+                &mut aud,
+                "Lets the assistant load one of its drafts on the pedal, in place of the loaded preset, so it can measure it with Listen. Nothing is saved to a slot, and your own preset comes back when it finishes. It is refused while the loaded preset has unsaved changes that ToneStrand can see. Ask each time shows the card before each load.",
+            ) {
+                l.audition = aud;
+                changed = true;
+            }
             let mut snap = l.snapshot_edits;
             if access_row(
                 ui,

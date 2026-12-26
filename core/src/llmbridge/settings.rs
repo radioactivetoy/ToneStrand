@@ -153,6 +153,9 @@ pub struct LlmSettings {
     /// `snapshot_set` while live)? Only the snapshot that is switched on, and only knobs that already have a value per
     /// snapshot. Off leaves that to drafts, which can always do it. Ask each time makes each such edit wait for a click.
     pub snapshot_edits: Access,
+    /// May the assistant load one of its drafts on the pedal to try it (`audition_preset`)? It goes into the loaded
+    /// preset's place in the edit buffer, never to a slot, and only when the loaded preset has no unsaved changes.
+    pub audition: Access,
 }
 
 impl LlmSettings {
@@ -197,6 +200,7 @@ impl Default for LlmSettings {
             hlx_files: Access::Off,
             controllers: Access::Off,
             snapshot_edits: Access::Off,
+            audition: Access::Off,
         }
     }
 }

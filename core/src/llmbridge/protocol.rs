@@ -226,6 +226,10 @@ pub enum Call {
         from: Option<String>,
         name: Option<String>,
     },
+    /// Load a draft on the pedal to hear it (edit buffer only; only when the player allowed it).
+    Audition {
+        from: String,
+    },
     /// Write a preset into a pedal slot (only when the player allowed it; a backup of the slot is made first).
     SaveToSlot {
         slot: String,
@@ -283,6 +287,7 @@ impl Call {
             Call::ReadSavedPreset { .. } => "read_saved_preset",
             Call::RememberTaste { .. } => "remember_taste",
             Call::SaveToSlot { .. } => "save_to_slot",
+            Call::Audition { .. } => "audition_preset",
             Call::ListHlxFiles => "list_hlx_files",
             Call::OpenHlx { .. } => "open_hlx",
             Call::SaveHlx { .. } => "save_hlx",
@@ -615,6 +620,7 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
             gear: s(args, "gear").map(|g| text(&g, 20)),
             limit: args.get("limit").and_then(Value::as_u64).map_or(8, |n| n.clamp(1, 15) as usize),
         },
+        "audition_preset" => Call::Audition { from: text(&need_s(args, "from")?, 60) },
         "list_hlx_files" => Call::ListHlxFiles,
         "open_hlx" => Call::OpenHlx { name: text(&need_s(args, "name")?, 100) },
         "save_hlx" => Call::SaveHlx {
@@ -843,6 +849,7 @@ pub fn tool_schemas() -> Value {
         tool("plan_snapshot_levels", "Level the snapshots of the loaded preset: from the loudness you measured for each snapshot (listen_to_pedal, same method every time), say how far each has to move to match the reference snapshot (or sit 'offsets_db' above or below it) and the next value of the ONE level knob you choose (slot and param, e.g. a block's output or channel volume). Reads the preset, changes nothing. After you change the knobs and measure again, call it again with the earlier tries in 'earlier' so it learns the knob's real effect; stop when all are within tolerance. If the knob is shared by all snapshots it tells you to use a draft.", json!({"slot": {"type": "integer"}, "param": {"type": "string", "description": "The level knob, by name."}, "measured": {"type": "array", "items": {"type": "object", "properties": {"snapshot": {"type": "integer"}, "loudness": {"type": "number", "description": "heard loudness (LUFS) or loudness_vs_dry_lu: the same measure for every snapshot."}, "earlier": {"type": "array", "items": {"type": "object", "properties": {"knob_value": {"type": "number"}, "loudness": {"type": "number"}}, "required": ["knob_value", "loudness"]}}}, "required": ["snapshot", "loudness"]}}, "reference": {"type": "integer", "description": "The snapshot that stays as it is. Default: the first measured."}, "offsets_db": {"type": "array", "items": {"type": "object", "properties": {"snapshot": {"type": "integer"}, "db": {"type": "number", "description": "Wanted dB above (negative: below) the reference."}}, "required": ["snapshot", "db"]}}, "tolerance_db": {"type": "number", "description": "Default 0.5."}}), &["slot", "param", "measured"]),
         tool("check_preset", "A read-only check-up of the loaded preset: blocks that are off in every snapshot, blocks that do nothing (Mix or Level at the minimum), and, when you pass measurements from listen_to_pedal, clipping, little headroom, a muddy, boomy, harsh or fizzy curve, and (with a recording made while the player is silent) hum or hiss. It suggests and changes nothing: report the findings in plain words, say they are rules of thumb, and ask before changing anything.", json!({"heard": {"type": "object", "description": "From a listen_to_pedal answer's 'heard': peak_dbfs, rms_dbfs, clipping and curve (the list of hz/db points).", "properties": {"peak_dbfs": {"type": "number"}, "rms_dbfs": {"type": "number"}, "clipping": {"type": "boolean"}, "curve": {"type": "array", "items": {"type": "object", "properties": {"hz": {"type": "number"}, "db": {"type": "number"}}, "required": ["hz", "db"]}}}}, "noise_rms_dbfs": {"type": "number", "description": "heard.rms_dbfs of a recording made while the player was NOT playing."}}), &[]),
         tool("create_variations", "Make 2 or 3 versions of one sound, as separate drafts named 'Name A', 'Name B', 'Name C' (new tabs; nothing reaches the pedal), so the player can flip between the tabs and judge the tone. Each version changes ONE decision (say it in 'what_differs': the amp, the drive, the reverb...) and keeps everything else, including the final level, the same. Loudness is not matched automatically: a draft cannot be measured until it is on the pedal, so keep the output levels the same and tell the player to turn down whichever sounds louder before judging; after the player loads them you can level them with plan_snapshot_levels.", json!({"name": {"type": "string", "description": "Up to 14 characters; 'A', 'B', 'C' is added."}, "summary": {"type": "string"}, "variations": {"type": "array", "minItems": 2, "maxItems": 3, "items": {"type": "object", "properties": {"what_differs": {"type": "string", "description": "The one decision this version changes."}, "blocks": {"type": "array", "items": {"type": "object", "properties": block_props(), "required": ["model"]}}, "snapshot_names": {"type": "array", "items": {"type": "string"}}}, "required": ["what_differs", "blocks"]}}, "tempo_bpm": {"type": "number"}, "unit": {"type": "string", "description": "Leave out unless the player asked for another unit."}, "sources": sources_schema()}), &["name", "variations"]),
+        tool("audition_preset", "Load one of your drafts (a name from create_draft, create_variations or open_hlx) on the pedal so the player can hear it, then measure it with listen_to_pedal. It replaces the pedal's loaded preset in the edit buffer only: nothing is saved to a slot, and the player's own preset comes back with select_preset back=true. Works only if the player allowed it (Settings > Assistant > What the assistant may do), waits for their click unless they set it to Allowed, and is refused while the loaded preset has unsaved changes ToneStrand can see (ask the player to save or undo them) or when the draft was made for another unit. Changes made on the pedal's own knobs cannot be seen: the player is warned.", json!({"from": {"type": "string", "description": "The draft's name."}}), &["from"]),
         tool("list_hlx_files", "The names of the .hlx files (Helix/HX Edit preset files) in the player's library, without their locations. Works only if the player allowed .hlx files (Settings > Assistant > What the assistant may do).", json!({}), &[]),
         tool("open_hlx", "Open one of the player's library .hlx files (a name from list_hlx_files) as a draft tab, converted for the unit ToneStrand is set to, and read it back like get_loaded_preset. It lists what could not be carried over (effects the unit lacks, positions beyond its paths). The file itself is never changed; edit the draft with edit_preset. Works only if the player allowed .hlx files.", json!({"name": {"type": "string"}}), &["name"]),
         tool("save_hlx", "Save a draft as a NEW .hlx file in the library's 'Assistant presets' folder, for HX Edit or sharing. It never overwrites a file (a number is added to the name when it exists) and cannot write anywhere else. 'from' is the draft's name (omit for the draft you are working on). Works only if the player allowed .hlx files; they may be asked each time. The answer lists what the conversion left out or changed.", json!({"from": {"type": "string"}, "name": {"type": "string", "description": "File name without extension."}}), &[]),
@@ -925,7 +932,7 @@ mod tests {
     fn every_listed_tool_is_known_to_the_parser() {
         let list = tool_schemas();
         let names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 29);
+        assert_eq!(names.len(), 30);
         for n in names {
             // Missing arguments are a Bad, never NotAllowed.
             assert!(!matches!(parse_call(n, &json!({})), Err(ProtocolError::NotAllowed(_))), "{n}");

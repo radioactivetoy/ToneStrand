@@ -206,3 +206,12 @@ Settings > Assistant > "Change one snapshot's own settings on the pedal": **Off*
 - On the loaded preset only the snapshot that is switched on can be changed (the assistant switches with `select_snapshot`, which asks you once and warns about unsaved changes). Nothing here sends a snapshot switch.
 - `snapshot_on` sends the block's on/off to the pedal, which keeps it per snapshot. `snapshot_set` sends the knob value, and only for a knob that already has its own value per snapshot (the pedal stores a change into the snapshot that is on); other knobs are refused with "a draft can give it its own value per snapshot". Both are undone like other edits.
 - Not tried on a pedal. The tempo is still a draft-only change.
+
+## Trying a draft on the pedal (`audition_preset`)
+
+Settings > Assistant > "Try its drafts on my pedal": **Off** (default), **Ask each time** (a card before each load) or **Allowed**.
+
+- It loads one of the assistant's drafts (an open tab made by `create_draft`, `create_variations` or `open_hlx`) into the pedal's edit buffer, where the loaded preset was (`Cmd::Audition`, the same write the editor uses for live changes; the unit layout is checked first). It never writes to a slot.
+- Refused while the loaded preset has unsaved changes ToneStrand can see, and for a draft made for another unit. The card warns that knobs changed on the pedal itself cannot be seen.
+- The player's own preset is remembered; `select_preset back=true` (or switching the assistant off) loads it again from its slot.
+- Not tried on a pedal, and not covered by the fake pedal's tests.
