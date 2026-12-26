@@ -175,7 +175,7 @@ The preset list already loads a preset with a known command (`Cmd::Select`, the 
 
 Settings > Assistant > "Write presets into pedal slots": **Off** (default: the tool is refused and the assistant tells you what it would have saved where), **Ask each time** (a card shows the slot, what it holds now and what replaces it) or **Allowed** (writes at once; picking it asks you to confirm, because you then see it only in the assistant log).
 
-- `slot` is a slot name as the unit shows it ("03B"); `from` is a draft's name, or left out for the preset loaded on the pedal as it is now; `name` renames it in the slot (16 plain characters).
+- `slot` is a slot name as the unit shows it ("03B"); `from` is a draft's name, a saved preset in the library or in Pedal backups (its preset name or its exact file name; a name that fits several is listed and nothing is written), or left out for the preset loaded on the pedal as it is now; a saved file is only read, so this is also how a slot is put back from its own "before overwrite" backup; `name` renames it in the slot (16 plain characters).
 - It uses the same command as "Send to pedal" in the editor (`Cmd::WriteSlot`): the slot is backed up first (Pedal backups in the library), the document is checked against the unit's layout, and the write is read back. A preset made for another unit is refused.
 - The answer says what the pedal's list shows afterwards; it says so when it could not confirm. Only one write runs at a time, and a card left unanswered for 150 s declines.
 - Not tried on a pedal yet.

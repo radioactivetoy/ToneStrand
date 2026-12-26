@@ -2410,6 +2410,47 @@ mod tests {
         assert!(cmds.try_recv().is_err());
     }
 
+    fn save_from(a: &mut App, from: &str) -> (Option<Reply>, std::sync::mpsc::Receiver<Reply>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let now = a.llm_save_to_slot("01B", Some(from), Some("Pneuma"), &tx);
+        (now, rx)
+    }
+
+    #[test]
+    fn a_saved_preset_in_the_library_or_the_backups_can_be_written_back_with_the_same_card() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let dir = std::env::temp_dir().join(format!("tonestrand-llm-saved-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        a.library_dir = dir.clone();
+        a.settings.llm.slot_write = Access::Ask;
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { panic!() };
+        let bytes = preset.encode_checked().unwrap();
+        std::fs::write(dir.join("Pneuma.hxpreset"), &bytes).unwrap();
+        // Nothing by that name anywhere: refused, nothing is sent.
+        let (now, _rx) = save_from(&mut a, "Nowhere");
+        assert!(now.unwrap().is_error);
+        // One library preset: the same card as for a draft, and nothing is sent before the click.
+        let (now, _rx) = save_from(&mut a, "pneuma");
+        assert!(now.is_none() && a.llm.slot.ask.as_ref().is_some_and(|k| k.source_text().contains("library preset")));
+        assert!(cmds.try_recv().is_err());
+        a.llm_slot_decide(true);
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::WriteSlot { index: 1, ref name, .. } if name == "Pneuma"));
+        a.llm.slot.wait = None;
+        // A backup with the same name too: two matches are listed, none is chosen.
+        let backups = a.backup_dir();
+        std::fs::create_dir_all(&backups).unwrap();
+        std::fs::write(backups.join("42B Pneuma - before overwrite 20261226-2200.hxpreset"), &bytes).unwrap();
+        std::fs::write(backups.join("42B Pneuma - before overwrite 20261226-2200.hxpreset.name"), b"Pneuma").ok();
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        let r = now.unwrap();
+        assert!(r.is_error && r.text.contains("fits 2") && r.text.contains("before overwrite"), "{r:?}");
+        assert!(cmds.try_recv().is_err());
+        // Its exact file name picks one.
+        let (now, _rx) = save_from(&mut a, "42B Pneuma - before overwrite 20261226-2200");
+        assert!(now.is_none() && a.llm.slot.ask.as_ref().is_some_and(|k| k.source_text().contains("pedal backup")));
+    }
+
     fn app_with_library() -> App {
         let mut a = app_with_preset();
         let dir = std::env::temp_dir().join(format!("tonestrand-llm-hlx-{}-{:?}", std::process::id(), std::thread::current().id()));
