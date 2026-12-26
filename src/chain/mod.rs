@@ -24,6 +24,9 @@ fn bw() -> f32 {
     BW.with(|c| c.get())
 }
 const IO_W: f32 = 56.0;
+/// The narrowest a block gets before the chain scrolls sideways: eight columns plus IN and OUT then fit a 1280-point
+/// tablet beside the preset list, which a 86-point block did not.
+const MIN_BW: f32 = 76.0;
 /// Block height.
 fn bh() -> f32 {
     96.0
@@ -141,6 +144,16 @@ pub enum Selected {
     LowerOutput,
     Split,
     Merge,
+}
+
+/// The sideways scroll area a chain sits in. Its bar is always drawn when the chain is wider than the room (the
+/// floating bar is invisible until touched, so on a tablet nothing said that OUT was out of sight).
+pub fn scrolling<R>(ui: &mut egui::Ui, id: impl std::hash::Hash, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        egui::ScrollArea::horizontal().id_salt(id).show(ui, add).inner
+    })
+    .inner
 }
 
 impl Chain<'_> {

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Draggable divider in the editor.** Drag the bar between the chain and the knobs to give either more room, so the lower knobs are not cut off; ToneStrand remembers where you left it, and a double click goes back to fitting the chain.
+- **Tablet.** The chain's OUT block is no longer cut off on a 1280-wide window (blocks can now be a little narrower), and when a chain is still wider than the window its scroll bar is shown. On a phone (a window under 600 wide) the app now says it is made for tablets and computers; phones are not supported yet.
+- **One look.** Page titles are the same size on every page, the Library's tip is behind a "?", and picked items in lists (Settings categories, library folders and tags) look like the picked page tab.
 - **Gig check.** In the connection menu (the pedal button in the top bar), a paired ToneStrand Box now has a "Gig check" button. It asks the Box whether it is ready to play through: the pedal answers, the Wi-Fi signal and drops, the Box's memory, and whether it restarted by itself since the last check (with a Box that has the new health report, also why). It works with every Box that can record (1.4.0 and newer), but only a newer one tells why it restarted. The pedal test is the same short handshake the Box does after every session and leaves no session open. Not tried on a Box yet.
 
 ## 1.2.1 - 2026-12-26

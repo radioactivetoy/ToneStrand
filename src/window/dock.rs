@@ -2,6 +2,14 @@
 
 use super::*;
 
+/// The least height the chain area keeps when the divider is dragged, and the least the block panel keeps.
+const CHAIN_MIN_H: f32 = 120.0;
+const DOCK_MIN_H: f32 = 170.0;
+/// Windows narrower than this (in points) are phones: the app says it is made for tablets.
+const PHONE_WIDTH: f32 = 600.0;
+/// The divider's height: a bar the whole width of the window.
+const DIVIDER_H: f32 = 12.0;
+
 impl App {
     /// The editor: the open presets' tabs, the chain on a large canvas with
     /// the controllers under it, and the selected block's panel docked at the bottom.
@@ -52,6 +60,8 @@ impl App {
             let canvas_h = match layout {
                 1 => (avail - dock_h).max(220.0),
                 2 => strip_h + 16.0,
+                // Where the person dragged the divider, if they did; else what the chain needs.
+                _ if self.settings.chain_height > 0.0 => self.settings.chain_height.clamp(CHAIN_MIN_H, (avail - DOCK_MIN_H).max(CHAIN_MIN_H)),
                 _ => chain_h.min(canvas_max) + 18.0 + hdr_extra,
             };
             egui::TopBottomPanel::top("studio-canvas")
@@ -121,6 +131,39 @@ Drag an effect to move it; right-click for more.",
                         ui.ctx().request_repaint();
                     }
                 });
+            // The divider between the two: drag it to give the chain or the knobs more room (kept for next time);
+            // a double click goes back to fitting the chain.
+            if layout == 0 {
+                egui::TopBottomPanel::top("studio-divider")
+                    .resizable(false)
+                    .exact_height(DIVIDER_H)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().fill(bg()))
+                    .show_inside(ui, |ui| {
+                        let r = ui.max_rect();
+                        let resp = ui.interact(r, egui::Id::new("studio-divider-drag"), egui::Sense::click_and_drag());
+                        let active = resp.hovered() || resp.dragged();
+                        if active {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+                        }
+                        let col = if active { theme::accent() } else { muted() };
+                        let c = r.center();
+                        for dx in [-14.0, 0.0, 14.0] {
+                            ui.painter().circle_filled(egui::pos2(c.x + dx, c.y), 1.6, col);
+                        }
+                        if resp.double_clicked() {
+                            self.settings.chain_height = 0.0;
+                            self.settings.save();
+                        } else if resp.dragged() {
+                            let h = (canvas_h + resp.drag_delta().y).clamp(CHAIN_MIN_H, (avail - DOCK_MIN_H).max(CHAIN_MIN_H));
+                            self.settings.chain_height = h;
+                        }
+                        if resp.drag_stopped() {
+                            self.settings.save();
+                        }
+                        resp.on_hover_text("Drag to give the chain or the knobs more room; double-click to fit the chain");
+                    });
+            }
             // ...and the block (or controllers) panel gets all the rest.
             egui::CentralPanel::default().frame(egui::Frame::new().fill(panel()).inner_margin(egui::Margin::symmetric(14, 8))).show_inside(
                 ui,
@@ -230,6 +273,27 @@ Drag an effect to move it; right-click for more.",
             self.send(c);
         }
         self.track_history(i, before, None);
+    }
+
+    /// On a window narrower than a tablet (a phone), one plain line at the very top: the app is made for tablets and
+    /// computers, and some pages are cut off here. Closed with a tap until the app is started again.
+    pub(super) fn phone_notice(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::new("phone-notice-closed");
+        if ctx.screen_rect().width() >= PHONE_WIDTH || ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+            return;
+        }
+        egui::TopBottomPanel::top("phone-notice")
+            .frame(egui::Frame::new().fill(card_hi()).inner_margin(egui::Margin::symmetric(10, 6)))
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("ToneStrand is made for tablets and computers. On a phone some pages are cut off.").color(orange()),
+                    );
+                    if ui.button("Got it").clicked() {
+                        ctx.data_mut(|d| d.insert_temp(id, true));
+                    }
+                });
+            });
     }
 
     /// The pedal's refusal, over the top of the block panel: accent-red, until `REFUSAL_SHOWN` has passed or it is clicked

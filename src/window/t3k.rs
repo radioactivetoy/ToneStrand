@@ -731,7 +731,7 @@ impl App {
                     act = Some(Act::Back(i));
                 }
                 ui.add_space(8.0);
-                ui.label(RichText::new("NAM captures").size(26.0).strong());
+                theme::page_title(ui, "NAM captures");
                 theme::help(
                     ui,
                     "Find NAM captures on tone3000.com and save them into your IR and NAM library. They are kept on this computer, so they work without \

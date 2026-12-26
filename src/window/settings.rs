@@ -56,12 +56,12 @@ impl App {
         let nav = egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(14));
         if wide {
             egui::SidePanel::left("settings-nav").resizable(false).exact_width(190.0).frame(nav).show(ctx, |ui| {
-                ui.label(RichText::new("Settings").size(22.0).strong());
+                theme::page_title(ui, "Settings");
                 ui.add_space(10.0);
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                     ui.spacing_mut().button_padding = egui::vec2(10.0, 7.0);
                     for t in SettingsTab::ALL {
-                        ui.selectable_value(&mut self.settings_tab, t, t.name());
+                        theme::choice_value(ui, &mut self.settings_tab, t, t.name());
                     }
                 });
             });
@@ -69,7 +69,7 @@ impl App {
             egui::TopBottomPanel::top("settings-tabs").frame(nav).show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for t in SettingsTab::ALL {
-                        ui.selectable_value(&mut self.settings_tab, t, t.name());
+                        theme::choice_value(ui, &mut self.settings_tab, t, t.name());
                     }
                 });
             });
@@ -79,7 +79,7 @@ impl App {
             // Each category keeps its own place in the scroll.
             egui::ScrollArea::vertical().id_salt(("settings", tab.name())).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(760.0));
-                ui.label(RichText::new(tab.name()).size(22.0).strong());
+                theme::page_title(ui, tab.name());
                 ui.label(RichText::new("Changes are saved right away.").color(muted()));
                 ui.add_space(12.0);
                 match tab {

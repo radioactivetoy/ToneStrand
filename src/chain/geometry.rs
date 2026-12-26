@@ -3,7 +3,7 @@
 use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
 
 use super::terminals::TERMINAL_R;
-use super::{bh, bw, Chain, BW, GAP, IO_W, ROW_GAP};
+use super::{bh, bw, Chain, BW, GAP, IO_W, MIN_BW, ROW_GAP};
 use crate::theme::*;
 
 pub(super) fn col_x(left: f32, col: usize) -> f32 {
@@ -55,7 +55,7 @@ impl Chain<'_> {
         // Blocks share the visible width (inside a sideways scroll area, the clip is what's seen).
         let view = self.width;
         let fit = (view - 8.0 - 2.0 * IO_W - (total_cols as f32 + 1.0) * GAP) / total_cols.max(1) as f32;
-        BW.with(|c| c.set(fit.clamp(86.0, 170.0)));
+        BW.with(|c| c.set(fit.clamp(MIN_BW, 170.0)));
         let width = 2.0 * IO_W + (total_cols as f32 + 1.0) * GAP + total_cols as f32 * bw();
         let height = rows as f32 * bh() + (rows - 1) as f32 * ROW_GAP + 8.0;
         let (area, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());

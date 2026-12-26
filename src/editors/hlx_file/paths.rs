@@ -226,7 +226,7 @@ pub(super) fn chain_section(
             output,
             lower_output,
         };
-        let (hits, drawn) = egui::ScrollArea::horizontal().id_salt(format!("chain-{dsp}")).show(ui, |ui| diagram.show_ends(ui)).inner;
+        let (hits, drawn) = chain::scrolling(ui, format!("chain-{dsp}"), |ui| diagram.show_ends(ui));
         feeds.after_draw(ui, di, is_fed, &ends, drawn);
         let facts = PathFacts { dsp, di, used, full, can_add_lower, main_cols };
         for hit in hits {

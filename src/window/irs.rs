@@ -214,7 +214,7 @@ impl App {
                         }
                     }
                     ui.add_space(8.0);
-                    ui.label(RichText::new("Pedal IRs").size(24.0).strong());
+                    theme::page_title(ui, "Pedal IRs");
                     theme::help(
                         ui,
                         "The pedal's 128 User IR slots. Send .wav impulse responses (any rate or depth; they're made 48 kHz mono, 2,048 samples), \
@@ -470,7 +470,7 @@ impl App {
                         _ => {}
                     }
                     ui.add_space(8.0);
-                    ui.label(RichText::new("IR and NAM library").size(24.0).strong());
+                    theme::page_title(ui, "IR and NAM library");
                     theme::help(
                         ui,
                         "IRs (.wav) and NAM captures (.nam) kept on this computer, in real folders. Each capture shows whether it has been converted \
