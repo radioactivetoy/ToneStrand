@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use super::protocol::Call;
 
+const MAX_LINES: usize = 500;
+
 pub struct Audit {
     path: Option<PathBuf>,
     lines: Vec<String>,
@@ -51,23 +53,54 @@ pub fn summarize(call: &Call) -> String {
 impl Audit {
     /// `path`: the log file (None keeps lines in memory only, for tests).
     pub fn new(path: Option<PathBuf>) -> Audit {
-        Audit { path, lines: Vec::new() }
+        // Earlier sessions stay visible: the newest lines of the file are read back.
+        let lines = path.as_deref().map(recent).unwrap_or_default();
+        Audit { path, lines }
     }
 
     pub fn record(&mut self, call: &Call, outcome: &str) {
-        let line = format!("{}  {}  ->  {}", crate::support::stamp(std::time::SystemTime::now()), summarize(call), outcome);
+        self.push(format!("{}  ->  {}", summarize(call), outcome));
+    }
+
+    /// Something the person did (approved, declined, undid), so the log shows what happened and not only what was asked.
+    pub fn event(&mut self, text: &str) {
+        let clean: String = text.chars().filter(|c| !c.is_control()).take(120).collect();
+        self.push(format!("you: {clean}"));
+    }
+
+    fn push(&mut self, body: String) {
+        let line = format!("{}  {}", crate::support::stamp(std::time::SystemTime::now()), body);
         if let Some(p) = &self.path {
             append(p, &line);
         }
         self.lines.push(line);
-        if self.lines.len() > 500 {
+        if self.lines.len() > MAX_LINES {
             self.lines.remove(0);
         }
+    }
+
+    /// Forget every line, in memory and in the file.
+    pub fn clear(&mut self) {
+        self.lines.clear();
+        if let Some(p) = &self.path {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
     }
 
     pub fn lines(&self) -> &[String] {
         &self.lines
     }
+}
+
+/// The newest lines of the log file (none when it is missing or unreadable).
+fn recent(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let all: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    all[all.len().saturating_sub(MAX_LINES)..].iter().map(|l| (*l).to_owned()).collect()
 }
 
 fn append(path: &Path, line: &str) {
@@ -96,5 +129,22 @@ mod tests {
         let l = &a.lines()[0];
         assert!(l.contains("describe_effect") && l.ends_with("ok"));
         assert!(l.len() < 200);
+    }
+
+    #[test]
+    fn events_are_logged_and_earlier_sessions_are_read_back() {
+        let dir = std::env::temp_dir().join(format!("tonestrand-audit-{}", std::process::id()));
+        let file = dir.join("log.txt");
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut a = Audit::new(Some(file.clone()));
+        a.record(&Call::GetRig, "ok");
+        a.event("approved: move the delay\nsecond line");
+        let b = Audit::new(Some(file.clone()));
+        assert_eq!(b.lines().len(), 2);
+        assert!(b.lines()[1].contains("you: approved: move the delay"), "{:?}", b.lines());
+        assert!(!b.lines()[1].contains('\n'));
+        a.clear();
+        assert!(a.lines().is_empty() && !file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

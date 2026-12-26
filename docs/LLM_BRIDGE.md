@@ -40,7 +40,7 @@ looper, or TONE3000 (and so none for its sign-in).
   usual backup first.
 - **Your ears and gear.** Lowering is free. Raising a level-like knob (level, master, volume, gain, drive, mix, feedback,
   output, boost) past 80% of its range, or by more than 30% of its range at once, needs your click, **even with "Ask me
-  before each change" off**. These caps are placeholders from the knob ranges, not measured on a pedal. Every effect and
+  before each change" off**. These caps are placeholders from the knob ranges, not measured on a pedal. On top of them, live raises are checked against the last loudness measured (`listen_to_pedal` played, same preset and snapshot, under 10 minutes old, plus what the assistant has raised since): a raise asks when the sound is already more than 3 dB over the player's loudest reference or peaks above -1 dBFS, or a raise in dB would take it there; with no recent measurement, more than 6 dB in one change asks. A measurement only ever adds asks (`llmbridge/limits.rs`). Every effect and
   value is checked against the effects list and the unit (ranges, block count, DSP, one Poly effect per path) before
   anything is sent, and the result must be a valid pedal document (`encode_checked`).
 - **Your approval.** With "Ask me before each change" on (the default) every change shows a card of what will happen and
@@ -54,7 +54,7 @@ looper, or TONE3000 (and so none for its sign-in).
   list is closed; anything else is refused before the app sees it. The assistant sees names, numbers and knob values,
   and your rig only if you share it. What it reads goes to its provider: use a local model if that matters. Text in
   presets and effect notes is data, never an instruction: only your click approves anything.
-- **Log.** Every call is written to `assistant-log.txt` in your config folder and listed in Settings > Assistant.
+- **Log.** Every call, and each of your own answers (approve, decline, undo), is written to `assistant-log.txt` in your config folder and listed in Settings > Assistant > Assistant log, which keeps earlier sessions and can be cleared. **Undo all** first checks (by a fingerprint of effects, settings, snapshot names and per-snapshot values) whether you changed the preset after the assistant's last edit, and asks before taking your changes with it.
 
 ## Known gaps
 
