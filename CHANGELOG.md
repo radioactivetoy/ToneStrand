@@ -1,9 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.2.1 - 2026-12-26
+
+Fixes and a tidier library, from the overnight reviews of the app, the documentation and the look and feel. Nothing here needs a new Box firmware.
+
+### Not confirmed on a pedal
+
+Two of the fixes below are covered by tests (against a fake pedal) but were not seen on a real pedal:
+
+- The message when a move finds no empty place on the path.
+- The tab staying marked as changed after a failed "Save on pedal".
+
+The rest of the queue-after-failure change (queued edits dropped after a failed one, swaps refused for places that are not effects) was tried on the pedal.
 
 ### Changed
 
+- Visual fixes from the look-and-feel review: check boxes are visible in the light look, whole block names show in the chain, the pedal chip fits at 960 px wide, and ON / OFF read clearly in the light look.
 - Library cards are all one height (the folder line is always reserved, effect names stay on one line) and grow to fill the row. Each card shows when its file was last changed.
 - On the Library page the Grid and List switch looks like the Sort switch, and the toolbar wraps in a narrow window instead of running out of space.
 
