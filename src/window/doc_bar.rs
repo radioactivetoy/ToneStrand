@@ -281,6 +281,7 @@ impl App {
                         .on_hover_text("Keep the live changes in this preset slot (what the slot held is backed up first)")
                         .clicked()
                     {
+                        // Marked saved now; the pedal thread says so (`Event::SaveFailed`) if it did not go through.
                         cmds.push(Cmd::SaveCurrent { setlist: *sl, index: *index, name: name.clone(), backup: backup.clone() });
                         clean = true;
                     }

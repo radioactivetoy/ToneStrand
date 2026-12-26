@@ -276,6 +276,8 @@ pub enum Event {
     Busy(String),
     Info(String),
     Error(String),
+    /// "Save on pedal" did not go through: the live preset still differs from its slot.
+    SaveFailed,
     /// An edit that was to bring a copy of the preset back failed, so none comes.
     EditFailed,
     /// The pedal refused a request (sent with the `Error` that says the same, for a message the person can't miss).
@@ -347,6 +349,26 @@ impl Cmd {
     /// Whether the pedal thread answers this command with a fresh copy of the loaded preset. The window
     /// counts these so that an older copy, still on its way when the next edit is made, doesn't put the
     /// previous state back on screen.
+    /// Whether this is an edit of the loaded preset on the pedal (a knob, a block, a controller, a snapshot). Edits sent
+    /// together depend on each other (a swap is three moves), so when one fails the ones queued behind it are dropped.
+    pub fn is_live_edit(&self) -> bool {
+        self.refreshes_live()
+            || matches!(
+                self,
+                Cmd::SetParam { .. }
+                    | Cmd::SetHidden { .. }
+                    | Cmd::SetEnabled { .. }
+                    | Cmd::SetRoute { .. }
+                    | Cmd::RenameSnapshot { .. }
+                    | Cmd::SetCommandValues { .. }
+                    | Cmd::SetMomentary { .. }
+                    | Cmd::SetCommand { .. }
+                    | Cmd::SnapshotKnobs { .. }
+                    | Cmd::ControllerBound { .. }
+                    | Cmd::ControllerCc { .. }
+            )
+    }
+
     pub fn refreshes_live(&self) -> bool {
         matches!(
             self,

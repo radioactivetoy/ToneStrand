@@ -20,6 +20,14 @@ pub fn swap_commands(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Re
     let (Some(sa), Some(sb)) = (slots.iter().find(|s| s.position == a), slots.iter().find(|s| s.position == b)) else {
         return Err("that place does not exist");
     };
+    if a == b {
+        return Err("pick two different places");
+    }
+    // Only effects and empty places trade: a move onto anything else (a split, a merge, an input or an output) could
+    // replace it.
+    if ![sa.kind, sb.kind].iter().all(|k| matches!(k, Kind::Block | Kind::Empty)) {
+        return Err("only an effect and another effect or an empty place can trade places");
+    }
     let mv = |from: usize, to: usize| Cmd::MoveBlock { from: wire(path, from), to: wire(path, to) };
     Ok(match (sa.kind == Kind::Block, sb.kind == Kind::Block) {
         (true, true) => {
@@ -77,6 +85,20 @@ mod tests {
         p.swap_slots(0, 0, 1);
         let want: Vec<Option<i64>> = p.slots().iter().map(|s| (s.kind == Kind::Block).then(|| s.model.unwrap())).collect();
         assert_eq!(pedal, want);
+    }
+
+    #[test]
+    fn a_place_with_itself_or_a_marker_is_refused() {
+        let c = Catalog::load(&mini_hx_edit_dir()).unwrap();
+        let p = preset(&c, 1);
+        assert!(swap_commands(&p, 0, 1, 1).is_err());
+        let mut q = preset(&c, 1);
+        q.clear_slot(0, 1);
+        assert!(swap_commands(&q, 0, 2, 2).is_err());
+        let slots = p.slots();
+        if let Some(m) = slots.iter().find(|s| !matches!(s.kind, Kind::Block | Kind::Empty)) {
+            assert!(swap_commands(&p, m.path, 0, m.position).is_err());
+        }
     }
 
     #[test]

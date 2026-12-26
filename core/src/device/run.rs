@@ -66,6 +66,8 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
         let _ = s.take_refused();
         let action = RefusedAction::of(&cmd);
         let refreshes = cmd.refreshes_live();
+        let was_edit = cmd.is_live_edit();
+        let saving = matches!(cmd, Cmd::SaveCurrent { .. });
         let result = execute(s, send, &mut st, cmd);
         // Measured from when the command ended: a slow one (a write, a backup) keeps its echoes out as well.
         st.last_own = std::time::Instant::now();
@@ -80,10 +82,38 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
             if refreshes {
                 send(Event::EditFailed);
             }
+            if saving {
+                send(Event::SaveFailed);
+            }
             send(Event::Error(e));
             // A transfer that stopped half way leaves the pedal mid-transfer: send nothing more, drop what was queued.
             if let Some(why) = s.broken() {
                 return send(Event::Disconnected(why.to_owned()));
+            }
+            // Edits sent together depend on each other (a swap is three moves, the second onto the place the first
+            // should have emptied): behind a failed one the rest are not sent, or a block can be moved onto another.
+            if was_edit {
+                while let Ok(c) = rx.try_recv() {
+                    backlog.push_back(c);
+                }
+                let mut dropped = 0;
+                backlog.retain(|c| {
+                    let drop = c.is_live_edit();
+                    if drop {
+                        dropped += 1;
+                        if c.refreshes_live() {
+                            send(Event::EditFailed);
+                        }
+                    }
+                    !drop
+                });
+                if dropped > 0 {
+                    send(Event::Info(format!(
+                        "{dropped} more change{} waiting behind it {} not sent, so the pedal and the window cannot disagree. The window shows what the pedal has.",
+                        if dropped == 1 { "" } else { "s" },
+                        if dropped == 1 { "was" } else { "were" }
+                    )));
+                }
             }
             // Whatever failed, re-open the loaded preset so the next live edit has a fresh link.
             if let Ok(i) = read_followed(s, send) {
