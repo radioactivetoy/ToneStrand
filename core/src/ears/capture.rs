@@ -36,6 +36,15 @@ impl Capture {
         self.inputs.iter().map(|t| t.bytes()).collect()
     }
 
+    /// Bytes per sample of the k-th recorded channel (0 past the last): no allocation, for the driver's callback.
+    pub fn input_width(&self, k: usize) -> usize {
+        self.inputs.get(k).map_or(0, |t| t.bytes())
+    }
+
+    pub fn output_width(&self, k: usize) -> usize {
+        self.outputs.get(k).map_or(0, |t| t.bytes())
+    }
+
     pub fn output_widths(&self) -> Vec<usize> {
         self.outputs.iter().map(|t| t.bytes()).collect()
     }

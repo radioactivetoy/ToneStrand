@@ -82,7 +82,7 @@ fn ring_at(from: Vec2, size: f32) -> Option<f64> {
     }
 }
 
-/// A round knob: drag up/down or left/right (hold Shift for fine movement), scroll
+/// A round knob: drag up/down or left/right (hold Shift for fine movement), click it and scroll
 /// over it, click its ring with the mouse to go there, or double-click to return to the default. The wheel and the arrows move the
 /// value shown by one step (`meta` says how it is shown); on a long range, turning or
 /// dragging faster moves more. Returns (changed, send now).
@@ -119,7 +119,9 @@ pub(super) fn knob(
     if resp.drag_stopped() {
         commit = true;
     }
-    if resp.hovered() {
+    // The wheel only works once the knob has been clicked (it then has the focus): scrolling past a knob
+    // must not change a live sound by accident. Clicking the cap, or Tab, arms it without moving the value.
+    if resp.hovered() && resp.has_focus() {
         // In notches: a wheel sends lines, some touchpads send points.
         let (scrolled, now) = ui.input(|i| {
             let notches: f32 = i
@@ -244,7 +246,7 @@ pub(super) fn knob(
     crate::theme::focus_ring(ui, &resp, 24);
     let shown = *value;
     resp.widget_info(|| egui::WidgetInfo::slider(true, shown, label));
-    resp.on_hover_text("Drag up/down or left/right (Shift = fine), scroll, or double-click for the default. With the keyboard: arrows (Shift = fine), Page Up/Down, Home/End, Delete for the default");
+    resp.on_hover_text("Drag up/down or left/right (Shift = fine), click it and then scroll, or double-click for the default. With the keyboard: arrows (Shift = fine), Page Up/Down, Home/End, Delete for the default");
     ((*value - before).abs() > span * 1e-6, commit)
 }
 
@@ -339,7 +341,7 @@ fn capture_picker(ui: &mut egui::Ui, cur: i64, nam: bool) -> Option<i64> {
         (false, true) => "The NAM capture this block plays (a User IR slot on the pedal)",
         (false, false) => "The IR this block plays (a User IR slot on the pedal)",
     });
-    if r.hovered() {
+    if r.hovered() && r.has_focus() {
         let scroll = ui.input(|i| i.raw_scroll_delta.y);
         if scroll != 0.0 {
             picked = Some((cur + if scroll > 0.0 { -1 } else { 1 }).clamp(lo, 128));
@@ -479,7 +481,7 @@ fn value_widget(ui: &mut egui::Ui, meta: Option<&Param>, v: &Value) -> (Option<V
                         }
                     })
                     .response;
-                if r.hovered() {
+                if r.hovered() && r.has_focus() {
                     let scroll = ui.input(|i| i.raw_scroll_delta.y);
                     if scroll != 0.0 {
                         let next = (x + if scroll > 0.0 { -1 } else { 1 }).clamp(base, hi_v);

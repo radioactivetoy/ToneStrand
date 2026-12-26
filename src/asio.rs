@@ -107,25 +107,21 @@ extern "system" fn buffer_switch(index: i32, _direct: i32) {
         let Some(e) = g.as_mut() else { return };
         let n = BUF_FRAMES.load(std::sync::atomic::Ordering::Relaxed);
         let idx = (index & 1) as usize;
-        let ins: Vec<&[u8]> = e
-            .inputs
-            .iter()
-            .zip(&e.cap.input_widths())
-            .map(|(info, w)| {
-                // SAFETY: the driver gave `n` samples of this type at this address for this callback.
-                unsafe { std::slice::from_raw_parts(info.buffers[idx] as *const u8, n * w) }
-            })
-            .collect();
-        let mut outs: Vec<&mut [u8]> = e
-            .outputs
-            .iter()
-            .zip(&e.cap.output_widths())
-            .map(|(info, w)| {
-                // SAFETY: as above, for writing.
-                unsafe { std::slice::from_raw_parts_mut(info.buffers[idx] as *mut u8, n * w) }
-            })
-            .collect();
-        e.cap.process(&ins, &mut outs, n);
+        // On the stack: this runs on the driver's real-time thread, where allocating can stall and drop audio.
+        // A take opens four inputs and two outputs at most.
+        const MAX: usize = 8;
+        let mut ins: [&[u8]; MAX] = [&[]; MAX];
+        let mut outs: [&mut [u8]; MAX] = Default::default();
+        let (ni, no) = (e.inputs.len().min(MAX), e.outputs.len().min(MAX));
+        for (k, (slot, info)) in ins.iter_mut().zip(&e.inputs).enumerate() {
+            // SAFETY: the driver gave `n` samples of this type at this address for this callback.
+            *slot = unsafe { std::slice::from_raw_parts(info.buffers[idx] as *const u8, n * e.cap.input_width(k)) };
+        }
+        for (k, (slot, info)) in outs.iter_mut().zip(&e.outputs).enumerate() {
+            // SAFETY: as above, for writing.
+            *slot = unsafe { std::slice::from_raw_parts_mut(info.buffers[idx] as *mut u8, n * e.cap.output_width(k)) };
+        }
+        e.cap.process(&ins[..ni], &mut outs[..no], n);
     });
     if r.is_err() {
         if let Ok(mut g) = ENGINE.try_lock() {

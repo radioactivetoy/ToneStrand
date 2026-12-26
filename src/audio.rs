@@ -4,6 +4,7 @@
 //! The pedal shows up to the computer as an ordinary audio device next to the editing connection ToneStrand already
 //! uses, so nothing here touches the editing link. Nothing was tried on a real pedal when this was written.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -71,7 +72,14 @@ macro_rules! by_format {
     };
 }
 
-fn input_stream<T: SizedSample + 'static>(dev: &Device, cfg: &StreamConfig, sink: Arc<Mutex<Vec<f32>>>) -> Result<Stream, String>
+/// What the input callback fills. The sample count is an atomic so the waiting thread can read progress without
+/// taking the lock the audio thread holds, and the buffer is sized before the stream starts so a push never allocates.
+struct Sink {
+    samples: Mutex<Vec<f32>>,
+    count: AtomicUsize,
+}
+
+fn input_stream<T: SizedSample + 'static>(dev: &Device, cfg: &StreamConfig, sink: Arc<Sink>) -> Result<Stream, String>
 where
     f32: FromSample<T>,
 {
@@ -79,11 +87,19 @@ where
     dev.build_input_stream(
         cfg,
         move |data: &[T], _| {
-            let mut s = sink.lock().unwrap();
+            // Nobody else holds the lock while recording; if it is ever poisoned, keep recording anyway.
+            let mut s = sink.samples.lock().unwrap_or_else(|e| e.into_inner());
             for frame in data.chunks(ch) {
-                let picked: Vec<f32> = HEAR_CHANNELS.iter().filter_map(|&c| frame.get(c)).map(|v| f32::from_sample(*v)).collect();
-                s.push(picked.iter().sum::<f32>() / picked.len().max(1) as f32);
+                let (mut sum, mut n) = (0.0f32, 0u32);
+                for &c in &HEAR_CHANNELS {
+                    if let Some(v) = frame.get(c) {
+                        sum += f32::from_sample(*v);
+                        n += 1;
+                    }
+                }
+                s.push(sum / n.max(1) as f32);
             }
+            sink.count.store(s.len(), Ordering::Relaxed);
         },
         |e| eprintln!("pedal audio input: {e}"),
         None,
@@ -119,8 +135,10 @@ fn output_stream<T: SizedSample + FromSample<f32> + 'static>(
 impl PedalAudio {
     fn capture(&self, seconds: f64, play: Option<&[f32]>) -> Result<Recording, String> {
         let icfg = self.input.default_input_config().map_err(|e| e.to_string())?;
-        let sink = Arc::new(Mutex::new(Vec::<f32>::new()));
         let cfg: StreamConfig = icfg.clone().into();
+        // Room for the whole take (and a second of slack) before the stream starts, so the callback never grows it.
+        let room = ((seconds + 1.0) * self.rate as f64) as usize * cfg.channels.max(1) as usize;
+        let sink = Arc::new(Sink { samples: Mutex::new(Vec::with_capacity(room)), count: AtomicUsize::new(0) });
         let istream = by_format!(icfg.sample_format(), input_stream, &self.input, &cfg, sink.clone())?;
         istream.play().map_err(|e| format!("could not start recording: {e}"))?;
         let _ostream = match play {
@@ -156,7 +174,7 @@ impl PedalAudio {
                 return Err(progress::CANCELLED.into());
             }
             // What the device has really delivered, not the clock: shown as recording once samples arrive.
-            let got = sink.lock().unwrap_or_else(|e| e.into_inner()).len() as f64 / per_second;
+            let got = sink.count.load(Ordering::Relaxed) as f64 / per_second;
             let left = ((seconds - got).max(0.0) * 5.0).round() / 5.0;
             if got > 0.0 && (left - said).abs() > 0.01 {
                 said = left;
@@ -166,7 +184,7 @@ impl PedalAudio {
         drop(_ostream);
         drop(istream);
         progress::report(Update::Measuring);
-        let samples = std::mem::take(&mut *sink.lock().unwrap());
+        let samples = std::mem::take(&mut *sink.samples.lock().unwrap_or_else(|e| e.into_inner()));
         Ok(Recording {
             samples,
             sample_rate: self.rate,
