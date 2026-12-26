@@ -326,7 +326,7 @@ impl ToneLib {
                     }
                 }
                 ui.add_space(10.0);
-                if !cfg!(target_os = "android") && ui.small_button("Show library folder").clicked() {
+                if !cfg!(target_os = "android") && ui.button("Show library folder").clicked() {
                     folders::open_in_explorer(&self.root);
                 }
             });

@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- The library page notices presets and folders added, deleted or renamed by hand in the library folder (checked every two seconds while the page is open) and reads the folder again; before, it needed a restart or another action in the app.
+- Pedal backups no longer appear in "All presets" or as folders of the library. A "Pedal backups..." button on the library page opens the list of backups, where one can be written back. No backup file is moved or deleted.
+- "Show library folder" is now the same size as "+ New folder".
 - When an edit to the loaded preset on the pedal fails (for example the first of the three moves that swap two effects), the edits that were queued behind it are no longer sent. Before, the next moves still ran, and a move onto a place that was meant to be empty can replace the effect there. The window says how many were not sent and shows what the pedal has.
 - Swapping two places refuses a place with itself and any place that is not an effect or an empty one (a split, a merge, an input, an output).
 - "Save on pedal" marks the live tab as changed again if the pedal did not take the save.

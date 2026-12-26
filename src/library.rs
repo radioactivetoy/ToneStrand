@@ -41,7 +41,7 @@ pub struct Library {
     /// How presets are ordered: 0 by name, 1 by date modified (newest first).
     pub sort: usize,
     pub folders_pane: crate::folders::FolderPane,
-    /// Folders inside the library that hold other things (the IR / NAM library, self-test backups): left out.
+    /// Folders inside the library that hold other things (the IR / NAM library, pedal backups, self-test backups): left out.
     pub skip: Vec<PathBuf>,
     /// Mark presets with HXtra's snapshots 4-6 (the setting; the window sets it each frame).
     pub show_hxtra: bool,
@@ -61,6 +61,8 @@ pub enum Action {
     Rescan,
     /// Give a preset these tags.
     SetTags(PathBuf, Vec<String>),
+    /// Open the list of the pedal's slot backups (kept apart from the library's presets).
+    OpenBackups,
 }
 
 /// What a scan found, made apart from the window (on another thread) and handed over with `Library::apply`.
@@ -75,6 +77,35 @@ pub fn scan_folder(root: &Path, skip: &[PathBuf], cat: Option<&Catalog>) -> Scan
     let mut lib = Library { root: root.to_owned(), skip: skip.to_vec(), ..Default::default() };
     lib.scan_entries(cat);
     ScanResult { entries: lib.entries, setlists: lib.setlists, notice: lib.notice }
+}
+
+/// A short number that changes when a preset file or a folder is added, removed, renamed or changed under `root`
+/// (the folders in `skip` left out): names, sizes and dates only, nothing is parsed, so it is cheap to ask often.
+pub fn fingerprint(root: &Path, skip: &[PathBuf]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let folders = crate::folders::scan(root, skip, 4);
+    folders.hash(&mut h);
+    let dirs = std::iter::once(root.to_owned()).chain(folders.iter().map(|f| root.join(f)));
+    for dir in dirs {
+        let mut files: Vec<(String, u64, Option<std::time::Duration>)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if !is_preset(&p) {
+                    continue;
+                }
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_file() {
+                    let t = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok());
+                    files.push((e.file_name().to_string_lossy().into_owned(), m.len(), t));
+                }
+            }
+        }
+        files.sort();
+        files.hash(&mut h);
+    }
+    h.finish()
 }
 
 fn is_preset(p: &Path) -> bool {
@@ -372,10 +403,16 @@ impl Library {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if !cfg!(target_os = "android") && ui.small_button("Show library folder").clicked() {
+                    if !cfg!(target_os = "android") && ui.button("Show library folder").clicked() {
                         crate::folders::open_in_explorer(&self.root);
                     }
                     theme::help(ui, &format!("{}\n\nChange it in Settings.", self.root.to_string_lossy()));
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Pedal backups...").clicked() {
+                        actions.push(Action::OpenBackups);
+                    }
+                    theme::help(ui, "The copies ToneStrand makes of your pedal's presets before it writes to them. They are not listed here with your presets; this opens the list, where you can write one back.");
                 });
             });            ui.separator();
             // Presets.
@@ -679,6 +716,55 @@ mod tests {
         lib.set_tags(&a, vec!["Gig".into()]).unwrap();
         assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json");
         assert_eq!(std::fs::read(dir.join(".tonestrand-tags.json (2).bad")).unwrap(), b"[1,2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const HLX: &str = r#"{"version":6,"data":{"meta":{"name":"Beta"},"device":0,"tone":{}}}"#;
+
+    #[test]
+    fn the_fingerprint_follows_files_deleted_added_or_renamed_by_hand() {
+        let dir = std::env::temp_dir().join(format!("tonestrand-fp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Gig")).unwrap();
+        std::fs::write(dir.join("a.hlx"), HLX).unwrap();
+        std::fs::write(dir.join("Gig").join("b.hlx"), HLX).unwrap();
+        let first = fingerprint(&dir, &[]);
+        assert_eq!(first, fingerprint(&dir, &[]), "nothing changed");
+        std::fs::remove_file(dir.join("Gig").join("b.hlx")).unwrap();
+        let deleted = fingerprint(&dir, &[]);
+        assert_ne!(first, deleted);
+        std::fs::write(dir.join("c.hlx"), HLX).unwrap();
+        let added = fingerprint(&dir, &[]);
+        assert_ne!(deleted, added);
+        std::fs::rename(dir.join("c.hlx"), dir.join("d.hlx")).unwrap();
+        assert_ne!(added, fingerprint(&dir, &[]));
+        std::fs::create_dir(dir.join("New")).unwrap();
+        let with_folder = fingerprint(&dir, &[]);
+        std::fs::remove_dir(dir.join("New")).unwrap();
+        assert_ne!(with_folder, fingerprint(&dir, &[]));
+        // A skipped folder (pedal backups) is not watched.
+        let skip = vec![dir.join("Pedal backups")];
+        std::fs::create_dir(dir.join("Pedal backups")).unwrap();
+        let before = fingerprint(&dir, &skip);
+        std::fs::write(dir.join("Pedal backups").join("01A X.hxpreset"), b"x").unwrap();
+        assert_eq!(before, fingerprint(&dir, &skip));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pedal_backups_are_left_out_of_the_library() {
+        let dir = std::env::temp_dir().join(format!("tonestrand-skipbk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let backups = dir.join("Pedal backups");
+        std::fs::create_dir_all(backups.join("Full backup 2026-12-26 1000")).unwrap();
+        std::fs::write(dir.join("a.hlx"), HLX).unwrap();
+        std::fs::write(backups.join("Full backup 2026-12-26 1000").join("b.hlx"), HLX).unwrap();
+        std::fs::write(backups.join("c.hlx"), HLX).unwrap();
+        let all = scan_folder(&dir, &[], None);
+        assert_eq!(all.entries.len(), 3);
+        let found = scan_folder(&dir, std::slice::from_ref(&backups), None);
+        assert_eq!(found.entries.len(), 1);
+        assert!(found.setlists.is_empty(), "the backup folders are not folders of the library either");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
