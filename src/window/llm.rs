@@ -106,6 +106,8 @@ pub(super) struct Llm {
     snap_ok: bool,
     /// The snapshot (0-based) the player was on before the assistant's first switch of this round.
     snap_home: Option<usize>,
+    /// The preset (setlist, index) the snapshot above belongs to.
+    snap_home_preset: Option<(i64, i64)>,
     pub(super) listen_ask: Option<ListenAsk>,
     /// The listening panel: countdown, recording, fetching, measuring, and how it ended.
     pub(super) listening: Option<super::llm_listen::Listening>,
@@ -154,6 +156,7 @@ impl Llm {
     /// A switch of preset makes the snapshot we remembered meaningless.
     pub(super) fn snap_forget(&mut self) {
         self.snap_home = None;
+        self.snap_home_preset = None;
         self.snap_wait = None;
     }
 }
@@ -275,11 +278,13 @@ impl App {
             let _ = a.reply.send(Reply::err("declined: the player switched the assistant off. The pedal was not switched."));
         }
         // Back to the snapshot the player was on, if the assistant moved it.
-        if let Some(h) = self.llm.snap_home.take() {
+        let home = self.llm.snap_home.take();
+        if let Some(h) = home.filter(|_| self.llm.snap_home_preset == self.llm_preset_id()) {
             if self.link.is_some() {
                 self.send(Cmd::Snapshot(h as i64));
             }
         }
+        self.llm.snap_home_preset = None;
         self.llm.snap_wait = None;
         self.llm.snap_ok = false;
         self.llm_preset_stop();
@@ -447,6 +452,10 @@ impl App {
                 if self.llm.snap_home.is_none() {
                     return Some(Reply::err("nothing to go back to: the assistant has not switched snapshots in this round"));
                 }
+                if self.llm.snap_home_preset != self.llm_preset_id() {
+                    self.llm.snap_forget();
+                    return Some(Reply::err("nothing to go back to: the pedal has loaded another preset since the snapshot was switched"));
+                }
                 None
             }
         };
@@ -468,7 +477,10 @@ impl App {
         };
         let to = match target {
             Some(t) => {
-                self.llm.snap_home.get_or_insert(was);
+                if self.llm.snap_home.is_none() {
+                    self.llm.snap_home = Some(was);
+                    self.llm.snap_home_preset = self.llm_preset_id();
+                }
                 t
             }
             None => self.llm.snap_home.take().unwrap_or(was),
@@ -1481,6 +1493,26 @@ mod tests {
         a.current = Some((0, 0, "One".into()));
         a.llm_undo_all();
         assert!(cmds.try_recv().is_ok());
+    }
+
+    #[test]
+    fn switching_the_assistant_off_only_puts_the_snapshot_back_on_the_same_preset() {
+        let snapshot_sent = |cmds: &std::sync::mpsc::Receiver<Cmd>| cmds.try_iter().any(|c| matches!(c, Cmd::Snapshot(_)));
+        let mut a = app_with_preset();
+        let (link, cmds) = Link::for_tests();
+        a.link = Some(link);
+        a.current = Some((0, 0, "One".into()));
+        a.llm.snap_home = Some(0);
+        a.llm.snap_home_preset = a.llm_preset_id();
+        // The player stepped to another preset on the pedal since: the snapshot number is about the old one.
+        a.current = Some((0, 1, "Two".into()));
+        a.llm_stop();
+        assert!(!snapshot_sent(&cmds), "a snapshot of another preset must not be switched");
+        // Still on the preset it was taken on: it goes back.
+        a.llm.snap_home = Some(0);
+        a.llm.snap_home_preset = Some((0, 1));
+        a.llm_stop();
+        assert!(snapshot_sent(&cmds));
     }
 
     #[test]
