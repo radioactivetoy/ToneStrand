@@ -32,7 +32,7 @@ pub struct Levels {
 }
 
 /// A number from the start of a display text such as "-3.5 dB".
-fn leading_number(text: &str) -> Option<f64> {
+pub(super) fn leading_number(text: &str) -> Option<f64> {
     let t = text.trim();
     let end = t.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-' || c == '+')).unwrap_or(t.len());
     t[..end].parse().ok()

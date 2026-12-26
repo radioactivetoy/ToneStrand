@@ -40,7 +40,7 @@ looper, or TONE3000 (and so none for its sign-in).
   usual backup first.
 - **Your ears and gear.** Lowering is free. Raising a level-like knob (level, master, volume, gain, drive, mix, feedback,
   output, boost) past 80% of its range, or by more than 30% of its range at once, needs your click, **even with "Ask me
-  before each change" off**. These caps are placeholders from the knob ranges, not measured on a pedal. Every effect and
+  before each change" off**. These caps are placeholders from the knob ranges, not measured on a pedal. On top of them, live raises are checked against the last loudness measured (`listen_to_pedal` played, same preset and snapshot, under 10 minutes old, plus what the assistant has raised since): a raise asks when the sound is already more than 3 dB over the player's loudest reference or peaks above -1 dBFS, or a raise in dB would take it there; with no recent measurement, more than 6 dB in one change asks. A measurement only ever adds asks (`llmbridge/limits.rs`). Every effect and
   value is checked against the effects list and the unit (ranges, block count, DSP, one Poly effect per path) before
   anything is sent, and the result must be a valid pedal document (`encode_checked`).
 - **Your approval.** With "Ask me before each change" on (the default) every change shows a card of what will happen and
