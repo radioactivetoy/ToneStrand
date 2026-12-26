@@ -6,12 +6,19 @@ use tonestrand_core::boxupdate::{self, BoxSoftware, Offer, Outcome, Verdict};
 use tonestrand_core::ears::boxaudio::{BoxHttp, UreqBox};
 
 enum Msg {
-    Checked(Result<(BoxSoftware, Offer), String>),
+    Checked(Result<Checked, String>),
     Working(String, f32),
     Finished(Result<Outcome, String>),
 }
 
+/// What the check found. A release without `update.json` is not a failure: it only cannot be installed over Wi-Fi.
+enum Checked {
+    Offer(BoxSoftware, Offer),
+    NoWifiUpdate(BoxSoftware, String),
+}
+
 enum Stage {
+    NoWifiUpdate { software: BoxSoftware, newest: String },
     Checking,
     Ready { software: BoxSoftware, offer: Offer, verdict: Verdict },
     Working { text: String, fraction: f32 },
@@ -34,13 +41,16 @@ fn software_of(http: &mut UreqBox) -> Option<BoxSoftware> {
     boxupdate::read_software(&String::from_utf8_lossy(&r.body))
 }
 
-fn check(host: String, token: String) -> Result<(BoxSoftware, Offer), String> {
+fn check(host: String, token: String) -> Result<Checked, String> {
     let mut http = UreqBox::new(host, token);
     let software = software_of(&mut http).ok_or("the Box did not answer")?;
     let release = crate::updates::fetch_text(boxupdate::LATEST, 2 << 20)?;
-    let url = boxupdate::find_update_json(&release).ok_or("the newest Box release has no update for Boxes that are already running")?;
+    let Some(url) = boxupdate::find_update_json(&release) else {
+        let newest = boxupdate::release_version(&release).ok_or("GitHub's answer has no version")?;
+        return Ok(Checked::NoWifiUpdate(software, newest));
+    };
     let update = crate::updates::fetch_text(&url, 64 << 10)?;
-    Ok((software, boxupdate::read_offer(&release, &update)?))
+    Ok(Checked::Offer(software, boxupdate::read_offer(&release, &update)?))
 }
 
 fn install(host: String, token: String, offer: Offer, tx: &std::sync::mpsc::Sender<Msg>, ctx: &egui::Context) -> Result<Outcome, String> {
@@ -92,10 +102,11 @@ impl App {
         if let Some(rx) = &s.rx {
             loop {
                 match rx.try_recv() {
-                    Ok(Msg::Checked(Ok((software, offer)))) => {
+                    Ok(Msg::Checked(Ok(Checked::Offer(software, offer)))) => {
                         let verdict = boxupdate::verdict(&software, &offer);
                         s.stage = Stage::Ready { software, offer, verdict };
                     }
+                    Ok(Msg::Checked(Ok(Checked::NoWifiUpdate(software, newest)))) => s.stage = Stage::NoWifiUpdate { software, newest },
                     Ok(Msg::Checked(Err(e))) => s.stage = Stage::Failed(e),
                     Ok(Msg::Working(text, fraction)) => s.stage = Stage::Working { text, fraction },
                     Ok(Msg::Finished(r)) => {
@@ -140,6 +151,19 @@ impl App {
                             ui.add(egui::Spinner::new().size(14.0));
                             ui.label(RichText::new("Looking for a newer version...").color(muted()));
                         });
+                    }
+                    Stage::NoWifiUpdate { software, newest } => {
+                        let running = software.fw.clone().unwrap_or_else(|| "an older version without a number".into());
+                        ui.label(format!("The Box runs {running}."));
+                        ui.label(format!("Nothing to install over Wi-Fi yet. The newest Box version is {newest}, and it can only be installed with the USB cable."));
+                        if !software.can_update {
+                            ui.label(
+                                RichText::new(
+                                    "This Box has to be updated once with the cable first (the Box's web installer). After that, newer versions can come over Wi-Fi.",
+                                )
+                                .color(muted()),
+                            );
+                        }
                     }
                     Stage::Failed(e) => {
                         ui.label(RichText::new(format!("Could not check: {e}")).color(bad()));

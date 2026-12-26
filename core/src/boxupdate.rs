@@ -35,6 +35,12 @@ pub fn find_update_json(release: &str) -> Option<String> {
     })
 }
 
+/// The version a release announces (its tag without the `v`).
+pub fn release_version(release: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(release).ok()?;
+    Some(v.get("tag_name")?.as_str()?.trim_start_matches('v').to_owned())
+}
+
 /// Reads `update.json` against the release's asset list.
 pub fn read_offer(release: &str, update_json: &str) -> Result<Offer, String> {
     let r: Value = serde_json::from_str(release).map_err(|_| "GitHub's answer could not be read".to_string())?;
@@ -289,6 +295,12 @@ mod tests {
         let o = offer();
         assert_eq!((o.version.as_str(), o.size), ("1.5.0", 5571068));
         assert!(o.image_url.ends_with("tonestrand-box-app-1.5.0.bin"));
+    }
+
+    #[test]
+    fn a_release_names_its_version() {
+        assert_eq!(release_version(REL).as_deref(), Some("1.5.0"));
+        assert_eq!(release_version("{}"), None);
     }
 
     #[test]
