@@ -18,6 +18,7 @@ use tonestrand_core::llmbridge::{
     engine::{self, Change, Ctx, Plan},
     knowledge, levels,
     protocol::{BlockSpec, Call, Op, Source},
+    settings::Access,
     Mode,
 };
 
@@ -64,6 +65,10 @@ fn fingerprint(kind: &DocKind) -> String {
             out
         }
     }
+}
+
+fn is_controller_op(op: &Op) -> bool {
+    matches!(op, Op::AssignExp { .. } | Op::UnassignExp { .. })
 }
 
 /// An edit waiting for the person's click.
@@ -371,6 +376,14 @@ impl App {
             let before = self.llm.raised_since.filter(|(t, _)| *t == at).map_or(0.0, |(_, d)| d);
             self.llm.raised_since = Some((at, before + db));
         }
+    }
+
+    /// Edits that touch expression pedal assignments need the player's setting to allow them.
+    fn llm_controllers_allowed(&self, ops: &[Op]) -> Result<(), String> {
+        if self.settings.llm.controllers == Access::Off && ops.iter().any(is_controller_op) {
+            return Err("not allowed: the player has not let the assistant assign expression pedals (Settings > Assistant > What the assistant may do). Nothing was changed. Tell them which knob and pedal you would have set up.".into());
+        }
+        Ok(())
     }
 
     /// Something the player did, for the log.
@@ -935,6 +948,9 @@ impl App {
                 return Some(Reply::err(e));
             }
         }
+        if let Err(e) = self.llm_controllers_allowed(ops) {
+            return Some(Reply::err(e));
+        }
         let measured = self.llm_measured(live);
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Some(Reply::err("the tab is not a pedal preset")) };
         let ctx = Ctx {
@@ -943,10 +959,13 @@ impl App {
             live,
             measured,
         };
-        let plan = match engine::plan(summary, ops, sources, preset, &ctx) {
+        let mut plan = match engine::plan(summary, ops, sources, preset, &ctx) {
             Ok(p) => p,
             Err(e) => return Some(Reply::err(e)),
         };
+        if self.settings.llm.controllers == Access::Ask && ops.iter().any(is_controller_op) {
+            plan.approvals.push("expression pedal assignments are set to ask each time".into());
+        }
         let needs = !plan.approvals.is_empty() || self.settings.llm.approve_each || (live && !self.llm.live_ok);
         if needs {
             self.llm.pending.push(Pending {
@@ -966,6 +985,10 @@ impl App {
 
     /// Apply an edit that is allowed to go ahead: planned again on the preset as it is now, and only if it reads the same as what was shown.
     fn llm_apply(&mut self, summary: &str, ops: &[Op], sources: &[Source], shown: &[String]) -> Reply {
+        // The setting may have changed while the card was open.
+        if let Err(e) = self.llm_controllers_allowed(ops) {
+            return Reply::err(e);
+        }
         let Some(cat) = self.catalog.clone() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
         let (mut i, live) = match self.llm_target() {
             Ok(t) => t,
@@ -2425,5 +2448,33 @@ mod tests {
         a.llm_hlx_decide(true);
         assert!(!rx.try_recv().unwrap().is_error);
         assert!(a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER).join("Waits.hlx").exists());
+    }
+
+    fn assign_edit() -> Call {
+        Call::Edit {
+            summary: "pedal".into(),
+            ops: vec![Op::AssignExp { slot: 0, param: "Drive".into(), cab: false, exp: 1, min: None, max: None }],
+            sources: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn expression_pedals_are_off_by_default_and_ask_waits_for_the_click_even_without_ask_before_each_change() {
+        let mut a = app_with_preset();
+        a.settings.llm.approve_each = false;
+        let r = ask(&mut a, assign_edit());
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert!(a.llm.pending.is_empty() && a.docs.len() == 1, "nothing planned, no draft made");
+        a.settings.llm.controllers = Access::Ask;
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: assign_edit(), reply: tx });
+        assert!(rx.try_recv().is_err(), "no answer yet");
+        assert_eq!(a.llm.pending.len(), 1, "the card waits for the click");
+        // The setting goes back to Off while the card is open: the click applies nothing.
+        a.settings.llm.controllers = Access::Off;
+        a.llm_decide(true);
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert_eq!(a.docs.len(), 1);
     }
 }
