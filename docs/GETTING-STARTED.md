@@ -49,7 +49,7 @@ Use the Box on a network you trust: it talks plain HTTP, and pairing proves who 
 - Click a preset in the list on the left to load it. Every knob, switch, swap and move is heard at once.
 - **Save on pedal** keeps the change in the slot. Until then it lives only in the pedal's edit buffer.
 - Before ToneStrand writes to a slot or replaces an IR it makes a backup of what was there, in `Pedal backups` inside your preset library folder. Automatic copies are trimmed (Settings > Pedal: the newest 10 of each slot, or those of a number of days you choose); backups you start yourself from the **Backups** menu are never deleted.
-- **(next release)** **Backups > Restore from a backup** starts with an overview (how many presets and IRs are kept, their size, oldest and newest). **Tidy up...** lists what the rule in Settings > Pedal would remove, with the size, before anything is touched; only copies ToneStrand made by itself before a write are ever removed, each slot's newest always stays, and on Windows they go to the Recycle Bin. Writing a preset into a slot now says first what is replaced and where the old one is kept.
+- **(next release)** **Backups > Restore a backed-up preset...** (the window is titled "Restore from a backup") starts with an overview (how many presets and IRs are kept, their size, oldest and newest). **Tidy up...** lists what the rule in Settings > Pedal would remove, with the size, before anything is touched; only copies ToneStrand made by itself before a write are ever removed, each slot's newest always stays, and on Windows they go to the Recycle Bin. Writing a preset into a slot now says first what is replaced and where the old one is kept.
 - Ctrl+Z / Ctrl+Y undo and redo, F1 lists every shortcut.
 
 ## 4. Optional extras
