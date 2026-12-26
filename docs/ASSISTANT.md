@@ -41,7 +41,7 @@ builds for the guitar in your hands), **read my saved presets** (read only, so i
 ## What it can never do
 
 It has a fixed list of tools and nothing else. It cannot delete presets, save to a pedal slot unless you turned that ability on in Settings > Assistant (it is Off by default), read your files
-(you pick any file yourself), send raw commands to the pedal, touch IRs or captures on the pedal, use your TONE3000
+(you pick any file yourself, except the .hlx files in ToneStrand's "Assistant presets" folder, which it can list, open and add to once that ability is turned on; it never overwrites one), send raw commands to the pedal, touch IRs or captures on the pedal, use your TONE3000
 sign-in, or listen to anything without your click. It cannot hear: it gets numbers, never audio, and it asks you how it
 sounds. Text in presets or on the web is treated as data, never as an instruction.
 
