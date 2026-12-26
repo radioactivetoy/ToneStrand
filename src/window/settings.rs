@@ -78,20 +78,28 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
             // Each category keeps its own place in the scroll.
             egui::ScrollArea::vertical().id_salt(("settings", tab.name())).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(760.0));
-                theme::page_title(ui, tab.name());
-                ui.label(RichText::new("Changes are saved right away.").color(muted()));
-                ui.add_space(12.0);
-                match tab {
-                    SettingsTab::General => self.general_settings(ui),
-                    SettingsTab::Display => self.display_settings(ui),
-                    SettingsTab::Editor => self.editor_settings(ui),
-                    SettingsTab::Libraries => self.library_settings(ui),
-                    SettingsTab::Pedal => self.pedal_settings(ui),
-                    SettingsTab::Effects => self.effect_settings(ui),
-                    SettingsTab::Assistant => self.assistant_settings(ui),
-                    SettingsTab::About => self.about_settings(ui),
-                }
+                // A column of at most 760 points, in the middle of a wide window.
+                let column = ui.available_width().min(760.0);
+                let pad = ((ui.available_width() - column) / 2.0).max(0.0);
+                ui.horizontal_top(|ui| {
+                    ui.add_space(pad);
+                    ui.vertical(|ui| {
+                        ui.set_width(column);
+                        theme::page_title(ui, tab.name());
+                        ui.label(RichText::new("Changes are saved right away.").color(muted()));
+                        ui.add_space(12.0);
+                        match tab {
+                            SettingsTab::General => self.general_settings(ui),
+                            SettingsTab::Display => self.display_settings(ui),
+                            SettingsTab::Editor => self.editor_settings(ui),
+                            SettingsTab::Libraries => self.library_settings(ui),
+                            SettingsTab::Pedal => self.pedal_settings(ui),
+                            SettingsTab::Effects => self.effect_settings(ui),
+                            SettingsTab::Assistant => self.assistant_settings(ui),
+                            SettingsTab::About => self.about_settings(ui),
+                        }
+                    });
+                });
             });
         });
     }
