@@ -312,7 +312,7 @@ impl Search {
 /// A picture from TONE3000's own file host (no sign-in needed). Only https addresses of tone3000.com are read.
 pub fn fetch_picture(http: &dyn Http, url: &str, max: usize) -> Result<Vec<u8>, Error> {
     let host = host_of(url);
-    let ok = url.starts_with("https://") && (host == "tone3000.com" || host.ends_with(".tone3000.com"));
+    let ok = plain_address(url) && url.starts_with("https://") && (host == "tone3000.com" || host.ends_with(".tone3000.com"));
     if !ok {
         return Err(Error::Bad("the picture is not on tone3000.com".into()));
     }
@@ -472,6 +472,9 @@ impl<'h> Client<'h> {
         let mut url = m.model_url.clone();
         let mut renewed = false;
         for _ in 0..4 {
+            if !plain_address(&url) {
+                return Err(Error::Bad("the file address is not a plain address".into()));
+            }
             if !url.starts_with("https://") && !is_loopback_http(&url) {
                 return Err(Error::Bad("the file address is not https".into()));
             }
@@ -495,10 +498,16 @@ impl<'h> Client<'h> {
     }
 }
 
+/// An address with no backslash, space or control character. The HTTP library reads a backslash as a slash, so
+/// `https://evil.example\@tone3000.com/` goes to evil.example although a plain reading says tone3000.com.
+fn plain_address(url: &str) -> bool {
+    !url.chars().any(|c| c == '\\' || c == ' ' || c.is_control())
+}
+
 /// The host (and port, when given) of an address, lower case. Anything before an `@` is a login, not the host, so
 /// `https://api.example@evil.example/` is `evil.example`.
 fn host_of(url: &str) -> String {
-    let authority = url.split("://").nth(1).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("");
+    let authority = url.split("://").nth(1).unwrap_or("").split(['/', '\\', '?', '#']).next().unwrap_or("");
     let host = authority.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
     // The port a scheme implies is the same address as no port.
     let scheme = url.split("://").next().unwrap_or("").to_ascii_lowercase();
@@ -695,6 +704,13 @@ mod tests {
         assert!(matches!(c.download(&Model::default()), Err(Error::Bad(_))));
         assert!(matches!(c.download(&Model { model_url: "http://evil.example/x".into(), ..Default::default() }), Err(Error::Bad(_))));
         assert!(f.seen.borrow().is_empty());
+        // A backslash would send the sign-in token to another host than the one that was checked.
+        let tricky = Model { model_url: "https://evil.example\\@x/a".into(), ..Default::default() };
+        assert!(matches!(c.download(&tricky), Err(Error::Bad(_))));
+        f.push_resp(Response { status: 302, location: Some("https://evil.example\\@x/b".into()), ..Default::default() });
+        assert!(matches!(c.download(&Model { model_url: "https://x/a".into(), ..Default::default() }), Err(Error::Bad(_))));
+        assert_eq!(f.seen.borrow().len(), 1, "only the first, plain address was asked for");
+        f.seen.borrow_mut().clear();
         for _ in 0..5 {
             f.push_resp(Response { status: 302, location: Some("https://x/again".into()), ..Default::default() });
         }
@@ -794,6 +810,19 @@ mod tests {
         assert_eq!(host_of("https://a.b:443/x"), "a.b");
         assert_eq!(host_of("http://a.b:80/x"), "a.b");
         assert_eq!(host_of("https://a.b:80/x"), "a.b:80");
+        // A backslash ends the host for the HTTP library (it reads it as a slash), so what follows is no login.
+        assert_eq!(host_of("https://evil.example\\@api.tone3000.com/x"), "evil.example");
+        assert_eq!(host_of("https://tone3000.com\\.evil.example/x"), "tone3000.com");
+    }
+
+    #[test]
+    fn a_picture_address_with_a_backslash_is_refused() {
+        let f = Fake::default();
+        for url in ["https://evil.example\\@tone3000.com/p.png", "https://tone3000.com\\@evil.example/p.png", "https://tone3000.com/p .png"]
+        {
+            assert!(matches!(fetch_picture(&f, url, 10), Err(Error::Bad(_))), "{url}");
+        }
+        assert!(f.seen.borrow().is_empty(), "nothing was fetched");
     }
 
     #[test]
