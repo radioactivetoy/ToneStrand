@@ -47,6 +47,8 @@ struct Pending {
     sources: Vec<Source>,
     plan: Plan,
     live: bool,
+    /// The loaded preset the edit was planned for (live edits).
+    preset: Option<(i64, i64)>,
     reply: Sender<Reply>,
     since: Instant,
 }
@@ -108,6 +110,9 @@ pub(super) struct Llm {
     snap_home: Option<usize>,
     /// The preset (setlist, index) the snapshot above belongs to.
     snap_home_preset: Option<(i64, i64)>,
+    /// The pedal preset (setlist, index) the assistant last read or edited. Edits go by slot position, so a live edit is only
+    /// accepted while this is still the loaded preset.
+    read_preset: Option<(i64, i64)>,
     pub(super) listen_ask: Option<ListenAsk>,
     /// The listening panel: countdown, recording, fetching, measuring, and how it ended.
     pub(super) listening: Option<super::llm_listen::Listening>,
@@ -697,7 +702,7 @@ impl App {
         Reply::ok(engine::preset_json(&preset, &ctx, n, false).to_string())
     }
 
-    fn llm_read_preset(&self) -> Reply {
+    fn llm_read_preset(&mut self) -> Reply {
         let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
         let (i, live) = match self.llm_target() {
             Ok(t) => t,
@@ -706,7 +711,25 @@ impl App {
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
         let ctx =
             Ctx { cat, unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)), live };
-        Reply::ok(engine::preset_json(preset, &ctx, &self.docs[i].name, live).to_string())
+        let json = engine::preset_json(preset, &ctx, &self.docs[i].name, live).to_string();
+        if live {
+            self.llm.read_preset = self.llm_preset_id();
+        }
+        Reply::ok(json)
+    }
+
+    /// A live edit goes by slot position, so it is only safe on the preset the assistant has read. The pedal can change preset
+    /// at any time (a footswitch, the player), and the one live tab then shows the new one.
+    fn llm_read_is_current(&self) -> Result<(), String> {
+        let now = self.llm_preset_id();
+        if now.is_some() && self.llm.read_preset == now {
+            return Ok(());
+        }
+        let name = self.current.as_ref().map(|c| format!(" (\"{}\")", c.2)).unwrap_or_default();
+        Err(format!(
+            "nothing was changed: the preset loaded on the pedal now{name} is not the one you last read (the player may have switched presets). \
+             Call get_loaded_preset to read what is loaded now, then send the change again."
+        ))
     }
 
     /// The player asks to measure the preset on the pedal and keep it as their loudness reference.
@@ -803,6 +826,11 @@ impl App {
             Ok(t) => t,
             Err(e) => return Some(Reply::err(e)),
         };
+        if live {
+            if let Err(e) = self.llm_read_is_current() {
+                return Some(Reply::err(e));
+            }
+        }
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Some(Reply::err("the tab is not a pedal preset")) };
         let ctx = Ctx {
             cat: &cat,
@@ -821,6 +849,7 @@ impl App {
                 sources: sources.to_vec(),
                 plan,
                 live,
+                preset: if live { self.llm_preset_id() } else { None },
                 reply: reply.clone(),
                 since: Instant::now(),
             });
@@ -876,6 +905,9 @@ impl App {
             LogLevel::Good,
             format!("Assistant: {}", if summary.is_empty() { plan.lines.first().cloned().unwrap_or_default() } else { summary.to_owned() }),
         );
+        if live {
+            self.llm.read_preset = live_preset;
+        }
         self.llm.batches.push(Batch {
             doc_id,
             summary: summary.to_owned(),
@@ -1054,6 +1086,13 @@ impl App {
         if !accept {
             let _ = p.reply.send(Reply::err(
                 "declined: the player chose not to apply this change. Nothing was changed. Ask what they would prefer instead.",
+            ));
+            return;
+        }
+        // The card was made for one preset; if the pedal has loaded another since, the positions mean something else now.
+        if p.live && (p.preset != self.llm_preset_id() || self.llm_read_is_current().is_err()) {
+            let _ = p.reply.send(Reply::err(
+                "nothing was applied: the pedal loaded another preset while the player was deciding. Call get_loaded_preset to read what is loaded now, then send the change again.",
             ));
             return;
         }
@@ -1479,6 +1518,7 @@ mod tests {
             *origin = Origin::Live { setlist: 0, index: 0 };
         }
         a.current = Some((0, 0, "One".into()));
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
         let r = ask(&mut a, add("Poly Thing", &[]));
         assert!(!r.is_error, "{r:?}");
         cmds.try_iter().for_each(drop);
@@ -1493,6 +1533,67 @@ mod tests {
         a.current = Some((0, 0, "One".into()));
         a.llm_undo_all();
         assert!(cmds.try_recv().is_ok());
+    }
+
+    /// A live app on preset (0, 0) "One", the pedal link's command receiver, with live edits allowed.
+    fn live_app() -> (App, std::sync::mpsc::Receiver<Cmd>) {
+        let mut a = app_with_preset();
+        let (link, cmds) = Link::for_tests();
+        a.link = Some(link);
+        a.settings.llm.mode = Mode::Live;
+        a.settings.llm.approve_each = false;
+        a.llm.live_ok = true;
+        if let DocKind::Device { origin, .. } = &mut a.docs[0].kind {
+            *origin = Origin::Live { setlist: 0, index: 0 };
+        }
+        a.current = Some((0, 0, "One".into()));
+        (a, cmds)
+    }
+
+    #[test]
+    fn a_live_edit_is_refused_when_the_pedal_has_loaded_another_preset_since_the_assistant_read_it() {
+        let (mut a, cmds) = live_app();
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        // The player steps to another preset on the pedal; the assistant does not know.
+        a.current = Some((0, 1, "Two".into()));
+        let two = encoded(&a, 0);
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(r.is_error, "{r:?}");
+        assert!(r.text.contains("get_loaded_preset"), "it says to read again: {}", r.text);
+        assert_eq!(encoded(&a, 0), two, "the other preset was not edited");
+        assert!(cmds.try_recv().is_err(), "and nothing was sent to the pedal");
+        // After reading the preset that is loaded now, the edit goes ahead.
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(!r.is_error, "{r:?}");
+        assert!(cmds.try_recv().is_ok());
+    }
+
+    #[test]
+    fn a_live_edit_with_no_read_first_is_refused() {
+        let (mut a, cmds) = live_app();
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(r.is_error && r.text.contains("get_loaded_preset"), "{r:?}");
+        assert!(cmds.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_edit_waiting_for_the_player_is_not_applied_after_the_pedal_changed_preset() {
+        let (mut a, cmds) = live_app();
+        a.settings.llm.approve_each = true;
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: add("Poly Thing", &[]), reply: tx });
+        assert!(rx.try_recv().is_err(), "the card is open, no answer yet");
+        // While the card is open the pedal moves to another preset, and the assistant reads it.
+        a.current = Some((0, 1, "Two".into()));
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        let two = encoded(&a, 0);
+        a.llm_decide(true);
+        let r = rx.try_recv().expect("the assistant is answered");
+        assert!(r.is_error, "{r:?}");
+        assert_eq!(encoded(&a, 0), two);
+        assert!(cmds.try_recv().is_err(), "nothing was sent to the pedal");
     }
 
     #[test]
