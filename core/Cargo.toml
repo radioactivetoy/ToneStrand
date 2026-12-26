@@ -13,7 +13,7 @@ tungstenite = { version = "0.24", default-features = false, features = ["handsha
 mdns-sd = "0.13"
 nusb = "0.1"
 ureq = { version = "2", default-features = false, features = ["json"] }
-getrandom = "0.2"
+getrandom = "0.4"
 dirs = "5"
 flate2 = "1.1"
 toml_edit = { version = "0.22", default-features = false, features = ["parse", "display"] }
