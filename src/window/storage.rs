@@ -161,7 +161,7 @@ impl App {
     /// showing the old list, with "Scanning...", until `poll_scan` takes the result. A pending result for an older
     /// call is dropped. Pictures (`--screenshot`) read here and now, so they stay the same every time.
     pub(super) fn scan_library(&mut self) {
-        self.lib.skip = vec![self.tone_dir(), self.library_dir.join("Self-test backups")];
+        self.lib.skip = vec![self.tone_dir(), self.backup_dir(), self.library_dir.join("Self-test backups")];
         let job = ScanJob {
             gen: self.scan.begin(),
             root: self.lib.root.clone(),
@@ -169,6 +169,7 @@ impl App {
             top: self.library_dir.clone(),
             cat: self.catalog.clone(),
         };
+        self.scan.last_check = Instant::now();
         if self.screenshot.is_some() {
             self.finish_scan(job.run());
             return;
@@ -199,6 +200,35 @@ impl App {
             self.note(LogLevel::Bad, n);
         }
         self.library = done.top_files;
+        self.scan.seen = Some(done.seen);
+    }
+
+    /// While the Library page is open, notice files and folders changed by hand in the library folder: every couple of
+    /// seconds a thread takes a cheap fingerprint (names, sizes, dates); when it differs from the one the last scan saw,
+    /// the library is read again.
+    pub(super) fn watch_library(&mut self, ctx: &egui::Context) {
+        const EVERY: Duration = Duration::from_secs(2);
+        if self.screenshot.is_some() || self.view != View::Library {
+            return;
+        }
+        ctx.request_repaint_after(EVERY);
+        if let Ok((root, fp)) = self.scan.watch_rx.try_recv() {
+            self.scan.checking = false;
+            if root == self.lib.root && !self.lib.scanning && self.scan.seen.is_some_and(|s| s != fp) {
+                self.scan_library();
+            }
+        }
+        if self.scan.checking || self.lib.scanning || self.scan.last_check.elapsed() < EVERY {
+            return;
+        }
+        self.scan.checking = true;
+        self.scan.last_check = Instant::now();
+        let (root, skip, tx, ctx) = (self.lib.root.clone(), self.lib.skip.clone(), self.scan.watch_tx.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let fp = library::fingerprint(&root, &skip);
+            let _ = tx.send((root, fp));
+            ctx.request_repaint();
+        });
     }
 
     pub(super) fn default_library_dir() -> PathBuf {
@@ -266,10 +296,13 @@ pub(super) struct ScanDone {
     root: PathBuf,
     found: library::ScanResult,
     top_files: Vec<PathBuf>,
+    /// The library's fingerprint taken just before reading it (see `library::fingerprint`).
+    seen: u64,
 }
 
 impl ScanJob {
     fn run(self) -> ScanDone {
+        let seen = library::fingerprint(&self.root, &self.skip);
         let found = library::scan_folder(&self.root, &self.skip, self.cat.as_deref());
         let mut top_files = Vec::new();
         if let Ok(rd) = std::fs::read_dir(&self.top) {
@@ -282,7 +315,7 @@ impl ScanJob {
             }
         }
         top_files.sort();
-        ScanDone { gen: self.gen, root: self.root, found, top_files }
+        ScanDone { gen: self.gen, root: self.root, found, top_files, seen }
     }
 }
 
@@ -293,12 +326,19 @@ pub(super) struct ScanState {
     rx: Receiver<ScanDone>,
     /// To wake the window when a result is ready.
     ctx: egui::Context,
+    /// The fingerprint of the folder as the last scan saw it, and the checks for changes made by hand (`watch_library`).
+    seen: Option<u64>,
+    last_check: Instant,
+    checking: bool,
+    watch_tx: std::sync::mpsc::Sender<(PathBuf, u64)>,
+    watch_rx: Receiver<(PathBuf, u64)>,
 }
 
 impl ScanState {
     pub(super) fn new(ctx: egui::Context) -> ScanState {
         let (tx, rx) = channel();
-        ScanState { gen: 0, tx, rx, ctx }
+        let (watch_tx, watch_rx) = channel();
+        ScanState { gen: 0, tx, rx, ctx, seen: None, last_check: Instant::now(), checking: false, watch_tx, watch_rx }
     }
 
     /// A new scan is starting: the number it carries; results of earlier ones are stale from now on.
@@ -329,6 +369,7 @@ mod tests {
             root: PathBuf::from(root),
             found: library::ScanResult { entries: Vec::new(), setlists: Vec::new(), notice: None },
             top_files: Vec::new(),
+            seen: 0,
         }
     }
 

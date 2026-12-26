@@ -202,6 +202,7 @@ impl App {
                     self.scan_library();
                 }
                 library::Action::Rescan => self.scan_library(),
+                library::Action::OpenBackups => self.open_restore(),
                 library::Action::SetTags(p, tags) => {
                     if let Err(e) = self.lib.set_tags(&p, tags) {
                         self.note(LogLevel::Bad, format!("Could not save the tags: {e}"));

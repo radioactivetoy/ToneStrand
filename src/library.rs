@@ -41,7 +41,7 @@ pub struct Library {
     /// How presets are ordered: 0 by name, 1 by date modified (newest first).
     pub sort: usize,
     pub folders_pane: crate::folders::FolderPane,
-    /// Folders inside the library that hold other things (the IR / NAM library, self-test backups): left out.
+    /// Folders inside the library that hold other things (the IR / NAM library, pedal backups, self-test backups): left out.
     pub skip: Vec<PathBuf>,
     /// Mark presets with HXtra's snapshots 4-6 (the setting; the window sets it each frame).
     pub show_hxtra: bool,
@@ -61,6 +61,8 @@ pub enum Action {
     Rescan,
     /// Give a preset these tags.
     SetTags(PathBuf, Vec<String>),
+    /// Open the list of the pedal's slot backups (kept apart from the library's presets).
+    OpenBackups,
 }
 
 /// What a scan found, made apart from the window (on another thread) and handed over with `Library::apply`.
@@ -75,6 +77,43 @@ pub fn scan_folder(root: &Path, skip: &[PathBuf], cat: Option<&Catalog>) -> Scan
     let mut lib = Library { root: root.to_owned(), skip: skip.to_vec(), ..Default::default() };
     lib.scan_entries(cat);
     ScanResult { entries: lib.entries, setlists: lib.setlists, notice: lib.notice }
+}
+
+/// "Changed 12 Dec 2026" for a file's date (UTC), None when it has none.
+fn changed_text(t: Option<SystemTime>) -> Option<String> {
+    let secs = t?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+    let (year, month, day, _, _) = crate::files::civil(secs);
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    Some(format!("Changed {day} {} {year}", MONTHS[(month - 1) as usize]))
+}
+
+/// A short number that changes when a preset file or a folder is added, removed, renamed or changed under `root`
+/// (the folders in `skip` left out): names, sizes and dates only, nothing is parsed, so it is cheap to ask often.
+pub fn fingerprint(root: &Path, skip: &[PathBuf]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let folders = crate::folders::scan(root, skip, 4);
+    folders.hash(&mut h);
+    let dirs = std::iter::once(root.to_owned()).chain(folders.iter().map(|f| root.join(f)));
+    for dir in dirs {
+        let mut files: Vec<(String, u64, Option<std::time::Duration>)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if !is_preset(&p) {
+                    continue;
+                }
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_file() {
+                    let t = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok());
+                    files.push((e.file_name().to_string_lossy().into_owned(), m.len(), t));
+                }
+            }
+        }
+        files.sort();
+        files.hash(&mut h);
+    }
+    h.finish()
 }
 
 fn is_preset(p: &Path) -> bool {
@@ -308,7 +347,8 @@ impl Library {
             }
         });
         ui.add_space(8.0);
-        ui.horizontal(|ui| {
+        // Wraps onto a second line in a narrow window instead of pushing controls out of sight.
+        ui.horizontal_wrapped(|ui| {
             let w = ui.available_width() - 580.0;
             theme::search_box(ui, &mut self.search, "Search names, folders, effects, snapshots or #tags...", w.max(200.0));
             ui.label(RichText::new("Sort").small().color(muted()));
@@ -319,11 +359,9 @@ impl Library {
             if ui.button("Import files...").clicked() {
                 actions.push(Action::Import);
             }
-            if ui.selectable_label(self.grid, "▦ Grid").clicked() {
-                self.grid = true;
-            }
-            if ui.selectable_label(!self.grid, "☰ List").clicked() {
-                self.grid = false;
+            // The same control as Sort (the grid and list symbols are not in egui's fonts).
+            if let Some(v) = theme::segmented(ui, &["Grid", "List"], usize::from(!self.grid)) {
+                self.grid = v == 0;
             }
         });
         // The tags in use: one click shows the presets with that tag.
@@ -372,10 +410,16 @@ impl Library {
                 }
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if !cfg!(target_os = "android") && ui.small_button("Show library folder").clicked() {
+                    if !cfg!(target_os = "android") && ui.button("Show library folder").clicked() {
                         crate::folders::open_in_explorer(&self.root);
                     }
                     theme::help(ui, &format!("{}\n\nChange it in Settings.", self.root.to_string_lossy()));
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Pedal backups...").clicked() {
+                        actions.push(Action::OpenBackups);
+                    }
+                    theme::help(ui, "The copies ToneStrand makes of your pedal's presets before it writes to them. They are not listed here with your presets; this opens the list, where you can write one back.");
                 });
             });            ui.separator();
             // Presets.
@@ -412,13 +456,14 @@ impl Library {
                 }
                 egui::ScrollArea::vertical().id_salt("library").auto_shrink([false, false]).drag_to_scroll(!theme::carrying(ui.ctx())).show(ui, |ui| {
                     if self.grid {
-                        // Rows of cards that fit the width (each card is 250 + 24 margin wide).
+                        // Rows of cards that fit the width (at least 250 + 24 margin wide), grown to fill the row.
                         let per_row = ((ui.available_width() + 10.0) / (274.0 + 10.0)).floor().max(1.0) as usize;
+                        let card_w = ((ui.available_width() - 10.0 * (per_row as f32 - 1.0)) / per_row as f32 - 24.0 - 2.0).clamp(250.0, 420.0);
                         for row in shown.chunks(per_row) {
                             ui.horizontal_top(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::splat(10.0);
                                 for e in row {
-                                    self.card(ui, e, can_send, &mut actions);
+                                    self.card(ui, e, card_w, can_send, &mut actions);
                                 }
                             });
                             ui.add_space(10.0);
@@ -495,15 +540,15 @@ impl Library {
         }
     }
 
-    fn card(&self, ui: &mut egui::Ui, e: &Entry, can_send: bool, actions: &mut Vec<Action>) {
+    fn card(&self, ui: &mut egui::Ui, e: &Entry, width: f32, can_send: bool, actions: &mut Vec<Action>) {
         let r = egui::Frame::new()
             .fill(card_bg())
             .stroke(Stroke::new(1.0_f32, line()))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
-                ui.set_width(250.0);
-                ui.set_height(134.0);
+                ui.set_width(width);
+                ui.set_height(150.0);
                 // Stack the card's contents, whatever layout the grid around it uses.
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.horizontal(|ui| {
@@ -519,13 +564,15 @@ impl Library {
                             });
                         });
                     });
-                    if !e.setlist.is_empty() {
-                        let leaf = e.setlist.rsplit('/').next().unwrap_or(&e.setlist);
-                        ui.horizontal(|ui| {
+                    // The folder line is always there (empty for a preset at the top), so cards are one height.
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(16.0);
+                        if !e.setlist.is_empty() {
+                            let leaf = e.setlist.rsplit('/').next().unwrap_or(&e.setlist);
                             theme::folder_icon(ui, accent());
                             ui.add(egui::Label::new(RichText::new(leaf).small().color(accent())).truncate()).on_hover_text(&e.setlist);
-                        });
-                    }
+                        }
+                    });
                     ui.add_space(4.0);
                     // A strip of the effects, in their colours.
                     ui.horizontal_wrapped(|ui| {
@@ -536,10 +583,14 @@ impl Library {
                         }
                     });
                     let names: Vec<&str> = e.blocks.iter().take(4).map(|b| b.0.as_str()).collect();
-                    ui.add(egui::Label::new(RichText::new(names.join(" · ")).small().color(muted())).wrap());
+                    ui.add(egui::Label::new(RichText::new(names.join(" · ")).small().color(muted())).truncate());
                     if !e.tags.is_empty() {
                         let tags: Vec<String> = e.tags.iter().take(5).map(|t| format!("#{t}")).collect();
                         ui.add(egui::Label::new(RichText::new(tags.join("  ")).small().color(accent())).truncate());
+                    }
+                    // When the file was last changed.
+                    if let Some(t) = changed_text(e.modified) {
+                        ui.add(egui::Label::new(RichText::new(t).small().color(muted())).truncate());
                     }
                 });
             });
@@ -680,5 +731,61 @@ mod tests {
         assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json");
         assert_eq!(std::fs::read(dir.join(".tonestrand-tags.json (2).bad")).unwrap(), b"[1,2");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const HLX: &str = r#"{"version":6,"data":{"meta":{"name":"Beta"},"device":0,"tone":{}}}"#;
+
+    #[test]
+    fn the_fingerprint_follows_files_deleted_added_or_renamed_by_hand() {
+        let dir = std::env::temp_dir().join(format!("tonestrand-fp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Gig")).unwrap();
+        std::fs::write(dir.join("a.hlx"), HLX).unwrap();
+        std::fs::write(dir.join("Gig").join("b.hlx"), HLX).unwrap();
+        let first = fingerprint(&dir, &[]);
+        assert_eq!(first, fingerprint(&dir, &[]), "nothing changed");
+        std::fs::remove_file(dir.join("Gig").join("b.hlx")).unwrap();
+        let deleted = fingerprint(&dir, &[]);
+        assert_ne!(first, deleted);
+        std::fs::write(dir.join("c.hlx"), HLX).unwrap();
+        let added = fingerprint(&dir, &[]);
+        assert_ne!(deleted, added);
+        std::fs::rename(dir.join("c.hlx"), dir.join("d.hlx")).unwrap();
+        assert_ne!(added, fingerprint(&dir, &[]));
+        std::fs::create_dir(dir.join("New")).unwrap();
+        let with_folder = fingerprint(&dir, &[]);
+        std::fs::remove_dir(dir.join("New")).unwrap();
+        assert_ne!(with_folder, fingerprint(&dir, &[]));
+        // A skipped folder (pedal backups) is not watched.
+        let skip = vec![dir.join("Pedal backups")];
+        std::fs::create_dir(dir.join("Pedal backups")).unwrap();
+        let before = fingerprint(&dir, &skip);
+        std::fs::write(dir.join("Pedal backups").join("01A X.hxpreset"), b"x").unwrap();
+        assert_eq!(before, fingerprint(&dir, &skip));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pedal_backups_are_left_out_of_the_library() {
+        let dir = std::env::temp_dir().join(format!("tonestrand-skipbk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let backups = dir.join("Pedal backups");
+        std::fs::create_dir_all(backups.join("Full backup 2026-12-26 1000")).unwrap();
+        std::fs::write(dir.join("a.hlx"), HLX).unwrap();
+        std::fs::write(backups.join("Full backup 2026-12-26 1000").join("b.hlx"), HLX).unwrap();
+        std::fs::write(backups.join("c.hlx"), HLX).unwrap();
+        let all = scan_folder(&dir, &[], None);
+        assert_eq!(all.entries.len(), 3);
+        let found = scan_folder(&dir, std::slice::from_ref(&backups), None);
+        assert_eq!(found.entries.len(), 1);
+        assert!(found.setlists.is_empty(), "the backup folders are not folders of the library either");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_changed_date_reads_plainly() {
+        let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_766_750_000);
+        assert_eq!(changed_text(Some(t)).as_deref(), Some("Changed 26 Dec 2025"));
+        assert_eq!(changed_text(None), None);
     }
 }
