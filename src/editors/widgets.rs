@@ -90,6 +90,17 @@ pub(super) fn arm_wheel(resp: &egui::Response) {
     }
 }
 
+/// Whether the wheel belongs to this control: the pointer is over it and it was clicked (see `arm_wheel`). Then the
+/// scroll areas around it must not move, so the rest of egui's smoothed scroll (it is spread over several frames) is
+/// dropped, on both axes, every frame the control keeps the wheel. Scroll areas take it after their content is built.
+pub(super) fn wheel_is_mine(ui: &egui::Ui, resp: &egui::Response) -> bool {
+    let mine = resp.hovered() && resp.has_focus();
+    if mine {
+        ui.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+    }
+    mine
+}
+
 /// A round knob: drag up/down or left/right (hold Shift for fine movement), click it and scroll
 /// over it, click its ring with the mouse to go there, or double-click to return to the default. The wheel and the arrows move the
 /// value shown by one step (`meta` says how it is shown); on a long range, turning or
@@ -130,7 +141,7 @@ pub(super) fn knob(
     }
     // The wheel only works once the knob has been clicked (it then has the focus): scrolling past a knob
     // must not change a live sound by accident. Clicking the cap, or Tab, arms it without moving the value.
-    if resp.hovered() && resp.has_focus() {
+    if wheel_is_mine(ui, &resp) {
         // In notches: a wheel sends lines, some touchpads send points.
         let (scrolled, now) = ui.input(|i| {
             let notches: f32 = i
@@ -351,7 +362,7 @@ fn capture_picker(ui: &mut egui::Ui, cur: i64, nam: bool) -> Option<i64> {
         (false, false) => "The IR this block plays (a User IR slot on the pedal)",
     });
     arm_wheel(&r);
-    if r.hovered() && r.has_focus() {
+    if wheel_is_mine(ui, &r) {
         let scroll = ui.input(|i| i.raw_scroll_delta.y);
         if scroll != 0.0 {
             picked = Some((cur + if scroll > 0.0 { -1 } else { 1 }).clamp(lo, 128));
@@ -492,7 +503,7 @@ fn value_widget(ui: &mut egui::Ui, meta: Option<&Param>, v: &Value) -> (Option<V
                     })
                     .response;
                 arm_wheel(&r);
-                if r.hovered() && r.has_focus() {
+                if wheel_is_mine(ui, &r) {
                     let scroll = ui.input(|i| i.raw_scroll_delta.y);
                     if scroll != 0.0 {
                         let next = (x + if scroll > 0.0 { -1 } else { 1 }).clamp(base, hi_v);
@@ -648,6 +659,75 @@ mod step_tests {
 mod wheel_tests {
     use super::knob;
     use eframe::egui;
+
+    /// A knob at the top of a short scroll area with plenty to scroll; returns the panel's offset.
+    fn in_panel(ctx: &egui::Context, value: &mut f64, t: f64, events: Vec<egui::Event>) -> egui::Vec2 {
+        let raw = egui::RawInput {
+            time: Some(t),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 300.0))),
+            events,
+            ..Default::default()
+        };
+        let mut offset = egui::Vec2::ZERO;
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let out = egui::ScrollArea::both().id_salt("panel").drag_to_scroll(false).max_height(120.0).show(ui, |ui| {
+                    knob(ui, "t", value, 0.0, 10.0, None, None);
+                    ui.allocate_space(egui::vec2(600.0, 800.0));
+                });
+                offset = out.state.offset;
+            });
+        });
+        offset
+    }
+
+    #[test]
+    fn a_knob_with_the_wheel_keeps_the_panel_still_and_otherwise_the_panel_scrolls() {
+        let at = egui::pos2(8.0 + 27.0, 8.0 + 27.0);
+        // Not clicked: the panel scrolls, the knob stays.
+        let ctx = egui::Context::default();
+        let mut v = 5.0;
+        in_panel(&ctx, &mut v, 0.0, vec![]);
+        in_panel(&ctx, &mut v, 0.1, vec![egui::Event::PointerMoved(at)]);
+        let mut offset = in_panel(&ctx, &mut v, 0.2, vec![wheel_by(-3.0)]);
+        for k in 0..10 {
+            offset = in_panel(&ctx, &mut v, 0.3 + k as f64 * 0.016, vec![]);
+        }
+        assert_eq!(v, 5.0, "an unclicked knob keeps its value");
+        assert!(offset.y > 0.0, "and the panel scrolls: {offset:?}");
+        // Clicked: the knob turns, the panel does not move, not even by what is left of the smoothed notch.
+        let ctx = egui::Context::default();
+        let mut v = 5.0;
+        for k in 0..4 {
+            in_panel(&ctx, &mut v, k as f64 * 0.01, vec![]);
+        }
+        in_panel(&ctx, &mut v, 0.1, vec![egui::Event::PointerMoved(at)]);
+        // Tab arms it like a click does (a click inside a scroll area can't be simulated in this setup).
+        let tab = |pressed| egui::Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        in_panel(&ctx, &mut v, 0.2, vec![tab(true)]);
+        in_panel(&ctx, &mut v, 0.3, vec![tab(false)]);
+        let mut offset = in_panel(&ctx, &mut v, 1.5, vec![wheel_by(-3.0)]);
+        for k in 0..10 {
+            offset = in_panel(&ctx, &mut v, 1.6 + k as f64 * 0.016, vec![]);
+        }
+        assert_ne!(v, 5.0, "a clicked knob turns");
+        assert_eq!(offset, egui::Vec2::ZERO, "and the panel stays: {offset:?}");
+        // Sideways wheel too.
+        let side =
+            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(-3.0, 0.0), modifiers: egui::Modifiers::NONE };
+        let offset = in_panel(&ctx, &mut v, 3.0, vec![side]);
+        assert_eq!(offset.x, 0.0, "a sideways wheel does not move the panel either");
+    }
+
+    fn wheel_by(y: f32) -> egui::Event {
+        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, y), modifiers: egui::Modifiers::NONE }
+    }
 
     /// One frame with `events`; returns the knob's value afterwards.
     fn frame(ctx: &egui::Context, value: &mut f64, t: f64, events: Vec<egui::Event>) {
