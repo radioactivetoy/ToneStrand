@@ -236,6 +236,7 @@ impl App {
             restore_all: None,
             compare: None,
             gig: None,
+            ble_midi: Default::default(),
             ir_usage: None,
             last_target: None,
             reconnect: None,

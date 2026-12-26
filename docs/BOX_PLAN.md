@@ -117,3 +117,5 @@ ToneStrand
 - Verified with an HX Stomp and ToneStrand: editing over the home Wi-Fi and over the box's own network (direct mode).
 - Left: replace the Helrig mark debossed in the lid STL files, Bluetooth MIDI test, a longer direct-mode session,
   other pedals, a status page and over-the-air updates.
+
+> Update 2026-12-26: Bluetooth MIDI on the Box is now a saved switch, off by default (`GET/POST /api/ble`, Settings > ToneStrand Boxes). Releases up to Box 1.4.2 always had it on.
