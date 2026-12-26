@@ -19,6 +19,9 @@ pub struct Release {
     pub installer: Option<String>,
     /// The `.sha256` file published beside the installer, when the release has one.
     pub checksum: Option<String>,
+    /// The Linux `.deb` and tarball, when the release has them (the app only opens them in the browser).
+    pub linux_deb: Option<String>,
+    pub linux_tarball: Option<String>,
     /// What is new in it, as plain lines (empty when the release says nothing).
     pub notes: Vec<Note>,
 }
@@ -87,7 +90,42 @@ pub fn read_release(json: &str, current: &str) -> Found {
     let assets = v.get("assets").and_then(|a| a.as_array()).map(Vec::as_slice).unwrap_or_default();
     let (installer, checksum) = read_assets(assets);
     let notes = read_notes(v.get("body").and_then(|b| b.as_str()).unwrap_or(""));
-    Found::Newer(Release { version, installer, checksum, notes })
+    let (linux_deb, linux_tarball) = read_linux_assets(assets, &version);
+    Found::Newer(Release { version, installer, checksum, notes, linux_deb, linux_tarball })
+}
+
+/// The release's Linux `.deb` (`tonestrand_<version>_amd64.deb`, with `~` for the `-` of a pre-release) and tarball
+/// (`ToneStrand-<version>-linux-x86_64.tar.gz`), by their exact names, and only on this project's releases page.
+fn read_linux_assets(assets: &[serde_json::Value], version: &str) -> (Option<String>, Option<String>) {
+    let find = |want: String| {
+        assets.iter().find_map(|x| {
+            (x.get("name").and_then(|n| n.as_str()) == Some(want.as_str()))
+                .then(|| x.get("browser_download_url").and_then(|u| u.as_str()))
+                .flatten()
+                .filter(|u| u.starts_with(DOWNLOADS))
+                .map(String::from)
+        })
+    };
+    (find(format!("tonestrand_{}_amd64.deb", version.replace('-', "~"))), find(format!("ToneStrand-{version}-linux-x86_64.tar.gz")))
+}
+
+/// Whether this copy was installed by the `.deb` (it lives under `/usr`), so the `.deb` is the file to fetch.
+pub fn installed_from_deb() -> bool {
+    cfg!(target_os = "linux") && std::env::current_exe().ok().is_some_and(|p| p.starts_with("/usr"))
+}
+
+impl Release {
+    /// For Linux: the address to open and what to call it. The `.deb` for a copy installed from one, else the tarball,
+    /// else whichever exists.
+    pub fn linux_download(&self, from_deb: bool) -> Option<(&str, &'static str)> {
+        let deb = self.linux_deb.as_deref().map(|u| (u, "Download the .deb"));
+        let tar = self.linux_tarball.as_deref().map(|u| (u, "Download the .tar.gz"));
+        if from_deb {
+            deb.or(tar)
+        } else {
+            tar.or(deb)
+        }
+    }
 }
 
 /// The installer's download address and the address of its `<installer>.sha256` file, from the release's asset list.
@@ -326,6 +364,26 @@ mod tests {
         assert!(matches!(read_release(none, "1.0.0-beta.12"), Found::Newer(r) if r.installer.is_some() && r.checksum.is_none()));
         let lone = r#"{"tag_name":"v1.0.0-beta.13","assets":[{"name":"x.exe.sha256","browser_download_url":"https://x/s"}]}"#;
         assert!(matches!(read_release(lone, "1.0.0-beta.12"), Found::Newer(r) if r.installer.is_none() && r.checksum.is_none()));
+    }
+
+    #[test]
+    fn a_release_answer_names_the_linux_files() {
+        let d = "https://github.com/radioactivetoy/ToneStrand/releases/download/v1.3.0-beta.2/";
+        let json = format!(
+            r#"{{"tag_name":"v1.3.0-beta.2","assets":[
+            {{"name":"tonestrand_1.3.0~beta.2_amd64.deb","browser_download_url":"{d}tonestrand_1.3.0~beta.2_amd64.deb"}},
+            {{"name":"ToneStrand-1.3.0-beta.2-linux-x86_64.tar.gz","browser_download_url":"{d}t.tar.gz"}},
+            {{"name":"tonestrand_9.9.9_amd64.deb","browser_download_url":"{d}other.deb"}}]}}"#
+        );
+        let Found::Newer(r) = read_release(&json, "1.2.1") else { panic!() };
+        assert!(r.linux_deb.as_deref().is_some_and(|u| u.ends_with("1.3.0~beta.2_amd64.deb")));
+        assert!(r.linux_tarball.as_deref().is_some_and(|u| u.ends_with("t.tar.gz")));
+        assert_eq!(r.linux_download(true).map(|x| x.1), Some("Download the .deb"));
+        assert_eq!(r.linux_download(false).map(|x| x.1), Some("Download the .tar.gz"));
+        // A file from anywhere but this project's releases is not offered; nor is a release without Linux files.
+        let off = r#"{"tag_name":"v1.3.0","assets":[{"name":"tonestrand_1.3.0_amd64.deb","browser_download_url":"https://evil/x.deb"}]}"#;
+        let Found::Newer(r) = read_release(off, "1.2.1") else { panic!() };
+        assert!(r.linux_download(true).is_none());
     }
 
     #[test]
