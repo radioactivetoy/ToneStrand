@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Update notice on Linux.** The "newer version" banner already appeared on Linux, but only linked to the releases page. It now offers the matching file: the .deb for a copy installed from one, otherwise the tarball. "Update now" is still Windows only.
+- **Big libraries stay smooth.** Opening the Library or rescanning it no longer reads every preset file again: a file that has not changed (same size and date) keeps what was read from it. Importing a backup or a pile of presets now happens in the background (the page says "Importing..."), so the window no longer freezes on a 200 MB backup or a OneDrive folder. TONE3000 pictures that claim an absurd size are refused instead of using hundreds of MB of memory.
 - **Gig check.** In the connection menu (the pedal button in the top bar), a paired ToneStrand Box now has a "Gig check" button. It asks the Box whether it is ready to play through: the pedal answers, the Wi-Fi signal and drops, the Box's memory, and whether it restarted by itself since the last check (with a Box that has the new health report, also why). It works with every Box that can record (1.4.0 and newer), but only a newer one tells why it restarted. The pedal test is the same short handshake the Box does after every session and leaves no session open. Not tried on a Box yet.
 
 ## 1.2.1 - 2026-12-26
