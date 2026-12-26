@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Level meter.** A paired ToneStrand Box now has a "Level meter" button next to "Gig check". It opens a window with live bars: the pedal's output (left and right) and the guitar before the pedal, as the Box hears them over USB, with an average over the last 0.4 s, a two-second peak hold and a "too loud" warning near full scale. The Box measures in 100 ms blocks; nothing is recorded and the editing connection is not used. It needs Box firmware with audio revision 3 (a Box without it says so). The meter stops when its window closes, and when the assistant starts to listen. Over USB (no Box) there is no meter yet. Not tried on a pedal yet.
+- **Faster listening through the Box.** With Box firmware with audio revision 3, a recording keeps only the channels ToneStrand measures (the processed pair, and for a riff one dry channel) and skips the Box's own level measurement, which ToneStrand never read. A listening answer now says how long the Box took (`ready_after_s`, and the Box's own setup, stop and levels times in `box_ms`), so the next step can be aimed at what is really slow. With older firmware nothing changes.
 - **Gig check.** In the connection menu (the pedal button in the top bar), a paired ToneStrand Box now has a "Gig check" button. It asks the Box whether it is ready to play through: the pedal answers, the Wi-Fi signal and drops, the Box's memory, and whether it restarted by itself since the last check (with a Box that has the new health report, also why). It works with every Box that can record (1.4.0 and newer), but only a newer one tells why it restarted. The pedal test is the same short handshake the Box does after every session and leaves no session open. Not tried on a Box yet.
 
 ## 1.2.1 - 2026-12-26

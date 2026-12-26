@@ -13,6 +13,7 @@ pub mod extras;
 mod fft;
 pub mod input;
 mod loudness;
+pub mod meter;
 pub mod progress;
 mod report;
 pub mod response;

@@ -168,6 +168,7 @@ impl App {
 
     /// A recording of the player was allowed: count down, then record. A test sweep starts at once (see `llm_start_sweep`).
     pub(super) fn llm_listen_begin(&mut self, a: ListenAsk) {
+        self.stop_meter(); // the Box measures for one thing at a time
         let mut l = Listening::new(false, self.llm_via_box(), a.seconds);
         l.countdown_until = Some(Instant::now() + COUNTDOWN);
         l.held = Some(a);
@@ -177,6 +178,7 @@ impl App {
     /// A test sweep began (preparing the pedal; the sink is set when the listening itself starts).
     pub(super) fn llm_listening_for_sweep(&mut self, seconds: u32) {
         let via_box = self.llm_box_target().is_some();
+        self.stop_meter();
         self.llm.listening = Some(Listening::new(true, via_box, seconds));
     }
 
