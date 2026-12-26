@@ -162,6 +162,32 @@ fn curl() -> Command {
     c
 }
 
+/// Downloads a small text file over https (blocks). Used for the Box's release information.
+pub fn fetch_text(url: &str, max_bytes: u64) -> Result<String, String> {
+    let o = curl()
+        .args(["--max-filesize", &max_bytes.to_string(), "-H", "Accept: application/vnd.github+json"])
+        .arg(url)
+        .output()
+        .map_err(|_| "could not reach GitHub (curl is missing)".to_string())?;
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    }
+    String::from_utf8(o.stdout).map_err(|_| "GitHub's answer could not be read".to_string())
+}
+
+/// Downloads a file over https into memory (blocks), at most `max_bytes`.
+pub fn fetch_bytes(url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let o = curl()
+        .args(["--max-time", "300", "--max-filesize", &max_bytes.to_string()])
+        .arg(url)
+        .output()
+        .map_err(|_| "could not reach GitHub (curl is missing)".to_string())?;
+    if !o.status.success() {
+        return Err(format!("the download failed: {}", String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    Ok(o.stdout)
+}
+
 /// Asks GitHub whether a newer version exists (blocks; run it on a thread).
 pub fn check(current: &str) -> Found {
     sweep_old_downloads();

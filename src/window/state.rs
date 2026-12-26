@@ -170,6 +170,7 @@ pub struct App {
     pub(super) restore_all: Option<restore_all::RestoreAllState>,
     pub(super) compare: Option<compare_window::CompareState>,
     pub(super) gig: Option<gig_window::GigState>,
+    pub(super) box_update: Option<box_update_window::BoxUpdateState>,
     /// The "IR slots in use" window, when it is open.
     pub(super) ir_usage: Option<irusage_window::IrUsageState>,
     /// What the current (or last) link was made to: a USB pedal or a ToneStrand Box.

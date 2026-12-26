@@ -58,7 +58,10 @@ impl App {
                 }
                 if let Some(crate::device::Target::Box { host, token, label }) = self.last_target.clone() {
                     if ui.button("Gig check").on_hover_text("Is the Box ready to play through: pedal, Wi-Fi, memory, restarts").clicked() {
-                        self.open_gig_check(label, host, token);
+                        self.open_gig_check(label.clone(), host.clone(), token.clone());
+                    }
+                    if ui.button("Update the Box").on_hover_text("Look for newer Box software and install it over Wi-Fi").clicked() {
+                        self.open_box_update(label, host, token);
                     }
                 }
                 ui.horizontal(|ui| {
@@ -248,7 +251,10 @@ impl App {
                         .on_hover_text("Is the Box ready to play through: pedal, Wi-Fi, memory, restarts")
                         .clicked()
                     {
-                        self.open_gig_check(b.name.clone(), b.host.clone(), tok);
+                        self.open_gig_check(b.name.clone(), b.host.clone(), tok.clone());
+                    }
+                    if ui.small_button("Update").on_hover_text("Look for newer Box software and install it over Wi-Fi").clicked() {
+                        self.open_box_update(b.name.clone(), b.host.clone(), tok);
                     }
                 }
                 if self.settings.saved.iter().any(|s| s.host == b.host) && ui.small_button("Forget").clicked() {

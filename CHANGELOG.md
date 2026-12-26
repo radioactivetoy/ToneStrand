@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Update the Box over Wi-Fi.** A paired ToneStrand Box now has an "Update the Box" button next to "Gig check" in the connection menu. It looks up the newest Box release on GitHub, says whether the Box needs it, downloads the file, checks it against the release's checksum, sends it to the Box over Wi-Fi and watches the Box restart. The Box itself decides whether to take the file: it checks the pairing, that the file is genuine (a signature only the maintainer can make), that it is not older, and that it fits, and it goes back to its old version by itself if the new one does not start. It needs a Box with the new firmware (1.5.0 and newer); a Box on 1.4.x is updated once by cable first, which also changes how its flash is laid out. Disconnect from the pedal before updating. Not tried on a Box yet.
 - **Gig check.** In the connection menu (the pedal button in the top bar), a paired ToneStrand Box now has a "Gig check" button. It asks the Box whether it is ready to play through: the pedal answers, the Wi-Fi signal and drops, the Box's memory, and whether it restarted by itself since the last check (with a Box that has the new health report, also why). It works with every Box that can record (1.4.0 and newer), but only a newer one tells why it restarted. The pedal test is the same short handshake the Box does after every session and leaves no session open. Not tried on a Box yet.
 
 ## 1.2.1 - 2026-12-26

@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 mod backups;
 mod bars;
+mod box_update_window;
 mod cards;
 mod compare_window;
 mod connection;

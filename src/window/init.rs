@@ -236,6 +236,7 @@ impl App {
             restore_all: None,
             compare: None,
             gig: None,
+            box_update: None,
             ir_usage: None,
             last_target: None,
             reconnect: None,
