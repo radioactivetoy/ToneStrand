@@ -4,6 +4,31 @@ use serde::{Deserialize, Serialize};
 
 use super::Mode;
 
+/// How far the player lets the assistant use one ability (Settings > Assistant > What the assistant may do).
+/// Each ability offers the levels it can honour: some can only be off or on, listening always waits for a click.
+/// Raising a level past its cap and every write to a slot always ask and always make a backup, at every level.
+/// The assistant has no tool that reads or changes these choices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Access {
+    /// Refused, with a message telling the assistant to ask the player.
+    #[default]
+    Off,
+    /// Allowed, but each use waits for the player's click.
+    Ask,
+    /// Allowed without asking each time (the caps and slot-write confirmations above still apply).
+    Allowed,
+}
+
+impl Access {
+    pub fn label(self) -> &'static str {
+        match self {
+            Access::Off => "Off",
+            Access::Ask => "Ask each time",
+            Access::Allowed => "Allowed",
+        }
+    }
+}
+
 /// One of the person's guitars.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -114,6 +139,26 @@ pub struct LlmSettings {
     /// listening still waits for the player's click.
     pub listen: bool,
     pub levels: LevelReference,
+}
+
+impl LlmSettings {
+    /// What "edit the preset loaded on the pedal" is set to. Off keeps the assistant to drafts in new tabs.
+    pub fn live_access(&self) -> Access {
+        match (self.mode, self.approve_each) {
+            (Mode::Drafts, _) => Access::Off,
+            (Mode::Live, true) => Access::Ask,
+            (Mode::Live, false) => Access::Allowed,
+        }
+    }
+
+    /// Set it from the settings page. Off leaves "ask before each change" as it was (it still decides for drafts).
+    pub fn set_live_access(&mut self, a: Access) {
+        match a {
+            Access::Off => self.mode = Mode::Drafts,
+            Access::Ask => (self.mode, self.approve_each) = (Mode::Live, true),
+            Access::Allowed => (self.mode, self.approve_each) = (Mode::Live, false),
+        }
+    }
 }
 
 /// The most taste notes kept, and the longest one.
@@ -242,6 +287,20 @@ mod tests {
         assert!(s.add_taste(&"x".repeat(500)).is_ok() && s.taste_notes.last().unwrap().len() == MAX_TASTE_CHARS);
         assert!(s.rig_json().to_string().contains("remembered_taste"));
         assert!(s.add_taste("   ").is_err());
+    }
+
+    #[test]
+    fn live_access_is_the_old_mode_and_ask_switch_read_together() {
+        let mut s = LlmSettings::default();
+        assert_eq!(s.live_access(), Access::Off, "a fresh or old settings file keeps the assistant to drafts");
+        s.set_live_access(Access::Ask);
+        assert_eq!((s.mode, s.approve_each, s.live_access()), (Mode::Live, true, Access::Ask));
+        s.set_live_access(Access::Allowed);
+        assert_eq!((s.mode, s.approve_each, s.live_access()), (Mode::Live, false, Access::Allowed));
+        s.set_live_access(Access::Off);
+        assert_eq!(s.mode, Mode::Drafts);
+        let old: LlmSettings = serde_json::from_str(r#"{"mode": "Live", "approve_each": false}"#).unwrap();
+        assert_eq!(old.live_access(), Access::Allowed, "an update changes nothing for existing choices");
     }
 
     #[test]

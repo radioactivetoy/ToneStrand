@@ -7,8 +7,12 @@ preset you are working on, and you stay in charge. It is **off until you switch 
 
 ## Using it
 
-1. Settings > Assistant: switch it on, pick **Make drafts** (changes go to a copy in a new tab and never to the pedal)
-   or **Edit live** (changes go to the pedal's loaded preset, its edit buffer; never saved to a slot).
+1. Settings > Assistant: switch it on. Under **What the assistant may do**, each ability has its own level: **Off**, **Ask each
+   time** or **Allowed** (abilities that cannot honour all three offer fewer). With "Edit the preset loaded on the pedal" Off
+   the assistant makes drafts (copies in a new tab that never reach the pedal); Ask each time or Allowed changes the pedal's
+   loaded preset, its edit buffer. Stronger abilities (saving to slots, `.hlx` files, controllers) are added one at a time,
+   each starting Off, so an update never lets your assistant do more than you chose. The assistant cannot see or change
+   these choices.
 2. Copy the snippet into your AI app's MCP settings. It runs `tonestrand --mcp`, which passes calls to the open window
    over a local connection (this computer only).
 3. Optional: fill in **Your rig**: your guitars (name, pickups, tuning; mark the one you are playing now), what you play
@@ -30,13 +34,13 @@ The AI does its own research on the web (gear, songs, articles, forums). ToneStr
 | `add_block`, `replace_block`, `remove_block`, `set_param`, `set_bypass` | Shortcuts for a one-step edit. |
 | `create_draft` | A whole new preset in a new tab (footswitches, snapshot names, per-snapshot settings). |
 
-There is no tool for raw pedal access, files, saving to a slot, deleting presets, IR or NAM blocks, sends and returns, the
+There is no tool for raw pedal access, files, saving to a slot (yet: see "Access levels" in Settings > Assistant), deleting presets, IR or NAM blocks, sends and returns, the
 looper, or TONE3000 (and so none for its sign-in).
 
 ## Safety
 
 - **Your presets.** In drafts mode the first edit copies the open preset to a new tab; your own preset is never changed.
-  Live edits go to the edit buffer only. The assistant cannot save to a slot; you do that in the app, which makes the
+  Live edits go to the edit buffer only. Live editing alone never saves to a slot; you do that in the app (a separate ability for the assistant is planned, off by default), which makes the
   usual backup first.
 - **Your ears and gear.** Lowering is free. Raising a level-like knob (level, master, volume, gain, drive, mix, feedback,
   output, boost) past 80% of its range, or by more than 30% of its range at once, needs your click, **even with "Ask me
