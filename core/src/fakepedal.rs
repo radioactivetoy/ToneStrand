@@ -1007,3 +1007,35 @@ fn loading_a_preset_reads_the_new_document_not_the_one_before_the_switch_finishe
     assert_eq!(docs.len(), 1);
     assert!(docs[0] == &new, "the live tab got the previous preset's document");
 }
+
+#[test]
+fn after_a_failed_edit_the_edits_queued_behind_it_are_not_sent() {
+    use crate::device::Cmd;
+    // A swap of two effects is three moves, sent together. The pedal refuses the first one.
+    let mut refused_first = false;
+    let (mut s, shared) = open(move |opcode, args| {
+        if opcode == op::MOVE_BLOCK && !std::mem::replace(&mut refused_first, true) {
+            Reply::Refuse(-3)
+        } else {
+            friendly(opcode, args)
+        }
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    for (from, to) in [(0, 2), (1, 0), (2, 1)] {
+        tx.send(Cmd::MoveBlock { from, to }).unwrap();
+    }
+    tx.send(Cmd::Disconnect).unwrap();
+    let events = Mutex::new(Vec::new());
+    crate::device::run(&mut s, &rx, &|e| events.lock().unwrap().push(e));
+    let moves = shared.lock().unwrap().requests.iter().filter(|(o, _)| *o == op::MOVE_BLOCK).count();
+    assert_eq!(moves, 1, "the later moves of the same edit must not run after the first one failed");
+}
+
+#[test]
+fn a_failed_save_on_the_pedal_says_so_and_is_not_taken_for_a_failed_edit() {
+    use crate::device::Cmd;
+    let (mut s, _) = open(|opcode, args| if opcode == op::SAVE_PRESET { Reply::Refuse(-3) } else { friendly(opcode, args) });
+    let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 4, name: "Clean".into(), backup: scratch_dir("save-failed") });
+    assert!(events.iter().any(|e| matches!(e, Event::SaveFailed)));
+    assert!(!events.iter().any(|e| matches!(e, Event::EditFailed)));
+}

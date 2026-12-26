@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- When an edit to the loaded preset on the pedal fails (for example the first of the three moves that swap two effects), the edits that were queued behind it are no longer sent. Before, the next moves still ran, and a move onto a place that was meant to be empty can replace the effect there. The window says how many were not sent and shows what the pedal has.
+- Swapping two places refuses a place with itself and any place that is not an effect or an empty one (a split, a merge, an input, an output).
+- "Save on pedal" marks the live tab as changed again if the pedal did not take the save.
 - An assistant edit of the pedal's loaded preset is now refused unless the preset loaded on the pedal is the one the assistant last read with `get_loaded_preset`, also when the pedal changes preset while the approval card is open. Edits go by slot position, so after a preset change on the pedal an edit meant for one preset (for example a swap of slots 4 and 5) was applied to the other. The assistant is told to read the preset again.
 - Opening or comparing a `.hlx` or `.hxpreset` larger than 16 MB now says it is too large instead of freezing the window while the whole file is read.
 - "Hear before", "Hear after" and "Undo all" for the assistant's live changes now work only while the preset it changed is still the one loaded on the pedal. Before, after the pedal moved to another preset they ran the stored changes (by slot position) on that other preset's effects.

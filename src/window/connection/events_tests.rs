@@ -245,6 +245,18 @@ fn an_older_copy_after_several_edits_is_ignored() {
 }
 
 #[test]
+fn a_failed_save_on_the_pedal_marks_the_live_tab_as_changed_again() {
+    let mut app = app();
+    let (link, _rx) = Link::for_tests();
+    app.link = Some(link);
+    send_live(&mut app, "Tone", Purpose::Edit);
+    let live = app.docs.iter().position(|d| d.is_live()).unwrap();
+    app.docs[live].dirty = false;
+    app.on_event(Event::SaveFailed);
+    assert!(app.docs[live].dirty);
+}
+
+#[test]
 fn loading_a_preset_by_hand_brings_the_live_tab_to_the_front() {
     let mut app = app();
     let (link, _rx) = Link::for_tests();

@@ -364,6 +364,12 @@ fn spare_slot(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Option<us
 fn swap_commands(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Result<Vec<Cmd>, String> {
     let (sa, sb) =
         (slot_of(preset, path, a).ok_or("that slot does not exist")?, slot_of(preset, path, b).ok_or("that slot does not exist")?);
+    if a == b {
+        return Err("pick two different slots".into());
+    }
+    if ![sa.kind, sb.kind].iter().all(|k| matches!(k, Kind::Block | Kind::Empty)) {
+        return Err("only an effect and another effect or an empty slot can trade places".into());
+    }
     let mv = |from: usize, to: usize| Cmd::MoveBlock { from: wire(path, from), to: wire(path, to) };
     Ok(match (sa.kind == Kind::Block, sb.kind == Kind::Block) {
         (true, true) => {

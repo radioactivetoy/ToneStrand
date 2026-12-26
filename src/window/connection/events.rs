@@ -14,6 +14,11 @@ impl App {
             Event::Info(m) => self.note(LogLevel::Info, m),
             Event::Refused { code, action } => self.on_refused(code, action),
             Event::EditFailed => self.refresh.failed(),
+            Event::SaveFailed => {
+                if let Some(doc) = self.docs.iter_mut().find(|d| d.is_live()) {
+                    doc.dirty = true;
+                }
+            }
             Event::Error(m) => {
                 self.setlist_asked = None;
                 self.long_op = false;
