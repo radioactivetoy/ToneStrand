@@ -109,7 +109,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   keep the two together when you copy them.
 - **Updates** (Windows): when a newer version is out, "Update now" downloads and installs it. To stop the check at start,
   untick "Look for a newer version when ToneStrand starts" in Settings, About ("Check now" is there too).
-- **Preset library** on disk (real folders) with tags and search (names, effects, snapshot names, tags), import of HX Edit backups (`.hxb`) and setlists
+- **Preset library** on disk (real folders) with tags and search (names, effects, snapshot names, tags; the search box suggests names while you type), import of HX Edit backups (`.hxb`) and setlists
   (`.hls`), conversion between units with a report of what doesn't fit.
 - **IR slots in use**: "Where used..." on the IRs page lists which presets and blocks point at each User IR slot, and can point a moved slot at again (backed up, written and read back).
 - **Mic placement pad** on cabs that model a microphone: drag across for Position and down for Distance, over the cab's photo.
@@ -261,7 +261,7 @@ changes your presets. It can also be a Bluetooth MIDI device for setlist apps: t
 
 ## Status
 
-**Version 1.3.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
+**Version 1.4.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
 and have not been tried on real hardware, so back up before writing to them.
 
 Used daily on an HX Stomp, over USB and through a ToneStrand Box (live editing, IR upload and

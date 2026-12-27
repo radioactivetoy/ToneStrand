@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 - 2026-12-27
+
+The assistant can do more with controllers and preset slots, the editor and library get small conveniences, the window library moves to a new version, and opening a connection to the Box and writing over a damaged slot are more robust.
+
+### Not confirmed on a pedal
+
+- Writing over a slot that holds a cut-short preset, and the automatic second try when the pedal does not confirm a channel while a connection opens, are tested against a simulated pedal only.
+- The assistant's slot renaming, copying, moving and swapping are tested against the simulated pedal; the steps for trying them on a pedal are in `docs/HARDWARE-TEST.md`.
+- The range slider for expression pedals and the closable preset list were not tried on a touch screen.
 
 ### Assistant
 
@@ -9,19 +17,23 @@
 - **The assistant can put a block's on/off on a MIDI CC** (`on_off_cc` in `edit_preset`; give no number to take it off), with its own level in Settings > Assistant, "Switch blocks on and off from MIDI": **Off** until you choose, or Ask each time. On the loaded preset the pedal has no request for this, so ToneStrand changes that one assignment in the pedal's document, writes it to the edit buffer (never to a slot), reads it back, and reports an error if anything else changed. It works in a draft too and is undone like any other change. The hidden Tests page's "live edit" step now also tries it (edit buffer only). The assistant can also put a knob on a MIDI CC with a range, change the number and range of one already on a CC, and take a knob off it (`assign_cc`, `unassign_cc`, same level); a knob on an expression pedal, footswitch or snapshots is refused, never replaced. In the window, Controllers > MIDI CC > "+ Add" now lists "On/off" first for each block, and a block that is on a CC shows its number with a remove button. **Not tried on a pedal yet.** The assignment's record is taken from a change by Brock Henry in https://github.com/entropical/ToneStrand (commit 5b8c11a).
 - The assistant can rename, copy, move and swap preset slots (`change_slots`). It has its own switch in Settings > Assistant (Off by default). Every call shows a card naming each slot involved, what it holds now and what it will hold, and waits for your click. Each slot that is replaced or emptied is backed up first, every written slot is read back, and the preset loaded on the pedal is never replaced or emptied.
 
-### Developer builds
-
-- **Test builds an assistant can click through (not in releases):** a build made with `--features inspect` lets a program such as `egui_mcp` read the window and click, type, scroll and drag in it, on this computer's loopback address only. By default it runs without any pedal or Box connection and without saving settings. See [docs/INSPECTION.md](docs/INSPECTION.md).
-
 ### Changed
 
 - **The preset list on the left of the editor can be hidden.** Drag its edge in past the narrowest width (or press the arrow at its top) and it slides shut, leaving a slim strip; drag that strip's edge out or click it to bring the list back. Whether it is open, and how wide it is, is kept for next time. On a touch screen the edge is wider to catch.
 - **Interface library upgrade:** the window library (eframe and egui) moves from 0.31 to 0.38. The look and the behaviour are meant to stay as they are; the file dialog library (`rfd`) moves to 0.18 with it.
 - **Linux: no screen reader link for now.** The Linux build no longer includes the accessibility link to screen readers, because the library behind it (`zbus` 5) has a security notice (RUSTSEC-2026-0724) and no published version of it uses the fixed `zbus` 6.9 or newer. Windows and macOS keep their screen reader support. It is switched back on for Linux when that library uses `zbus` 6.9 or newer (see `Cargo.toml`). This also removes the `zbus` entries from the 1.3.0 known issue below.
 - **Windows (GNU toolchain) builds need no `dlltool` or assembler:** a patched copy of `windows-link` is used there (`vendor/windows-link`); other targets are unchanged.
+- **Expression pedal and MIDI CC ranges have a slider.** In the Controllers panel one slider between the "from" and "to" boxes sets both ends; the boxes stay for exact values. A **Flip** switch keeps a reversed sweep possible (heel above toe). Knobs with whole steps snap to their step; the slider is larger on a touch screen.
+- **Opening a connection to the Box is more robust.** The Box link no longer uses socket timeouts (after one on Windows, bytes could be lost and the stream fell out of step, seen as "lost the box" or a WebSocket framing error in long tests); a reader thread waits instead. Each opening step now waits for the answer on its own channel, and if the pedal answers the hello but does not confirm a channel, ToneStrand tries once more on a new link before it reports "the pedal did not confirm the channel".
+- **A slot holding a cut-short preset can be written over.** A write that broke off half way (for example a dropped connection) could leave a truncated preset in a slot, which then failed every read, including the backup that comes before a write. ToneStrand now keeps those bytes as a `.damaged` file in the backup folder, says there is no ordinary backup, and goes on with the write; if that file cannot be saved, nothing is written. Copy and move may land on such a slot, a swap with one is refused. A silent pedal or bytes that are not a preset still stop the write.
+
 ### Added
 
 - **Suggestions while typing in the Library and IRs searches.** Under the box a short list offers preset, folder, effect, snapshot and tag names (and IR and capture names) that match what is typed; the arrow keys move through it, Enter or Tab picks one, Escape closes it. The list is built when the box is clicked into, so large libraries stay quick.
+
+### For developers
+
+- **Test builds an assistant can click through (not in releases):** a build made with `--features inspect` lets a program such as `egui_mcp` read the window and click, type, scroll and drag in it, on this computer's loopback address only. By default it runs without any pedal or Box connection and without saving settings. See [docs/INSPECTION.md](docs/INSPECTION.md).
 
 ## 1.3.0 - 2026-12-27
 

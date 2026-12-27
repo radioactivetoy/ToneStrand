@@ -2,7 +2,7 @@
 
 From download to the first change you hear on the pedal. If something does not work, go to
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Everything here was checked against the code of
-ToneStrand 1.3.0 and the ToneStrand Box 1.5.0.
+ToneStrand 1.4.0 and the ToneStrand Box 1.5.0.
 
 ## What you need
 
