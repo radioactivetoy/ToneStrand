@@ -58,6 +58,10 @@ struct AndroidShell {
 }
 
 impl eframe::App for AndroidShell {
+    fn logic(&mut self, ctx: &eframe::egui::Context, frame: &mut eframe::Frame) {
+        eframe::App::logic(&mut self.inner, ctx, frame);
+    }
+
     fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if !self.gl_logged {

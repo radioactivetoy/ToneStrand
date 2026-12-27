@@ -99,6 +99,22 @@ impl eframe::App for App {
         }
     }
 
+    /// Everything that listens (the pedal and the Box, the assistant, background jobs): eframe calls this on every
+    /// frame and also while the window is minimized or hidden, when it draws nothing. Nothing here may draw.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Answers of the file dialogs, before anything is drawn.
+        self.poll_picks();
+        self.poll_updates(ctx);
+        self.poll_t3k(ctx);
+        self.poll_llm(ctx);
+        self.poll_scan();
+        self.poll_imports();
+        self.watch_library(ctx);
+        self.tones.poll_scan();
+        self.poll(ctx);
+        self.auto_pick();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         theme::track_keyboard_nav(ctx);
@@ -112,12 +128,7 @@ impl eframe::App for App {
         if cfg!(target_os = "android") {
             self.follow_storage(ctx);
         }
-        // Answers of the file dialogs, before anything is drawn.
-        self.poll_picks();
-        self.poll_updates(ctx);
         self.update_notes_window(ctx);
-        self.poll_t3k(ctx);
-        self.poll_llm(ctx);
         if std::mem::take(&mut self.close_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -164,12 +175,6 @@ impl eframe::App for App {
         self.guard_quit(ctx);
         self.shortcuts(ctx);
         self.drop_files(ctx);
-        self.poll_scan();
-        self.poll_imports();
-        self.watch_library(ctx);
-        self.tones.poll_scan();
-        self.poll(ctx);
-        self.auto_pick();
         // The hidden Tests page.
         if !cfg!(target_os = "android") && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T)) {
             self.view = if self.view == View::Tests { View::Editor } else { View::Tests };

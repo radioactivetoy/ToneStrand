@@ -204,6 +204,8 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, line());
     v.widgets.noninteractive.corner_radius = r;
     v.widgets.inactive.bg_fill = card_hi();
+    // Hint text in fields (egui 0.38 draws it with the weak text colour, fainter than 0.31 did).
+    v.weak_text_alpha = 0.95;
     v.widgets.inactive.weak_bg_fill = card_hi();
     v.widgets.inactive.corner_radius = r;
     v.widgets.hovered.bg_fill = hover_fill();
