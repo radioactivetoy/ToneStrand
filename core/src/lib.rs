@@ -20,6 +20,7 @@ pub mod irusage;
 pub mod llmbridge;
 pub mod msgpack;
 pub mod nam;
+pub mod offline;
 pub mod proto;
 pub mod realnames;
 pub mod routes;

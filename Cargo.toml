@@ -32,6 +32,9 @@ mdns-sd = "0.13"
 png = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 dirs = "5"
+# Test builds only (`--features inspect`, see docs/INSPECTION.md): lets an inspector such as egui_mcp read the window's
+# accessibility tree and click and type in it. Never turned on by the release workflow (a CI check enforces that).
+egui_inspection = { version = "0.38", default-features = false, features = ["plugin"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -94,3 +97,4 @@ windows = { version = "0.54", features = ["Win32_Foundation", "Win32_System_Com"
 
 [features]
 linux-audio = ["dep:cpal"]
+inspect = ["dep:egui_inspection"]

@@ -30,6 +30,9 @@ fn install_panic_log() {
 
 fn main() -> eframe::Result<()> {
     install_panic_log();
+    // Test builds with `--features inspect`: offline mode must be on before anything can connect.
+    #[cfg(feature = "inspect")]
+    let inspect_mode = tonestrand::inspect::prepare();
     let args: Vec<String> = std::env::args().collect();
     if tonestrand::cli::run(&args) {
         return Ok(());
@@ -71,7 +74,17 @@ fn main() -> eframe::Result<()> {
         }
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    let result = eframe::run_native("ToneStrand", options, Box::new(move |cc| Ok(Box::new(tonestrand::window::App::new(cc, screenshot)))));
+    let result = eframe::run_native(
+        "ToneStrand",
+        options,
+        Box::new(move |cc| {
+            #[cfg(feature = "inspect")]
+            if let Some(mode) = inspect_mode {
+                tonestrand::inspect::start(&cc.egui_ctx, mode);
+            }
+            Ok(Box::new(tonestrand::window::App::new(cc, screenshot)))
+        }),
+    );
     // Background helpers (network search, a pedal link mid-answer) must not
     // keep the program alive once its window is closed.
     if result.is_ok() {

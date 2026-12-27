@@ -261,7 +261,7 @@ impl App {
                 }
             }
         }
-        let on = self.settings.llm.enabled;
+        let on = self.settings.llm.enabled && !crate::offline::is_offline();
         if on && self.llm.server.is_none() && self.llm.error.is_none() {
             match channel::config_dir().ok_or_else(|| "no settings folder".to_owned()).and_then(|d| Server::start(&d)) {
                 Ok(s) => {

@@ -17,6 +17,7 @@
 - **Windows (GNU toolchain) builds need no `dlltool` or assembler:** a patched copy of `windows-link` is used there (`vendor/windows-link`); other targets are unchanged.
 ### Added
 
+- **Test builds an assistant can click through (not in releases):** a build made with `--features inspect` lets a program such as `egui_mcp` read the window and click, type, scroll and drag in it, on this computer's loopback address only. By default it runs without any pedal or Box connection and without saving settings. See [docs/INSPECTION.md](docs/INSPECTION.md).
 - **Suggestions while typing in the Library and IRs searches.** Under the box a short list offers preset, folder, effect, snapshot and tag names (and IR and capture names) that match what is typed; the arrow keys move through it, Enter or Tab picks one, Escape closes it. The list is built when the box is clicked into, so large libraries stay quick.
 
 ## 1.3.0 - 2026-12-27
