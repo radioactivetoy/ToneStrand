@@ -1025,6 +1025,8 @@ pub fn draft(
     let plan = plan(summary, &ops, sources, &base, &sim_ctx).map_err(|e| format!("draft '{name}': {e}"))?;
     let mut out = base;
     apply(&plan, &mut out, &sim_ctx)?;
+    // A new preset starts on its first snapshot, whichever one the open preset was on when it was copied.
+    out.show_snapshot(0);
     let mut plan = plan;
     plan.lines.push(format!("Tempo {tempo:.0} BPM{}", if tempo_bpm.is_some() { "" } else { " (default: set tempo_bpm to the song's)" }));
     // Everything the template still carries that the call did not set, so the assistant can tell the player.
@@ -1801,6 +1803,17 @@ mod tests {
             assert_eq!(t, 84.0, "the song's tempo, not the template's");
         }
         assert!(plan.notes.iter().any(|n| n.contains("Copied from the open preset")));
+    }
+
+    #[test]
+    fn a_draft_starts_on_the_first_snapshot_even_when_the_open_preset_was_on_another() {
+        let c = cat();
+        let mut p = preset(&c, 3).with_snapshots_for_tests(3);
+        assert!(p.show_snapshot(2));
+        assert_eq!(p.current_snapshot(), 2);
+        let blocks = [BlockSpec { model: "Test Amp".into(), ..BlockSpec::default() }];
+        let (d, _) = draft("Mine", "", &blocks, &[], None, &[], &p, &ctx(&c, false)).unwrap();
+        assert_eq!(d.current_snapshot(), 0, "stored as snapshot 3 it would load on snapshot 3");
     }
 
     #[test]

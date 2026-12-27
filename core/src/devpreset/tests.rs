@@ -1078,3 +1078,399 @@ fn writing_the_controllers_writes_how_many_there_are() {
     d.set_controllers(&[]);
     assert_eq!(count(&d), Some(0));
 }
+
+/// Every .hxpreset under `HX_PRESETS_DIR` (folders included): is it written back byte for byte, and where and how not?
+/// Read only. For each file that differs: the first differing byte, whether it lies in the offset table (before the
+/// tone) or in the tone, the lengths, whether the decoded values are the same (`same_as`: floats by bits), and the
+/// top-level tone keys that differ when they are not. Run with `-- --nocapture`; `HX_REPORT_ALL=1` lists every file.
+#[test]
+fn real_presets_round_trip_report() {
+    let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+    let all = std::env::var("HX_REPORT_ALL").is_ok();
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("hxpreset") {
+                out.push(p);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    files(std::path::Path::new(&dir), &mut paths);
+    paths.sort();
+    let hex = |b: &[u8], at: usize| -> String {
+        let from = at.saturating_sub(4);
+        b[from..(at + 8).min(b.len())].iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+    };
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut shown: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut key12_seen: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for path in &paths {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(d) = DevicePreset::parse(&bytes) else {
+            *counts.entry("not a preset document".into()).or_default() += 1;
+            continue;
+        };
+        let enc = d.encode();
+        let kind;
+        let mut detail = String::new();
+        {
+            let (class, shape) = d.layout_key12();
+            let n = key12_seen.entry(class.clone()).or_default();
+            if *n < 2 {
+                println!("[key 12] {}: {class}; {shape}", path.display());
+            }
+            *n += 1;
+        }
+        if enc == bytes {
+            kind = "identical".to_owned();
+        } else {
+            let at = bytes.iter().zip(&enc).position(|(a, b)| a != b).unwrap_or(bytes.len().min(enc.len()));
+            let tone_len = d.tone.encode().len();
+            let tone_start = enc.len().saturating_sub(tone_len);
+            let region = if at < tone_start { "offset table / header" } else { "inside the tone" };
+            let same = match DevicePreset::parse(&enc) {
+                Ok(back) => {
+                    if back.tone.same_as(&d.tone) {
+                        "decoded values equal".to_owned()
+                    } else {
+                        let keys: Vec<String> = match (&d.tone, &back.tone) {
+                            (Value::Map(a, _), Value::Map(b, _)) => a
+                                .iter()
+                                .filter(|(k, v)| !b.iter().any(|(k2, v2)| k.same_as(k2) && v.same_as(v2)))
+                                .map(|(k, _)| format!("{:?}", k.as_i64()))
+                                .collect(),
+                            _ => vec!["?".into()],
+                        };
+                        format!("VALUES DIFFER in tone keys {keys:?}")
+                    }
+                }
+                Err(e) => format!("the written copy does not parse: {e}"),
+            };
+            kind = format!(
+                "{region}; {same}; length {}",
+                if bytes.len() == enc.len() { "same".into() } else { format!("{} -> {}", bytes.len(), enc.len()) }
+            );
+            let stored_total = d.layout_stored_total().unwrap_or(0) as usize;
+            detail = format!(
+                "first difference at byte {at}: original [{}] written [{}]\n{}\n    the original's own total {stored_total} points at: [{}] (the written copy has [{}] there)",
+                hex(&bytes, at),
+                hex(&enc, at),
+                d.layout_report(),
+                hex(&bytes, stored_total.min(bytes.len().saturating_sub(1))),
+                hex(&enc, stored_total.min(enc.len().saturating_sub(1)))
+            );
+        }
+        *counts.entry(kind.clone()).or_default() += 1;
+        let n = shown.entry(kind.clone()).or_default();
+        if kind != "identical" && (all || *n < 3) {
+            println!("{}: {kind}\n    {detail}", path.display());
+        }
+        *n += 1;
+    }
+    println!("{} files", paths.len());
+    println!("key 12 and the stored end, over all files:");
+    for (k, n) in key12_seen {
+        println!("{n:6}  {k}");
+    }
+    for (k, n) in counts {
+        println!("{n:6}  {k}");
+    }
+}
+
+mod key_12 {
+    use super::*;
+
+    /// A made-up key 12: 128 text entries of 32 characters and a zero byte, like the lists a pedal keeps.
+    fn with_key_12(mut d: DevicePreset) -> DevicePreset {
+        let entries = (0..128).map(|i| Value::str(&format!("{:032x}\0", i * 7919 + 1))).collect();
+        let Value::Map(pairs, _) = &mut d.tone else { panic!("tone is a map") };
+        pairs.push((Value::int(12), Value::Array(entries, crate::msgpack::AUTO)));
+        d
+    }
+
+    fn words(d: &DevicePreset) -> Vec<u32> {
+        d.table.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    }
+
+    fn start_of_key_12(bytes: &[u8]) -> usize {
+        // key 12 is the last key and its value is an array16 of 128 entries: fixint 12, then dc 00 80
+        bytes.windows(4).rposition(|w| w == [0x0c, 0xdc, 0x00, 0x80]).expect("key 12 is in the document")
+    }
+
+    #[test]
+    fn the_table_states_the_end_at_the_start_of_key_12_when_it_is_present() {
+        let plain = DevicePreset::paths_for_tests(vec![]);
+        let d = with_key_12(plain);
+        let bytes = d.encode();
+        let back = DevicePreset::parse(&bytes).unwrap();
+        let w = words(&back);
+        let at = start_of_key_12(&bytes) as u32;
+        assert_eq!(w[10], at);
+        assert_eq!(w[11], at);
+        assert!(at < bytes.len() as u32, "the end leaves key 12 out");
+        // what the pedal sent comes back byte for byte, and writing it twice changes nothing
+        assert_eq!(back.encode(), bytes);
+        assert_eq!(back.encode_checked().unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_table_as_the_pedal_wrote_it_is_kept_byte_for_byte() {
+        let d = with_key_12(DevicePreset::paths_for_tests(vec![]));
+        let bytes = d.encode();
+        let again = DevicePreset::parse(&bytes).unwrap();
+        // the stored table is the one the pedal would state: parsing and writing does not move it
+        assert_eq!(again.table, d.computed_table().unwrap());
+        assert_eq!(again.encode(), bytes);
+    }
+
+    #[test]
+    fn without_key_12_the_end_is_the_end_of_the_document() {
+        let d = DevicePreset::paths_for_tests(vec![]);
+        let bytes = d.encode();
+        let w = words(&DevicePreset::parse(&bytes).unwrap());
+        assert_eq!(w[10] as usize, bytes.len());
+        assert_eq!(w[11] as usize, bytes.len());
+    }
+
+    #[test]
+    fn editing_a_preset_with_key_12_keeps_key_12_and_the_end_before_it() {
+        let mut d = with_key_12(DevicePreset::paths_for_tests(vec![]));
+        d.set_tempo(97.0);
+        let bytes = d.encode_checked().unwrap();
+        let back = DevicePreset::parse(&bytes).unwrap();
+        assert!(back.tone.get(12).is_some(), "key 12 is still there");
+        assert_eq!(words(&back)[10] as usize, start_of_key_12(&bytes));
+    }
+}
+
+#[test]
+fn a_knob_that_holds_another_snapshots_value_than_the_stored_one_is_found() {
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let mut d = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true)]).with_snapshots_for_tests(2);
+    assert!(d.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0)));
+    assert!(d.snapshot_value_mismatches().is_empty(), "every snapshot starts with the knob's value");
+    // Snapshot 2 stores another value, and the preset is on snapshot 2 while the knob still holds snapshot 1's.
+    let mut list = d.controllers();
+    let before = list[0].snaps[0].clone().unwrap().1;
+    let other = match &before {
+        Value::Int(..) => Value::int(before.as_i64().unwrap_or(0) + 1),
+        _ => Value::F32(before.as_f64().unwrap_or(0.0) as f32 + 0.4),
+    };
+    list[0].snaps[1] = Some((false, other));
+    d.set_controllers(&list);
+    assert!(d.snapshot_value_mismatches().is_empty(), "on snapshot 1 the knob and the stored value agree");
+    d.tone_for_tests_set_current_snapshot(1);
+    let found = d.snapshot_value_mismatches();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].0, found[0].1), (0, 1));
+    assert_eq!(found[0].3, before);
+    // Showing the snapshot makes the knob hold what is stored.
+    assert!(d.show_snapshot(1));
+    assert!(d.snapshot_value_mismatches().is_empty());
+}
+
+/// Every knob of the blocks in a preset, as (wire number, index).
+fn test_knobs(d: &DevicePreset) -> Vec<(i64, usize)> {
+    d.slots().iter().filter(|s| s.kind == Kind::Block).flat_map(|s| (0..s.values.len()).map(move |i| (s.wire_block(), i))).collect()
+}
+
+/// A preset with `n` knobs of its first block on snapshots, over three snapshots.
+fn with_knobs_on_snapshots(n: usize) -> DevicePreset {
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+    let mut d = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true), block_slot(&cat, delay, None, true, true)])
+        .with_snapshots_for_tests(3);
+    let knobs = test_knobs(&d);
+    assert!(knobs.len() >= n, "the test blocks have {} knobs", knobs.len());
+    for (wire, i) in knobs.into_iter().take(n) {
+        assert!(d.put_on_snapshots(wire, i, Value::F32(0.0), Value::F32(1.0)), "knob {i} of {wire}");
+    }
+    d
+}
+
+/// `n` records whose numbers are `ids` (in the table's order) and whose entries in every snapshot are `entries` in this
+/// order (13 or 64 for an empty one, the rest empty as `set_controllers` writes it), the count being `count`. Each
+/// record keeps the values it had.
+fn with_layout(ids: &[i64], entries: &[i64], count: i64) -> DevicePreset {
+    let mut d = with_knobs_on_snapshots(ids.len());
+    // Through numbers nobody uses, so that two renamings cannot meet.
+    for i in 0..ids.len() as i64 {
+        d.renumber_for_tests(&[(i, 1000 + i)], &[]);
+    }
+    for (i, id) in ids.iter().enumerate() {
+        d.renumber_for_tests(&[(1000 + i as i64, *id)], &[]);
+    }
+    if let Some(Value::Array(snaps, _)) = d.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+        for snap in snaps {
+            if let Some(Value::Array(recs, f)) = snap.get_mut(2) {
+                let have = recs.clone();
+                let find = |t: i64| have.iter().find(|r| r.as_array().and_then(|a| a.get(1)).and_then(Value::as_i64) == Some(t)).cloned();
+                let mut out: Vec<Value> = entries
+                    .iter()
+                    .map(|t| match find(*t) {
+                        Some(r) if !matches!(t, 13 | 64) => r,
+                        _ => Value::Array(vec![Value::Bool(false), Value::int(*t), Value::Nil], crate::msgpack::AUTO),
+                    })
+                    .collect();
+                while out.len() < 64 {
+                    out.push(Value::Array(vec![Value::Bool(false), Value::int(64), Value::Nil], crate::msgpack::AUTO));
+                }
+                *recs = out;
+                let _ = f;
+            }
+        }
+    }
+    d.tone_for_tests_set_assignment_count(count);
+    d
+}
+
+/// The layouts the pedal itself was seen to leave on a real preset, one after the other (35B, edit buffer): loaded;
+/// a record taken off from the middle; another one off; a new knob put on, which takes the lowest free number and
+/// comes first in the table while its entry comes after the others. Scaled down to the test blocks' five knobs.
+pub(crate) fn layouts_the_pedal_leaves() -> Vec<(&'static str, DevicePreset)> {
+    vec![
+        ("loaded", with_layout(&[0, 1, 2, 3, 4], &[0, 1, 2, 3, 4], 5)),
+        ("a record from the middle taken off", with_layout(&[0, 1, 3, 4], &[0, 1, 3, 4, 13], 4)),
+        ("another one taken off", with_layout(&[0, 1, 4], &[0, 1, 4, 13, 13], 3)),
+        ("a new knob put on: first in the table, entry last", with_layout(&[2, 0, 1, 4], &[0, 1, 4, 2, 13], 4)),
+    ]
+}
+
+/// How the pedal's copy of one preset looked: five knobs on snapshots numbered 0, 1, 2, 5, 6, entries 0 to 6 (3 and 4
+/// belong to no record but sit among the first five), and a count of 0.
+pub(crate) fn pneuma_like() -> DevicePreset {
+    DevicePreset::table_out_of_order_for_tests()
+}
+
+#[test]
+fn a_table_in_order_has_no_problems_and_is_written_as_it_is() {
+    let d = with_knobs_on_snapshots(3);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new());
+    assert!(d.with_consistent_table().is_none(), "nothing to change");
+}
+
+#[test]
+fn the_layouts_the_pedal_leaves_are_healthy_and_written_byte_for_byte_as_they_are() {
+    for (what, d) in layouts_the_pedal_leaves() {
+        assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "{what}");
+        assert!(d.with_consistent_table().is_none(), "{what}: nothing to put in order");
+        assert_eq!(d.encode(), d.encode_as_is(), "{what}: written as it is");
+        assert_eq!(d.encode_checked().unwrap(), d.encode_as_is(), "{what}: sent as it is");
+        // The values are read by number, whatever order they are in.
+        assert!(d.controllers().iter().all(|c| c.snaps.iter().all(|x| x.is_some())), "{what}: every record finds its values");
+    }
+}
+
+#[test]
+fn layouts_that_the_pedal_cannot_recall_are_found() {
+    let found = |d: DevicePreset| d.controller_table_problems();
+    // Pneuma's: entries 3 and 4 belong to no record but sit among the first five; the count is 0.
+    let p = found(pneuma_like());
+    assert!(p.iter().any(|m| m.contains("which the table does not have")), "{p:?}");
+    assert!(p.iter().any(|m| m.contains("counts 0 records")), "{p:?}");
+    // The count alone, too low and too high.
+    assert!(found(with_layout(&[0, 1, 2], &[0, 1, 2], 0)).iter().any(|m| m.contains("counts 0")));
+    assert!(found(with_layout(&[0, 1, 2], &[0, 1, 2], 6)).iter().any(|m| m.contains("counts 6 records but the table holds 3")));
+    // An entry missing, one twice, an empty one in the middle.
+    assert!(found(with_layout(&[0, 1, 2], &[0, 1, 13], 3)).iter().any(|m| m.contains("no entry for record(s) [2]")));
+    assert!(found(with_layout(&[0, 1, 2], &[0, 1, 1, 2], 3)).iter().any(|m| m.contains("two entries for record(s) [1]")));
+    assert!(found(with_layout(&[0, 1, 2], &[0, 13, 1, 2], 3))
+        .iter()
+        .any(|m| m.contains("no entry for record(s)") || m.contains("after the empty ones")));
+}
+
+#[test]
+fn a_table_that_cannot_be_recalled_is_rebuilt_keeping_every_value_and_written_rebuilt() {
+    let d = pneuma_like();
+    let before: Vec<_> = d.controllers().iter().map(|c| c.snaps.clone()).collect();
+    let fixed = d.with_consistent_table().expect("something is wrong");
+    assert_eq!(fixed.controller_table_problems(), Vec::<String>::new());
+    assert_eq!(fixed.controllers().iter().map(|c| c.snaps.clone()).collect::<Vec<_>>(), before, "no snapshot value is lost or moved");
+    assert_eq!(fixed.assignment_count_mismatch(), None);
+    // Written, it is the rebuilt one; the preset in memory is left alone.
+    let written = DevicePreset::parse(&d.encode_checked().unwrap()).unwrap();
+    assert_eq!(written.controller_table_problems(), Vec::<String>::new());
+    assert!(!d.controller_table_problems().is_empty());
+}
+
+#[test]
+fn a_wrong_count_alone_is_found_too() {
+    let mut d = with_knobs_on_snapshots(2);
+    d.tone_for_tests_set_assignment_count(0);
+    assert_eq!(d.assignment_count_mismatch(), Some((0, 2)));
+    assert_eq!(d.controller_table_problems().len(), 1);
+    assert_eq!(DevicePreset::parse(&d.encode()).unwrap().assignment_count_mismatch(), None);
+}
+
+/// What ToneStrand's own writers do to the table never leaves it in a layout the pedal cannot recall: putting knobs
+/// on snapshots, taking a block's knobs off, emptying a slot, trading two blocks, writing the list back in another
+/// order, and changing a table the pedal left with gaps.
+#[test]
+fn what_the_writers_do_to_the_table_keeps_it_healthy() {
+    let mut d = with_knobs_on_snapshots(3);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new());
+    let knobs = test_knobs(&d);
+    d.drop_knob_controllers(knobs[0].0);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "knobs of a block taken off");
+    let put = knobs.iter().rev().filter(|k| d.put_on_snapshots(k.0, k.1, Value::F32(0.0), Value::F32(1.0))).count();
+    assert!(put >= 2, "knobs went back on snapshots ({put})");
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "put on again");
+    d.swap_slots(0, 0, 1);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "two blocks traded");
+    let mut list = d.controllers();
+    list.reverse();
+    d.set_controllers(&list);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "written back in another order");
+    d.clear_slot(0, 1);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "a slot emptied");
+    d.clear_slot(0, 0);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new());
+    assert_eq!(d.controllers().len(), 0);
+    // A table the pedal left with gaps, the empty ones marked 13: our edits keep every value and leave it healthy.
+    for (what, mut d) in layouts_the_pedal_leaves() {
+        let values: Vec<_> = d.controllers().iter().map(|c| c.snaps.clone()).collect();
+        let list = d.controllers();
+        d.set_controllers(&list);
+        assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "{what}: written back by ToneStrand");
+        assert_eq!(d.controllers().iter().map(|c| c.snaps.clone()).collect::<Vec<_>>(), values, "{what}: values kept");
+        let wire = d.controllers()[0].wire;
+        d.drop_knob_controllers(wire);
+        assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "{what}: a block's knobs taken off");
+    }
+}
+
+/// Every real preset (`HX_PRESETS_DIR`): which ones the pedal cannot recall (printed), and how many of the others are
+/// not written back byte for byte. Run with `-- --nocapture`.
+#[test]
+fn real_presets_with_a_table_the_pedal_cannot_recall_are_listed() {
+    let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+    let (mut checked, mut bad, mut moved) = (0, 0, Vec::new());
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("hxpreset") {
+            continue;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let Ok(d) = DevicePreset::parse(&bytes) else { continue };
+        checked += 1;
+        let problems = d.controller_table_problems();
+        if problems.is_empty() {
+            if d.encode() != bytes {
+                moved.push(path.display().to_string());
+            }
+        } else {
+            bad += 1;
+            println!("{}: {}", path.display(), problems.join("; "));
+        }
+    }
+    println!("{checked} presets, {bad} with a table the pedal cannot recall, {} in order but not written back byte for byte", moved.len());
+    for m in moved.iter().take(10) {
+        println!("  written differently: {m}");
+    }
+}

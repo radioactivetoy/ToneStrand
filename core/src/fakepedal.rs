@@ -1008,6 +1008,63 @@ fn loading_a_preset_reads_the_new_document_not_the_one_before_the_switch_finishe
     assert!(docs[0] == &new, "the live tab got the previous preset's document");
 }
 
+/// A pedal that, for `lag` after a preset is loaded, still reports the snapshot it was on before (snapshot 3) in the
+/// document it hands over, while the preset itself is the new one on snapshot 1.
+fn lagging_snapshot_pedal(lag: Duration) -> Session {
+    // The slot itself stores the preset on snapshot 1.
+    let doc = |snapshot: usize| {
+        let mut d = crate::devpreset::DevicePreset::parse(&tagged_document("NEW")).unwrap().with_snapshots_for_tests(3);
+        d.tone_for_tests_set_current_snapshot(snapshot);
+        d.encode()
+    };
+    let (stale, right) = (doc(2), doc(0));
+    let state = Arc::new(Mutex::new((4i64, std::time::Instant::now())));
+    let (s, _) = open(move |opcode, args| match opcode {
+        op::SELECT_PRESET => {
+            *state.lock().unwrap() = (args.get(key::PRESET_INDEX).and_then(Value::as_i64).unwrap_or(0), std::time::Instant::now());
+            Reply::Ok(Value::Nil)
+        }
+        op::PRESET_INFO => Reply::Ok(Value::map(vec![
+            (key::SETLIST, Value::int(0)),
+            (key::PRESET_INDEX, Value::int(state.lock().unwrap().0)),
+            (key::NAME, Value::str("Clean Tone\0")),
+        ])),
+        op::FETCH_PRESET => Reply::Ok(Value::Bin(right.clone(), 0xc4)),
+        op::READ_PRESET => {
+            let st = state.lock().unwrap();
+            Reply::Ok(Value::Bin(if st.1.elapsed() < lag { stale.clone() } else { right.clone() }, 0xc4))
+        }
+        _ => friendly(opcode, args),
+    });
+    s
+}
+
+#[test]
+fn a_loaded_preset_is_not_shown_on_the_snapshot_the_pedal_was_on_before_the_load() {
+    use crate::device::Cmd;
+    let mut s = lagging_snapshot_pedal(Duration::from_millis(100));
+    let events = run_one(&mut s, Cmd::Select(0, 5));
+    let docs: Vec<&Vec<u8>> = events
+        .iter()
+        .filter_map(|e| if let Event::Document { live: true, index: 5, blob: Some(b), .. } = e { Some(b) } else { None })
+        .collect();
+    assert_eq!(docs.len(), 1);
+    let shown = crate::devpreset::DevicePreset::parse(docs[0]).unwrap().current_snapshot();
+    assert_eq!(shown, 0, "the live tab was given the snapshot from before the load");
+}
+
+#[test]
+fn when_the_pedal_keeps_the_old_snapshot_too_long_the_window_is_told_it_is_unsure() {
+    use crate::device::Cmd;
+    let mut s = lagging_snapshot_pedal(Duration::from_secs(30));
+    let events = run_one(&mut s, Cmd::Select(0, 5));
+    assert!(
+        events.iter().any(|e| matches!(e, Event::Info(t) if t.contains("stored on snapshot 1") && t.contains("reports snapshot 3"))),
+        "{:?}",
+        events.iter().filter_map(|e| if let Event::Info(t) = e { Some(t.clone()) } else { None }).collect::<Vec<_>>()
+    );
+}
+
 #[test]
 fn after_a_failed_edit_the_edits_queued_behind_it_are_not_sent() {
     use crate::device::Cmd;
@@ -1038,4 +1095,119 @@ fn a_failed_save_on_the_pedal_says_so_and_is_not_taken_for_a_failed_edit() {
     let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 4, name: "Clean".into(), backup: scratch_dir("save-failed") });
     assert!(events.iter().any(|e| matches!(e, Event::SaveFailed)));
     assert!(!events.iter().any(|e| matches!(e, Event::EditFailed)));
+}
+
+#[test]
+fn repairing_the_table_puts_it_in_order_on_the_pedal_and_keeps_the_values() {
+    use crate::device::Cmd;
+    use crate::devpreset::DevicePreset;
+    let bad = crate::devpreset::tests::pneuma_like();
+    assert!(!bad.controller_table_problems().is_empty());
+    let values: Vec<_> = bad.controllers().iter().map(|c| c.snaps.clone()).collect();
+    let pedal = Arc::new(Mutex::new(bad));
+    let held = pedal.clone();
+    let (mut s, _) = open(move |opcode, args| match opcode {
+        // The pedal hands over what it holds, as it is.
+        op::READ_PRESET => Reply::Ok(Value::Bin(held.lock().unwrap().encode_as_is(), 0xc4)),
+        op::WRITE_EDIT_BUFFER => {
+            *held.lock().unwrap() = DevicePreset::parse(args.get(key::DOCUMENT).and_then(Value::as_bin).unwrap()).unwrap();
+            Reply::Ok(Value::Nil)
+        }
+        _ => friendly(opcode, args),
+    });
+    let events = run_one(&mut s, Cmd::RepairTable);
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.contains("in order"))), "{:?}", events.len());
+    let now = pedal.lock().unwrap().clone();
+    assert_eq!(now.controller_table_problems(), Vec::<String>::new());
+    assert_eq!(now.assignment_count_mismatch(), None);
+    assert_eq!(now.controllers().iter().map(|c| c.snaps.clone()).collect::<Vec<_>>(), values);
+    // Run again: nothing to do, nothing written.
+    let before = pedal.lock().unwrap().encode_as_is();
+    let events = run_one(&mut s, Cmd::RepairTable);
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.contains("already"))));
+    assert_eq!(pedal.lock().unwrap().encode_as_is(), before);
+}
+
+/// A pedal whose edit buffer holds `doc` as it is and whose slot 2 holds an older preset; saves are counted by `Shared`.
+fn pedal_holding_unsaved(
+    doc: crate::devpreset::DevicePreset,
+    refuse_write: bool,
+) -> (Session, Arc<Mutex<Shared>>, Arc<Mutex<crate::devpreset::DevicePreset>>) {
+    use crate::devpreset::DevicePreset;
+    let held = Arc::new(Mutex::new(doc));
+    let h = held.clone();
+    let stored = tagged_document("OLD");
+    let (s, shared) = open(move |opcode, args| match opcode {
+        op::READ_PRESET => Reply::Ok(Value::Bin(h.lock().unwrap().encode_as_is(), 0xc4)),
+        op::WRITE_EDIT_BUFFER if refuse_write => Reply::Refuse(-3),
+        op::WRITE_EDIT_BUFFER => {
+            *h.lock().unwrap() = DevicePreset::parse(args.get(key::DOCUMENT).and_then(Value::as_bin).unwrap()).unwrap();
+            Reply::Ok(Value::Nil)
+        }
+        op::FETCH_PRESET => Reply::Ok(Value::Bin(stored.clone(), 0xc4)),
+        op::LIST_PRESETS => {
+            let name = |n: &str| Value::Map(vec![(Value::int(0), Value::map(vec![(key::NAME, Value::str(n))]))], AUTO);
+            Reply::Ok(Value::Array(vec![name("\0"), name("\0"), name("Old\0")], AUTO))
+        }
+        _ => friendly(opcode, args),
+    });
+    (s, shared, held)
+}
+
+fn ops_of(shared: &Arc<Mutex<Shared>>) -> Vec<i64> {
+    shared.lock().unwrap().requests.iter().map(|(o, _)| *o).collect()
+}
+
+#[test]
+fn save_on_pedal_puts_a_table_the_pedal_cannot_recall_in_order_first_and_changes_nothing_else() {
+    use crate::device::Cmd;
+    let dir = scratch_dir("save-repair");
+    let bad = crate::devpreset::tests::pneuma_like();
+    assert!(!bad.controller_table_problems().is_empty());
+    let (snapshot, values, stored) = (
+        bad.current_snapshot(),
+        bad.slots().iter().map(|s| s.values.clone()).collect::<Vec<_>>(),
+        bad.controllers().iter().map(|c| c.snaps.clone()).collect::<Vec<_>>(),
+    );
+    let (mut s, shared, held) = pedal_holding_unsaved(bad, false);
+    let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("put in order"))));
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.starts_with("Saved"))));
+    let ops = ops_of(&shared);
+    let (wrote, saved) =
+        (ops.iter().position(|o| *o == op::WRITE_EDIT_BUFFER).unwrap(), ops.iter().position(|o| *o == op::SAVE_PRESET).unwrap());
+    assert!(wrote < saved, "put in order, then saved");
+    let now = held.lock().unwrap().clone();
+    assert_eq!(now.controller_table_problems(), Vec::<String>::new());
+    assert_eq!(now.current_snapshot(), snapshot, "the active snapshot is left alone");
+    assert_eq!(now.slots().iter().map(|s| s.values.clone()).collect::<Vec<_>>(), values, "so are the knobs' values");
+    assert_eq!(now.controllers().iter().map(|c| c.snaps.clone()).collect::<Vec<_>>(), stored, "and every snapshot's stored values");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn save_on_pedal_writes_nothing_to_the_edit_buffer_when_the_pedal_can_recall_the_table() {
+    use crate::device::Cmd;
+    // Every layout the pedal itself leaves, gaps and its empty marks included, is saved as the pedal holds it.
+    for (what, doc) in crate::devpreset::tests::layouts_the_pedal_leaves() {
+        let dir = scratch_dir("save-in-order");
+        let (mut s, shared, _) = pedal_holding_unsaved(doc, false);
+        let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+        let ops = ops_of(&shared);
+        assert!(!ops.contains(&op::WRITE_EDIT_BUFFER), "{what}: nothing to put in order");
+        assert!(ops.contains(&op::SAVE_PRESET), "{what}");
+        assert!(!events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("put in order"))), "{what}: nothing said");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn a_save_stops_when_the_table_cannot_be_put_in_order() {
+    use crate::device::Cmd;
+    let dir = scratch_dir("save-repair-refused");
+    let (mut s, shared, _) = pedal_holding_unsaved(crate::devpreset::tests::pneuma_like(), true);
+    let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was saved"))), "{}", events.len());
+    assert!(!ops_of(&shared).contains(&op::SAVE_PRESET));
+    let _ = std::fs::remove_dir_all(&dir);
 }
