@@ -320,6 +320,16 @@ impl App {
                     })
                 };
                 let mut preset = preset;
+                if asked {
+                    if let Some((said, real)) = preset.assignment_count_mismatch() {
+                        self.note(
+                            LogLevel::Info,
+                            format!(
+                                "{name}: its snapshot section counts {said} controller assignments but the preset holds {real}. Writing it back to the pedal (or saving it as a file) from here corrects the count."
+                            ),
+                        );
+                    }
+                }
                 if let Some(i) = existing {
                     // The pedal keeps its running tempo outside the preset it hands over, so a copy read after our own edit says
                     // the saved tempo. The same preset, still loaded, keeps the tempo the unit reported.

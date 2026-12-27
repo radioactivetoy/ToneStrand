@@ -1078,3 +1078,24 @@ fn writing_the_controllers_writes_how_many_there_are() {
     d.set_controllers(&[]);
     assert_eq!(count(&d), Some(0));
 }
+
+#[test]
+fn a_wrong_count_of_controller_records_is_found_and_written_true() {
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let mut d = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true)]).with_snapshots_for_tests(2);
+    assert_eq!(d.assignment_count_mismatch(), None, "no records, a count of 0");
+    assert!(d.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0)));
+    assert_eq!(d.assignment_count_mismatch(), None, "ToneStrand writes the count with the table");
+    let right = d.encode_checked().unwrap();
+    d.tone_for_tests_set_assignment_count(0);
+    assert_eq!(d.assignment_count_mismatch(), Some((0, 1)));
+    // Both ways of writing put the true count, and the preset in memory is left as it was.
+    assert_eq!(d.encode_checked().unwrap(), right);
+    assert_eq!(d.encode(), right);
+    assert_eq!(d.assignment_count_mismatch(), Some((0, 1)));
+    let back = DevicePreset::parse(&right).unwrap();
+    assert_eq!(back.assignment_count_mismatch(), None);
+    // A preset whose count is true is written as it is (no copy, same bytes).
+    assert_eq!(back.encode(), right);
+}

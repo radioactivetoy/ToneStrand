@@ -139,6 +139,23 @@ impl DevicePreset {
         }
     }
 
+    /// The snapshot section's count of controller records and the real number of records, when they differ. They are
+    /// equal in presets the pedal wrote (125 of 126 read); presets written by older versions of ToneStrand, and by
+    /// anything that edits the table without the count, can differ.
+    pub fn assignment_count_mismatch(&self) -> Option<(i64, usize)> {
+        let said = self.tone.at(&[key::SNAPSHOT_SECTION, SNAPSHOT_ASSIGNMENTS]).and_then(Value::as_i64)?;
+        let real = self.controllers_raw().count();
+        (said != real as i64).then_some((said, real))
+    }
+
+    /// This preset with the count made true, when it is not (nothing is copied when it is).
+    pub(super) fn with_true_count(&self) -> Option<DevicePreset> {
+        self.assignment_count_mismatch()?;
+        let mut fixed = self.clone();
+        fixed.count_assignments();
+        Some(fixed)
+    }
+
     /// The records of the controller table (tone key 4).
     fn controllers_raw(&self) -> impl Iterator<Item = &Value> {
         self.tone.get(4).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_array).flatten()

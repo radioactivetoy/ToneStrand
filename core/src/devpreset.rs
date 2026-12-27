@@ -140,6 +140,10 @@ impl DevicePreset {
     /// can't be rebuilt the stored one is kept (right for a document saved unchanged); use
     /// [`DevicePreset::encode_checked`] for anything that goes to the pedal.
     pub fn encode(&self) -> Vec<u8> {
+        // A wrong count of controller records is a defect in the document: whatever is written has the true one.
+        if let Some(fixed) = self.with_true_count() {
+            return fixed.encode();
+        }
         let table = self.computed_table().unwrap_or_else(|| self.table.clone());
         self.encode_with(table)
     }
@@ -147,6 +151,9 @@ impl DevicePreset {
     /// Serialise for the pedal: refuses rather than send an offset table that may no
     /// longer match the document.
     pub fn encode_checked(&self) -> Result<Vec<u8>, String> {
+        if let Some(fixed) = self.with_true_count() {
+            return fixed.encode_checked();
+        }
         if !self.rest.is_empty() {
             return Err(format!("the document has {} unknown part(s) after the tone; it was not sent", self.rest.len()));
         }
@@ -861,6 +868,15 @@ impl DevicePreset {
             }
         }
         self
+    }
+
+    /// Put a wrong count of controller records in the snapshot section (to test finding and correcting it).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn tone_for_tests_set_assignment_count(&mut self, n: i64) {
+        if let Some(v) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, 8]) {
+            *v = Value::int(n);
+        }
     }
 
     /// The same with one path per entry of `paths` (keys 0, 1, ...).

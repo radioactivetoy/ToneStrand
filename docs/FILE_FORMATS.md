@@ -73,7 +73,7 @@ Routing rules (two-path units; issue #3, from Line 6's manuals; `routes::path_en
 
 `tone[10][8]` is the number of records in the controller table (below): equal in 125 of 126 presets read from an HX Stomp
 (the other had been written by ToneStrand). It must be true: with a number too high the pedal refuses every snapshot
-change (code -3). ToneStrand writes it whenever it writes the table (`count_assignments`).
+change (code -3). ToneStrand writes it whenever it writes the table (`count_assignments`) and, since a count that is not true is a defect, corrects it in everything it encodes (`encode`, `encode_checked`). Copies made before 2026-12-07 (before the count was written) can hold a wrong one; the log says so when such a preset is loaded. Whether a pedal behaves differently with a wrong count is not known.
 
 Each snapshot entry: `4` name, `5` tempo, `2` knob values for the controller assignments
 (64 records `[footswitch on, assignment order t, value]`, unused `[false, 64, nil]`),
