@@ -187,6 +187,21 @@ pub fn device_controllers(
                 match c.kind {
                     2 => {
                         ui.label(format!("{block_name}: on/off"));
+                        // A block's on/off on a MIDI CC: the number can be changed and the assignment taken off, like a knob's.
+                        if c.controller == fam.midi_ctrl {
+                            ui.label(RichText::new("CC").color(muted()));
+                            let mut cc = c.cc;
+                            if ui.add(egui::DragValue::new(&mut cc).range(0..=127)).changed() {
+                                list[i].cc = cc;
+                                changed = true;
+                                if live {
+                                    cmds.push(Cmd::SetBlockCc { block: c.wire, cc: Some(cc) });
+                                }
+                            }
+                            if ui.small_button("✖").on_hover_text("Take this block's on/off off the MIDI CC").clicked() {
+                                remove = Some(i);
+                            }
+                        }
                     }
                     1 => {
                         ui.label(RichText::new("a global setting").color(muted()));
@@ -341,7 +356,11 @@ pub fn device_controllers(
         let c = list.remove(i);
         changed = true;
         if live {
-            cmds.push(Cmd::UnassignController { block: c.wire, cab: c.cab, index: c.index as i64 });
+            cmds.push(if c.kind == 2 {
+                Cmd::SetBlockCc { block: c.wire, cc: None }
+            } else {
+                Cmd::UnassignController { block: c.wire, cab: c.cab, index: c.index as i64 }
+            });
         }
     }
     if changed {
