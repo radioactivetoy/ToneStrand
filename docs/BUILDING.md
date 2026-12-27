@@ -121,6 +121,7 @@ page or file.
 | `TONESTRAND_PIN` | `1`: show the effects list pinned beside the editor (not saved) |
 | `TONESTRAND_T3K` | `demo` or `demo-detail`: with `TONESTRAND_PAGE=irs`, draw the TONE3000 page with made-up results (for pictures) |
 | `TONESTRAND_PICK` | With `TONESTRAND_OPEN` and `TONESTRAND_SELECT` (a pedal preset): open "Change the effect" on the selected block, searching for this text (for pictures) |
+| `TONESTRAND_SEARCH` | With `TONESTRAND_PAGE=library`: type this into the search box and click into it, so the suggestions show (for pictures) |
 | `TONESTRAND_GIG_DEMO` | Any value: show the Gig check window with made-up findings (for pictures) |
 | `TONESTRAND_REFUSAL` | Any value: show a made-up refusal from the pedal over the block panel (for pictures) |
 

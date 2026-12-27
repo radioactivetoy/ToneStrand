@@ -175,6 +175,46 @@ pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) 
         .inner
 }
 
+/// A search box that suggests names from `vocab` while typing: the arrow keys move through them, Enter or Tab (or a
+/// click) puts the one chosen in the box, Escape closes the list. The box filters as before; this only saves typing.
+/// `id_salt` tells boxes apart. Names are collected by the caller, when the box is clicked into (see `suggest`).
+/// Returns the box's response and whether it was just clicked into (time to refresh the names).
+pub fn search_box_suggest(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    vocab: &crate::suggest::Vocab,
+) -> (egui::Response, bool) {
+    let id = ui.make_persistent_id(id_salt);
+    let out = egui::Frame::new()
+        .fill(bg())
+        .stroke(Stroke::new(1.0_f32, line()))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            egui::CompletionPopup::new(id).word_boundary(|_| false).align(egui::RectAlign::BOTTOM_START).max_height(260.0).show(
+                ui,
+                egui::TextEdit::singleline(text)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::symmetric(4, 2))
+                    .align(egui::Align2::LEFT_CENTER)
+                    .hint_text(hint)
+                    .desired_width(width),
+                |q| vocab.find(q.word).into_iter().map(|it| egui::Suggestion::new(it.text.clone()).description(it.kind)).collect(),
+            )
+        })
+        .inner;
+    let resp = out.text_edit.response.response;
+    // Compared with the last frame by hand: `gained_focus()` misses focus that was asked for from code.
+    let had = ui.data(|d| d.get_temp::<bool>(id.with("had-focus")).unwrap_or(false));
+    let has = resp.has_focus();
+    let gained = has && !had;
+    ui.data_mut(|d| d.insert_temp(id.with("had-focus"), has));
+    (resp, gained)
+}
+
 /// A small painted folder (the font's folder symbol draws as an unclear speck).
 pub fn folder_icon(ui: &mut egui::Ui, colour: Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 11.0), egui::Sense::hover());
