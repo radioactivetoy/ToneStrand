@@ -19,8 +19,8 @@ impl App {
                 let x_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 5.0 - 8.0, rect.center().y), Vec2::splat(16.0));
                 let x_resp = ui.interact(x_rect, resp.id.with("close"), egui::Sense::click());
                 crate::theme::focus_ring(ui, &resp, 7);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &d.title));
-                x_resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Close {}", d.title)));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &d.title));
+                x_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Close {}", d.title)));
                 let hot = resp.hovered() || x_resp.hovered();
                 let p = ui.painter();
                 let fill = if active {
@@ -97,7 +97,7 @@ impl App {
                 if let Some(i) = slot {
                     self.rename = Some((self.setlist, i, self.presets.get(i).cloned().unwrap_or_default()));
                 } else if !self.docs.is_empty() {
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("focus-doc-name"), true));
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("focus-doc-name"), true));
                 }
             }
             _ => {}
@@ -154,7 +154,7 @@ impl App {
                     // The live preset's name goes to the pedal when it is entered, not letter by letter. What is being
                     // typed is kept apart, so a fresh copy from the pedal does not overwrite it.
                     let (sl, index) = (*sl, *index);
-                    let id = egui::Id::new(("live-name", doc.id, sl, index));
+                    let id = egui::Id::unique(("live-name", doc.id, sl, index));
                     let mut name = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| doc.name.clone());
                     let r = ui
                         .add(
@@ -230,7 +230,7 @@ impl App {
                     .clicked()
                 {
                     *convert = Some(None);
-                    ui.close_menu();
+                    ui.close();
                 }
                 let name = crate::units::unit_name(unit_now);
                 if ui
@@ -239,7 +239,7 @@ impl App {
                     .clicked()
                 {
                     *convert = Some(Some(unit_now));
-                    ui.close_menu();
+                    ui.close();
                 }
             });
         };
@@ -341,7 +341,7 @@ impl App {
                         ));
                     }
                 }
-                if let Some(e) = ui.data(|d| d.get_temp::<String>(egui::Id::new("tonestrand-send-error"))) {
+                if let Some(e) = ui.data(|d| d.get_temp::<String>(egui::Id::unique("tonestrand-send-error"))) {
                     ui.label(RichText::new(e).small().color(bad()));
                 }
                 if clean {
@@ -400,11 +400,11 @@ impl App {
                     ui.menu_button("File", |ui| {
                         if ui.button("Save as a file...").on_hover_text("Keep a copy of this preset as a file on this computer").clicked() {
                             save = Some(true);
-                            ui.close_menu();
+                            ui.close();
                         }
                         if ui.button("Save to library").on_hover_text("Keep a copy in your preset library on this computer").clicked() {
                             to_library = true;
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                 } else {

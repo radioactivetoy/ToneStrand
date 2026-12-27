@@ -52,7 +52,7 @@ impl Chain<'_> {
     fn cell(&self, ui: &mut egui::Ui, hits: &mut Vec<Hit>, rect: Rect, lane: usize, col: usize, cell: &Cell) {
         let is_block = matches!(cell, Cell::Block { .. });
         let sense = if is_block { egui::Sense::click_and_drag() } else { egui::Sense::click() };
-        let r = ui.interact(rect, ui.id().with((self.id, lane, col)), sense);
+        let r = ui.interact(rect, ui.scope_id().with((self.id, lane, col)), sense);
         draw_block(ui, rect, cell, self.selected == Selected::Cell(lane, col), r.hovered(), self.can_add);
         crate::theme::focus_ring(ui, &r, 12);
         r.widget_info(|| {
@@ -60,7 +60,7 @@ impl Chain<'_> {
                 Cell::Block { title, subtitle, on, .. } => format!("{title}, {subtitle}, {}", if *on { "on" } else { "off" }),
                 Cell::Empty => "Empty place, press Enter to add an effect".to_owned(),
             };
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, text)
+            egui::WidgetInfo::labeled(egui::Role::Button, true, text)
         });
         if is_block {
             r.dnd_set_drag_payload(DragCell(lane, col));
@@ -77,9 +77,9 @@ impl Chain<'_> {
         let mut light_hit = false;
         if let Cell::Block { on, .. } = cell {
             let light = Rect::from_center_size(rect.right_top() + Vec2::new(-12.0, 18.0), Vec2::splat(18.0));
-            let lr = ui.interact(light, ui.id().with((self.id, lane, col, "light")), egui::Sense::click());
+            let lr = ui.interact(light, ui.scope_id().with((self.id, lane, col, "light")), egui::Sense::click());
             crate::theme::focus_ring(ui, &lr, 9);
-            lr.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, "Block on"));
+            lr.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *on, "Block on"));
             if lr.hovered() {
                 ui.painter().circle_stroke(light.center(), 7.0, Stroke::new(1.5_f32, ink()));
             }
@@ -103,21 +103,21 @@ impl Chain<'_> {
             if let Cell::Block { on, .. } = cell {
                 if ui.button(if *on { "Switch off" } else { "Switch on" }).clicked() {
                     hits.push(Hit::Toggle(lane, col));
-                    ui.close_menu();
+                    ui.close();
                 }
                 if self.can_add && ui.button("Change effect...").clicked() {
                     hits.push(Hit::Change(lane, col));
-                    ui.close_menu();
+                    ui.close();
                 }
                 ui.separator();
                 if ui.button(RichText::new("Remove").color(bad())).clicked() {
                     hits.push(Hit::Remove(lane, col));
-                    ui.close_menu();
+                    ui.close();
                 }
             } else if self.can_add {
                 if ui.button("Add effect...").clicked() {
                     hits.push(Hit::Click(lane, col));
-                    ui.close_menu();
+                    ui.close();
                 }
             } else {
                 ui.label("Empty position");

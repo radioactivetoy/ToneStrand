@@ -90,6 +90,20 @@ pub(super) fn arm_wheel(resp: &egui::Response) {
     }
 }
 
+/// The wheel's turn this frame, straight from the events (egui's own scroll amount is smoothed over several frames and
+/// taken by the scroll areas). Positive is up. Ctrl or Cmd with the wheel is a zoom, and Shift turns it sideways: neither counts.
+pub(super) fn wheel_y(ui: &egui::Ui) -> f32 {
+    ui.input(|i| {
+        i.events
+            .iter()
+            .map(|e| match e {
+                egui::Event::MouseWheel { delta, modifiers, .. } if !(modifiers.ctrl || modifiers.command || modifiers.shift) => delta.y,
+                _ => 0.0,
+            })
+            .sum()
+    })
+}
+
 /// Whether the wheel belongs to this control: the pointer is over it and it was clicked (see `arm_wheel`). Then the
 /// scroll areas around it must not move, so the rest of egui's smoothed scroll (it is spread over several frames) is
 /// dropped, on both axes, every frame the control keeps the wheel. Scroll areas take it after their content is built.
@@ -346,8 +360,8 @@ fn capture_picker(ui: &mut egui::Ui, cur: i64, nam: bool) -> Option<i64> {
                 }
                 ui.separator();
                 if ui.button("Find more captures on TONE3000...").on_hover_text("Open the TONE3000 page in the IRs area").clicked() {
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(crate::window::T3K_OPEN_REQUEST), true));
-                    ui.close_menu();
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(crate::window::T3K_OPEN_REQUEST), true));
+                    ui.close();
                 }
             } else {
                 section(ui, "IRS", &irs, ink());
@@ -363,7 +377,7 @@ fn capture_picker(ui: &mut egui::Ui, cur: i64, nam: bool) -> Option<i64> {
     });
     arm_wheel(&r);
     if wheel_is_mine(ui, &r) {
-        let scroll = ui.input(|i| i.raw_scroll_delta.y);
+        let scroll = wheel_y(ui);
         if scroll != 0.0 {
             picked = Some((cur + if scroll > 0.0 { -1 } else { 1 }).clamp(lo, 128));
         }
@@ -504,7 +518,7 @@ fn value_widget(ui: &mut egui::Ui, meta: Option<&Param>, v: &Value) -> (Option<V
                     .response;
                 arm_wheel(&r);
                 if wheel_is_mine(ui, &r) {
-                    let scroll = ui.input(|i| i.raw_scroll_delta.y);
+                    let scroll = wheel_y(ui);
                     if scroll != 0.0 {
                         let next = (x + if scroll > 0.0 { -1 } else { 1 }).clamp(base, hi_v);
                         if next != x {
@@ -563,13 +577,13 @@ fn value_widget(ui: &mut egui::Ui, meta: Option<&Param>, v: &Value) -> (Option<V
             let label = meta.map(|m| m.name.as_str()).unwrap_or("Value");
             let (mut changed, mut commit) = knob(ui, label, &mut f, lo, hi, default, meta);
             // Click the number to type a value.
-            let edit_id = ui.id().with("num-edit");
+            let edit_id = ui.scope_id().with("num-edit");
             let editing: Option<(String, bool)> = ui.data(|d| d.get_temp(edit_id));
             if let Some((mut text, started)) = editing {
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut text)
                         .desired_width(90.0)
-                        .horizontal_align(egui::Align::Center)
+                        .align(egui::Align2::CENTER_CENTER)
                         .font(egui::TextStyle::Monospace),
                 );
                 if !started {
@@ -669,15 +683,22 @@ mod wheel_tests {
             ..Default::default()
         };
         let mut offset = egui::Vec2::ZERO;
-        let _ = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let out = egui::ScrollArea::both().id_salt("panel").drag_to_scroll(false).max_height(120.0).show(ui, |ui| {
-                    knob(ui, "t", value, 0.0, 10.0, None, None);
-                    ui.allocate_space(egui::vec2(600.0, 800.0));
-                });
-                offset = out.state.offset;
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let out = egui::ScrollArea::both()
+                    .id_salt("panel")
+                    .scroll_source(
+                        egui::containers::scroll_area::ScrollSource::MOUSE_WHEEL | egui::containers::scroll_area::ScrollSource::SCROLL_BAR,
+                    )
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        knob(ui, "t", value, 0.0, 10.0, None, None);
+                        ui.allocate_space(egui::vec2(600.0, 800.0));
+                    });
+                offset = out.state.clamped_offset();
             });
         });
+        out.textures_delta.clear();
         offset
     }
 
@@ -719,14 +740,23 @@ mod wheel_tests {
         assert_ne!(v, 5.0, "a clicked knob turns");
         assert_eq!(offset, egui::Vec2::ZERO, "and the panel stays: {offset:?}");
         // Sideways wheel too.
-        let side =
-            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(-3.0, 0.0), modifiers: egui::Modifiers::NONE };
+        let side = wheel_event(egui::vec2(-3.0, 0.0));
         let offset = in_panel(&ctx, &mut v, 3.0, vec![side]);
         assert_eq!(offset.x, 0.0, "a sideways wheel does not move the panel either");
     }
 
+    fn wheel_event(delta: egui::Vec2) -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
     fn wheel_by(y: f32) -> egui::Event {
-        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, y), modifiers: egui::Modifiers::NONE }
+        wheel_event(egui::vec2(0.0, y))
     }
 
     /// One frame with `events`; returns the knob's value afterwards.
@@ -737,15 +767,16 @@ mod wheel_tests {
             events,
             ..Default::default()
         };
-        let _ = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 knob(ui, "t", value, 0.0, 10.0, None, None);
             });
         });
+        out.textures_delta.clear();
     }
 
     fn wheel() -> egui::Event {
-        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), modifiers: egui::Modifiers::NONE }
+        wheel_event(egui::vec2(0.0, 1.0))
     }
 
     #[test]

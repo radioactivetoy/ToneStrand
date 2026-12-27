@@ -148,7 +148,7 @@ pub enum Selected {
 
 /// The sideways scroll area a chain sits in. Its bar is always drawn when the chain is wider than the room (the
 /// floating bar is invisible until touched, so on a tablet nothing said that OUT was out of sight).
-pub fn scrolling<R>(ui: &mut egui::Ui, id: impl std::hash::Hash, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub fn scrolling<R>(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.scope(|ui| {
         ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
         egui::ScrollArea::horizontal().id_salt(id).show(ui, add).inner

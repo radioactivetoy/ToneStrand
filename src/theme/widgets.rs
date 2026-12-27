@@ -162,7 +162,16 @@ pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) 
         .stroke(Stroke::new(1.0_f32, line()))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(8, 3))
-        .show(ui, |ui| ui.add(egui::TextEdit::singleline(text).frame(false).hint_text(hint).desired_width(width)))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::symmetric(4, 2))
+                    .align(egui::Align2::LEFT_CENTER)
+                    .hint_text(hint)
+                    .desired_width(width),
+            )
+        })
         .inner
 }
 

@@ -121,11 +121,11 @@ impl SettingsTab {
 const TWO_PANELS: f32 = 620.0;
 
 impl App {
-    pub(super) fn settings_page(&mut self, ctx: &egui::Context) {
-        let wide = ctx.available_rect().width() >= TWO_PANELS;
+    pub(super) fn settings_page(&mut self, ui: &mut egui::Ui) {
+        let wide = ui.available_rect_before_wrap().width() >= TWO_PANELS;
         let nav = egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(14));
         if wide {
-            egui::SidePanel::left("settings-nav").resizable(false).exact_width(190.0).frame(nav).show(ctx, |ui| {
+            egui::Panel::left("settings-nav").resizable(false).exact_size(190.0).frame(nav).show(ui, |ui| {
                 theme::page_title(ui, "Settings");
                 ui.add_space(10.0);
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
@@ -136,7 +136,7 @@ impl App {
                 });
             });
         } else {
-            egui::TopBottomPanel::top("settings-tabs").frame(nav).show(ctx, |ui| {
+            egui::Panel::top("settings-tabs").frame(nav).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for t in SettingsTab::ALL {
                         theme::choice_value(ui, &mut self.settings_tab, t, t.name());
@@ -145,7 +145,7 @@ impl App {
             });
         }
         let tab = self.settings_tab;
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18))).show(ui, |ui| {
             // Each category keeps its own place in the scroll.
             egui::ScrollArea::vertical().id_salt(("settings", tab.name())).auto_shrink([false, false]).show(ui, |ui| {
                 // A column of at most 760 points, in the middle of a wide window.

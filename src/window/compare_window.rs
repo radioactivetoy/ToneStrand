@@ -177,7 +177,7 @@ impl App {
                                     ui.separator();
                                     if ui.button("A file...").clicked() {
                                         file_for = Some(side);
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 });
                         });

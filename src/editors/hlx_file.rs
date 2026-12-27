@@ -150,7 +150,7 @@ fn assign_menu(ui: &mut egui::Ui, json: &mut serde_json::Value, b: &hlx::HlxBloc
                 None => snapshots::release(json, b, knob),
             }
             *dirty = true;
-            ui.close_menu();
+            ui.close();
         }
     });
 }

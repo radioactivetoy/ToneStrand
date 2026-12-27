@@ -28,7 +28,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.menu_button("Backups", |ui| {
                     if ui.button("Back up this setlist...").on_hover_text("Save every preset of this setlist as files").clicked() {
-                        ui.close_menu();
+                        ui.close();
                         if cfg!(target_os = "android") {
                             self.back_up_setlist_here();
                         } else {
@@ -41,7 +41,7 @@ impl App {
                         .on_hover_text("Every setlist and all User IRs, into a new folder inside the one you pick")
                         .clicked()
                     {
-                        ui.close_menu();
+                        ui.close();
                         if cfg!(target_os = "android") {
                             self.back_up_pedal_here();
                         } else {
@@ -51,7 +51,7 @@ impl App {
                     }
                     ui.separator();
                     if ui.button("Restore a backed-up preset...").on_hover_text("Write a backed-up preset back into a slot").clicked() {
-                        ui.close_menu();
+                        ui.close();
                         self.open_restore();
                     }
                     if ui
@@ -59,7 +59,7 @@ impl App {
                         .on_hover_text("Write back a folder made by \"Back up the whole pedal\": every preset and IR in it, after showing what it holds")
                         .clicked()
                     {
-                        ui.close_menu();
+                        ui.close();
                         self.open_restore_all();
                     }
                 });
@@ -82,13 +82,13 @@ impl App {
             let sl = self.setlist;
             // Leave room under the list for the buttons of the picked preset (their height as
             // last drawn: one row, or two when the panel is narrow).
-            let actions_id = egui::Id::new("preset-actions-height");
+            let actions_id = egui::Id::unique("preset-actions-height");
             let reserve = if self.chosen.is_some() { ui.data(|d| d.get_temp::<f32>(actions_id)).unwrap_or(40.0) + 8.0 } else { 0.0 };
             egui::ScrollArea::vertical()
                 .id_salt("presets")
                 .max_height((ui.available_height() - 10.0 - reserve).max(160.0))
                 .auto_shrink([false, true])
-                .drag_to_scroll(!crate::theme::carrying(ui.ctx()))
+                .scroll_source(crate::theme::drag_scroll_source(ui.ctx()))
                 .show(ui, |ui| {
                     for (i, name) in presets.iter().enumerate() {
                         if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
@@ -100,7 +100,7 @@ impl App {
                         crate::theme::focus_ring(ui, &resp, 5);
                         resp.widget_info(|| {
                             egui::WidgetInfo::labeled(
-                                egui::WidgetType::Button,
+                                egui::Role::Button,
                                 true,
                                 format!("{} {name}{}", slot_label(i), if is_current { ", loaded" } else { "" }),
                             )
@@ -153,19 +153,19 @@ impl App {
                         crate::theme::row_menu(&resp, |ui| {
                             if ui.button("Load on the pedal").clicked() {
                                 self.send(Cmd::Select(sl, i as i64));
-                                ui.close_menu();
+                                ui.close();
                             }
                             if ui.button("Open in editor").clicked() {
                                 self.send(Cmd::FetchSlot { setlist: sl, index: i as i64, purpose: Purpose::Edit });
-                                ui.close_menu();
+                                ui.close();
                             }
                             if ui.button("Save to a file...").clicked() {
                                 self.send(Cmd::FetchSlot { setlist: sl, index: i as i64, purpose: Purpose::SaveToFile });
-                                ui.close_menu();
+                                ui.close();
                             }
                             if ui.button("Rename...").clicked() {
                                 self.rename = Some((sl, i, name.clone()));
-                                ui.close_menu();
+                                ui.close();
                             }
                             ui.separator();
                             if ui.button(RichText::new("Clear slot").color(bad())).clicked() {
@@ -177,7 +177,7 @@ impl App {
                                     ),
                                     Cmd::Clear { setlist: sl, index: i as i64, backup: self.backup_dir() },
                                 ));
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                     }

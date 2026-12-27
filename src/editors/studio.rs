@@ -22,7 +22,7 @@ pub fn studio_strip_hlx(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: 
     let list = snapshots::list(json);
     let cur = snapshots::current(json);
     let fam = snapshots::family(json);
-    let clip_id = egui::Id::new("tonestrand-snapshot-clipboard");
+    let clip_id = egui::Id::unique("tonestrand-snapshot-clipboard");
     let clip: Option<(String, serde_json::Value)> = ui.data(|d| d.get_temp(clip_id));
     let mut action: Option<(&str, usize)> = None;
     egui::Frame::new().fill(bg()).corner_radius(CornerRadius::same(7)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
@@ -50,21 +50,21 @@ pub fn studio_strip_hlx(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: 
                     ui.separator();
                     if ui.button("Copy").clicked() {
                         action = Some(("copy", *i));
-                        ui.close_menu();
+                        ui.close();
                     }
                     let paste = clip.as_ref().map(|(f, _)| format!("Paste {f} here")).unwrap_or_else(|| "Paste".into());
                     if ui.add_enabled(clip.is_some(), egui::Button::new(paste)).clicked() {
                         action = Some(("paste", *i));
-                        ui.close_menu();
+                        ui.close();
                     }
                     if ui.add_enabled(list.len() < fam.snapshot_count, egui::Button::new("Duplicate")).clicked() {
                         action = Some(("duplicate", *i));
-                        ui.close_menu();
+                        ui.close();
                     }
                     ui.separator();
                     if ui.add_enabled(list.len() > 1, egui::Button::new(RichText::new("Delete").color(bad()))).clicked() {
                         action = Some(("delete", *i));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             }
@@ -167,7 +167,7 @@ pub fn studio_strip_device(ui: &mut egui::Ui, preset: &mut DevicePreset, dirty: 
                             if live {
                                 cmds.push(Cmd::CopySnapshot { from: j as i64, to: i as i64, keep_name: name.clone() });
                             }
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 });

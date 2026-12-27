@@ -62,13 +62,13 @@ fn add_menu(
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     if allow_onoff && ui.button(RichText::new("On / Off").strong()).clicked() {
                         out = Some((b.clone(), None));
-                        ui.close_menu();
+                        ui.close();
                     }
                     for k in knobs_of(json, &b) {
                         let (name, _, _) = knob_meta(cat, &b, &k);
                         if ui.button(name).clicked() {
                             out = Some((b.clone(), Some(k)));
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 });
@@ -160,7 +160,7 @@ fn knob_row(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catalo
 
 pub fn panel(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catalog>, dirty: &mut bool) {
     let fam = snapshots::family(json);
-    let id = ui.id().with("controllers-tab");
+    let id = ui.scope_id().with("controllers-tab");
     let mut tab: Tab = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| {
         match std::env::var("TONESTRAND_CTL_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
             Some(1) => Tab::Expression,
@@ -345,7 +345,7 @@ fn command_center_ui(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: &mu
 
     let rows = slots_for_family(fam);
     let all_slots: Vec<CmdSlot> = rows.iter().flatten().cloned().collect();
-    let sel_id = ui.id().with("cc-selected-slot");
+    let sel_id = ui.scope_id().with("cc-selected-slot");
     let mut selected_key: String = ui
         .data(|d| d.get_temp::<String>(sel_id))
         .filter(|k| all_slots.iter().any(|s| &s.key == k))
@@ -370,7 +370,7 @@ fn command_center_ui(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: &mu
                 crate::theme::focus_ring(ui, &resp, 8);
                 resp.widget_info(|| {
                     egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button,
+                        egui::Role::Button,
                         true,
                         format!("{}{}", slot.title, if active_cmd.is_some() { ", has a command" } else { ", empty" }),
                     )
@@ -607,7 +607,7 @@ pub fn device_command_center(
         if !left.is_empty() {
             rows.push(left);
         }
-        let sel_id = egui::Id::new("dev-cc-selected");
+        let sel_id = egui::Id::unique("dev-cc-selected");
         let mut sel: usize = ui.data(|d| d.get_temp(sel_id)).unwrap_or(0usize).min(slots.len() - 1);
         for row in &rows {
             ui.horizontal_wrapped(|ui| {
@@ -624,7 +624,7 @@ pub fn device_command_center(
                     crate::theme::focus_ring(ui, &resp, 8);
                     resp.widget_info(|| {
                         egui::WidgetInfo::labeled(
-                            egui::WidgetType::Button,
+                            egui::Role::Button,
                             true,
                             format!("{}{}", slot.title, if in_use { ", has a command" } else { ", empty" }),
                         )

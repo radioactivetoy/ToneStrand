@@ -99,7 +99,8 @@ impl eframe::App for App {
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
         theme::track_keyboard_nav(ctx);
         // A Focus on/off choice made in the editor is kept in the settings (never in a picture run).
         if let Some(choices) = crate::editors::focus_take_changed_choices() {
@@ -131,7 +132,7 @@ impl eframe::App for App {
             // Still at the small first size a moment later: size it to the monitor ourselves.
             if pass == 20 {
                 let (monitor, maximized) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().maximized));
-                let inner = ctx.screen_rect().size() * ctx.zoom_factor();
+                let inner = ctx.content_rect().size() * ctx.zoom_factor();
                 if let Some(m) = monitor {
                     if inner.x < m.x * 0.85 || inner.y < m.y * 0.75 {
                         if maximized == Some(true) {
@@ -173,12 +174,12 @@ impl eframe::App for App {
         if !cfg!(target_os = "android") && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T)) {
             self.view = if self.view == View::Tests { View::Editor } else { View::Tests };
         }
-        self.phone_notice(ctx);
-        self.studio_top_bar(ctx);
-        self.status_bar(ctx);
-        self.left_panel(ctx);
-        ctx.data_mut(|d| d.remove::<egui::Rect>(egui::Id::new(BLOCK_PANEL_RECT)));
-        self.central(ctx);
+        self.phone_notice(ui);
+        self.studio_top_bar(ui);
+        self.status_bar(ui);
+        self.left_panel(ui);
+        ctx.data_mut(|d| d.remove::<egui::Rect>(egui::Id::unique(BLOCK_PANEL_RECT)));
+        self.central(ui);
         self.dialogs(ctx);
         self.llm_windows(ctx);
         self.close_dialog(ctx);

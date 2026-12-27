@@ -15,56 +15,60 @@ impl Chain<'_> {
             for c in 0..=cols {
                 let x = if c == cols && cols < total_cols { col_x(left, cols) - GAP / 2.0 } else { col_x(left, c) - GAP / 2.0 };
                 let rect = Rect::from_center_size(Pos2::new(x, main_y), Vec2::new(GAP + 10.0, 26.0));
-                let pid = ui.id().with((self.id, "gap", c));
+                let pid = ui.scope_id().with((self.id, "gap", c));
                 let r = ui.interact(rect, pid.with("hit"), egui::Sense::click());
-                let open = ui.memory(|m| m.is_popup_open(pid));
+                let open = egui::Popup::is_id_open(ui.ctx(), pid);
                 if r.hovered() || r.has_focus() || open {
                     p.circle_filled(rect.center(), 8.0, accent_fill());
                     p.text(rect.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(13.0), on_accent());
                 }
                 if r.clicked() {
-                    ui.memory_mut(|m| m.toggle_popup(pid));
+                    egui::Popup::toggle_id(ui.ctx(), pid);
                 }
-                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Add or split here"));
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Add or split here"));
                 let r = r.on_hover_text("Click to split here, add an effect or a send/return");
-                egui::popup_below_widget(ui, pid, &r, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
-                    ui.set_min_width(230.0);
-                    let mut chosen = None;
-                    if self.lower.is_none() {
-                        let b = ui.add_enabled(self.can_split, egui::Button::new("Split here (a parallel lane)"));
-                        if b.on_disabled_hover_text("No free slot left on this path for a parallel lane").clicked() {
-                            chosen = Some(Hit::GapSplit(c));
+                egui::Popup::from_response(&r)
+                    .id(pid)
+                    .open_memory(None)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| {
+                        ui.set_min_width(230.0);
+                        let mut chosen = None;
+                        if self.lower.is_none() {
+                            let b = ui.add_enabled(self.can_split, egui::Button::new("Split here (a parallel lane)"));
+                            if b.on_disabled_hover_text("No free slot left on this path for a parallel lane").clicked() {
+                                chosen = Some(Hit::GapSplit(c));
+                            }
+                        } else {
+                            if ui.button("Move the split here").clicked() {
+                                chosen = Some(Hit::MoveSplit(c));
+                            }
+                            if !separate && ui.button("Move the merge here").clicked() {
+                                chosen = Some(Hit::MoveMerge(c));
+                            }
                         }
-                    } else {
-                        if ui.button("Move the split here").clicked() {
-                            chosen = Some(Hit::MoveSplit(c));
+                        if ui.button("Add an effect here...").clicked() {
+                            chosen = Some(Hit::GapAdd(c));
                         }
-                        if !separate && ui.button("Move the merge here").clicked() {
-                            chosen = Some(Hit::MoveMerge(c));
+                        ui.separator();
+                        if ui
+                            .button("Add an FX loop here (send + return)...")
+                            .on_hover_text("One block that sends out and returns: the usual way to add pedals in a loop")
+                            .clicked()
+                        {
+                            chosen = Some(Hit::GapSendReturn(c, 0));
                         }
-                    }
-                    if ui.button("Add an effect here...").clicked() {
-                        chosen = Some(Hit::GapAdd(c));
-                    }
-                    ui.separator();
-                    if ui
-                        .button("Add an FX loop here (send + return)...")
-                        .on_hover_text("One block that sends out and returns: the usual way to add pedals in a loop")
-                        .clicked()
-                    {
-                        chosen = Some(Hit::GapSendReturn(c, 0));
-                    }
-                    if ui.button("Add a send here...").clicked() {
-                        chosen = Some(Hit::GapSendReturn(c, 1));
-                    }
-                    if ui.button("Add a return here...").on_hover_text("Put it after its send").clicked() {
-                        chosen = Some(Hit::GapSendReturn(c, 2));
-                    }
-                    if let Some(h) = chosen {
-                        hits.push(h);
-                        ui.memory_mut(|m| m.close_popup());
-                    }
-                });
+                        if ui.button("Add a send here...").clicked() {
+                            chosen = Some(Hit::GapSendReturn(c, 1));
+                        }
+                        if ui.button("Add a return here...").on_hover_text("Put it after its send").clicked() {
+                            chosen = Some(Hit::GapSendReturn(c, 2));
+                        }
+                        if let Some(h) = chosen {
+                            hits.push(h);
+                            egui::Popup::close_id(ui.ctx(), pid);
+                        }
+                    });
             }
         }
     }
@@ -79,7 +83,7 @@ impl Chain<'_> {
         {
             let ex_x = if lower_end < total_cols { col_x(left, lower_end) + bw() / 2.0 } else { col_x(left, lower_end) + IO_W / 2.0 };
             let rect = Rect::from_center_size(Pos2::new(ex_x, low_y), Vec2::new(46.0, bh() - 16.0));
-            let r = ui.interact(rect, ui.id().with((self.id, "extend")), egui::Sense::click());
+            let r = ui.interact(rect, ui.scope_id().with((self.id, "extend")), egui::Sense::click());
             let col = if r.hovered() || r.dnd_hover_payload::<DragCell>().is_some() { accent() } else { crate::theme::line() };
             ui.painter().rect_filled(rect, CornerRadius::same(8), bg());
             ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, col), egui::StrokeKind::Inside);
@@ -110,7 +114,7 @@ impl Chain<'_> {
             for &(is_split, x, sel) in dots {
                 let c = Pos2::new(x, main_y);
                 let rect = Rect::from_center_size(c, Vec2::splat(22.0));
-                let id = ui.id().with((self.id, if is_split { "split" } else { "merge" }));
+                let id = ui.scope_id().with((self.id, if is_split { "split" } else { "merge" }));
                 let r = ui.interact(rect, id, egui::Sense::click_and_drag());
                 let active = self.selected == sel || r.hovered() || r.dragged();
                 ui.painter().circle_filled(

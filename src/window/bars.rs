@@ -120,7 +120,7 @@ impl App {
         ui.menu_button("Open", |ui| {
             if ui.button("Open file...  (Ctrl+O)").on_hover_text("Open a preset file").clicked() {
                 dialog = true;
-                ui.close_menu();
+                ui.close();
             }
             if ui
                 .button("Compare two presets...")
@@ -128,7 +128,7 @@ impl App {
                 .clicked()
             {
                 compare = true;
-                ui.close_menu();
+                ui.close();
             }
             if !recent.is_empty() {
                 ui.separator();
@@ -138,13 +138,13 @@ impl App {
                     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or(p);
                     if ui.button(name).on_hover_text(p).clicked() {
                         open = Some(p.clone());
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
                 ui.separator();
                 if ui.button("Clear this list").clicked() {
                     clear = true;
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         })
@@ -182,10 +182,11 @@ impl App {
     /// The top bar: the app and its pages, the open preset's name, undo and
     /// save, its snapshots, BPM and DSP; under it a slim row with the library and pedal
     /// actions, the accent colour, the unit and connection, New preset and Open file.
-    pub(super) fn studio_top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("top-studio")
+    pub(super) fn studio_top_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
+        egui::Panel::top("top-studio")
             .frame(egui::Frame::new().fill(panel()).inner_margin(egui::Margin::symmetric(12, 8)).stroke(Stroke::new(1.0_f32, line())))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // As tall as the page tabs, so that what comes first is centred on the same line.
                     ui.set_min_height(34.0);
@@ -308,8 +309,8 @@ impl App {
             // The snapshot chips and the meters are blocks the row cannot split: each starts a new row when it
             // would run past the edge (a live preset has the extra "Save on pedal"; eight long names are wide).
             // How wide each was is kept from the last frame.
-            let strip_id = egui::Id::new("studio-strip-width");
-            let meters_id = egui::Id::new("studio-meters-width");
+            let strip_id = egui::Id::unique("studio-strip-width");
+            let meters_id = egui::Id::unique("studio-meters-width");
             let short = |ui: &egui::Ui, id: egui::Id| {
                 let need: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(300.0);
                 ui.max_rect().right() - ui.cursor().min.x < need + 16.0
@@ -422,15 +423,15 @@ impl App {
         self.track_history(i, before, None);
     }
 
-    pub(super) fn status_bar(&mut self, ctx: &egui::Context) {
+    pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
         let mut copied = false;
         let mut save = false;
         let mut report: Option<bool> = None;
         let mut seen = false;
         let mut help = false;
         let unseen = self.errors_unseen;
-        egui::TopBottomPanel::bottom("status").frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::symmetric(14, 6))).show(
-            ctx,
+        egui::Panel::bottom("status").frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::symmetric(14, 6))).show(
+            ui,
             |ui| {
                 ui.horizontal(|ui| {
                     if let Some(b) = &self.busy {
@@ -455,11 +456,11 @@ impl App {
                                 if ui.small_button("Copy").on_hover_text("Copy the log, for a bug report").clicked() {
                                     ui.ctx().copy_text(self.log_text());
                                     copied = true;
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui.small_button("Save...").on_hover_text("Save the log as a text file").clicked() {
                                     save = true;
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui
                                     .small_button("Problem report")
@@ -469,7 +470,7 @@ impl App {
                                     .clicked()
                                 {
                                     report = Some(false);
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                                 if ui
                                     .small_button("Report with preset")
@@ -477,7 +478,7 @@ impl App {
                                     .clicked()
                                 {
                                     report = Some(true);
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             });
                             egui::ScrollArea::vertical().max_height(320.0).stick_to_bottom(true).show(ui, |ui| {
@@ -630,19 +631,19 @@ impl App {
         self.start_pick(id, picks::Pick::SaveLog);
     }
 
-    pub(super) fn left_panel(&mut self, ctx: &egui::Context) {
+    pub(super) fn left_panel(&mut self, ui: &mut egui::Ui) {
         // The pedal's preset list is for the editor, or whenever a pedal is connected. Library,
         // IRs and Settings without a pedal have no use for a panel that only says "connect".
         if self.connected.is_none() && self.view != View::Editor {
             self.left_rect = egui::Rect::NOTHING;
             return;
         }
-        let shown = egui::SidePanel::left("left")
+        let shown = egui::Panel::left("left")
             .resizable(true)
-            .default_width(330.0)
-            .min_width(280.0)
+            .default_size(330.0)
+            .min_size(280.0)
             .frame(egui::Frame::new().fill(panel()).inner_margin(egui::Margin::symmetric(10, 10)).stroke(Stroke::new(1.0_f32, line())))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     // Connecting lives in the top bar; this side is for presets.
                     ui.add_space(8.0);

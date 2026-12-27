@@ -5,7 +5,7 @@ use super::*;
 /// The preset ready to send to the pedal, checked (nothing unknown left over, the offset table rebuilt). When it can't
 /// be, nothing is sent and the reason shows under the buttons.
 pub(super) fn checked_bytes(ui: &mut egui::Ui, preset: &DevicePreset) -> Option<Vec<u8>> {
-    let id = egui::Id::new("tonestrand-send-error");
+    let id = egui::Id::unique("tonestrand-send-error");
     match preset.encode_checked() {
         Ok(b) => {
             ui.data_mut(|d| d.remove::<String>(id));
@@ -62,7 +62,7 @@ pub(super) fn dsp_warning(cat: &Catalog, json: &serde_json::Value) -> Option<Str
 
 /// After F2: give the preset's name box the focus with the whole name selected.
 pub(super) fn focus_if_asked(ui: &egui::Ui, r: &egui::Response, len: usize) {
-    let flag = egui::Id::new("focus-doc-name");
+    let flag = egui::Id::unique("focus-doc-name");
     if !ui.data_mut(|d| d.remove_temp::<bool>(flag)).unwrap_or(false) {
         return;
     }

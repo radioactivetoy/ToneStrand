@@ -521,7 +521,7 @@ impl Library {
                     });
                     return;
                 }
-                egui::ScrollArea::vertical().id_salt("library").auto_shrink([false, false]).drag_to_scroll(!theme::carrying(ui.ctx())).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("library").auto_shrink([false, false]).scroll_source(theme::drag_scroll_source(ui.ctx())).show(ui, |ui| {
                     if self.grid {
                         // Rows of cards that fit the width (at least 250 + 24 margin wide), grown to fill the row.
                         let per_row = ((ui.available_width() + 10.0) / (274.0 + 10.0)).floor().max(1.0) as usize;
@@ -549,7 +549,7 @@ impl Library {
     fn menu(&self, ui: &mut egui::Ui, e: &Entry, can_send: bool, actions: &mut Vec<Action>) {
         if ui.button("Open in editor").clicked() {
             actions.push(Action::Open(e.path.clone()));
-            ui.close_menu();
+            ui.close();
         }
         let send = ui.add_enabled(can_send, egui::Button::new("Send to the picked pedal slot"));
         let send = send
@@ -561,17 +561,17 @@ impl Library {
             .on_disabled_hover_text("Connect and pick a slot in the pedal list first");
         if send.clicked() {
             actions.push(Action::SendToPedal(e.path.clone()));
-            ui.close_menu();
+            ui.close();
         }
         ui.menu_button("Move to folder", |ui| {
             if ui.button("Top folder").clicked() {
                 actions.push(Action::MoveTo(e.path.clone(), String::new()));
-                ui.close_menu();
+                ui.close();
             }
             for s in &self.setlists {
                 if ui.button(s).clicked() {
                     actions.push(Action::MoveTo(e.path.clone(), s.clone()));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -585,10 +585,10 @@ impl Library {
                         next.push(t.clone());
                     }
                     actions.push(Action::SetTags(e.path.clone(), next));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
-            let id = ui.id().with(("new-tag", &e.path));
+            let id = ui.scope_id().with(("new-tag", &e.path));
             let mut text: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
             let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text("New tag, then Enter").desired_width(150.0));
             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !clean_tag(&text).is_empty() {
@@ -596,14 +596,14 @@ impl Library {
                 next.push(text.clone());
                 actions.push(Action::SetTags(e.path.clone(), next));
                 text.clear();
-                ui.close_menu();
+                ui.close();
             }
             ui.data_mut(|d| d.insert_temp(id, text));
         });
         ui.separator();
         if ui.button(RichText::new("Delete...").color(bad())).clicked() {
             actions.push(Action::Delete(e.path.clone()));
-            ui.close_menu();
+            ui.close();
         }
     }
 
@@ -665,7 +665,7 @@ impl Library {
         crate::theme::focus_ring(ui, &resp, 10);
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 true,
                 format!("{}, {}", e.name, if e.pedal_file { "pedal preset" } else { "hlx preset" }),
             )
@@ -714,7 +714,7 @@ impl Library {
         crate::theme::focus_ring(ui, &resp, 10);
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 true,
                 format!("{}, {}", e.name, if e.pedal_file { "pedal preset" } else { "hlx preset" }),
             )

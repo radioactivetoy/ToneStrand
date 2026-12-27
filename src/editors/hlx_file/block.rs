@@ -82,7 +82,7 @@ pub(super) fn block_panel(
         let paired = cab_sym.is_some();
         // In Focus the pad takes the photo's place, and the effect's part of the panel grows to hold it.
         let touch = theme::touch();
-        let pad = focus_pad::pad_size(full, ui.ctx().screen_rect().height(), touch);
+        let pad = focus_pad::pad_size(full, ui.ctx().content_rect().height(), touch);
         let body_h = if focus.is_some() { focus_pad::panel_height(pad, touch) } else { super::BODY_H };
         let total_h = if paired { body_h + super::BODY_H + 13.0 } else { body_h };
         let left_w = if focus.is_some() { pad.x } else { SIDE_W };

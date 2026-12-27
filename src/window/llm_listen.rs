@@ -276,7 +276,7 @@ impl App {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, -60.0])
-            .frame(egui::Frame::window(&ctx.style()).stroke(egui::Stroke::new(3.0_f32, accent)).inner_margin(18.0))
+            .frame(egui::Frame::window(&ctx.global_style()).stroke(egui::Stroke::new(3.0_f32, accent)).inner_margin(18.0))
             .show(ctx, |ui| {
                 ui.set_width(460.0);
                 ui.label(RichText::new(head).size(30.0).strong().color(accent));

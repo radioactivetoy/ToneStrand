@@ -58,7 +58,8 @@ struct AndroidShell {
 }
 
 impl eframe::App for AndroidShell {
-    fn update(&mut self, ctx: &eframe::egui::Context, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut eframe::egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         if !self.gl_logged {
             self.gl_logged = true;
             if let Some(gl) = frame.gl() {
@@ -74,9 +75,9 @@ impl eframe::App for AndroidShell {
                 log::debug!("GL {version}; EXT_sRGB_write_control {srgb_ext}; FRAMEBUFFER_SRGB enabled {fb_srgb}");
             }
         }
-        self.inner.update(ctx, frame);
+        eframe::App::ui(&mut self.inner, ui, frame);
         let tapped = ctx.input(|i| i.pointer.primary_pressed());
-        self.keyboard.after_update(&self.android, ctx.wants_keyboard_input(), tapped);
+        self.keyboard.after_update(&self.android, ctx.egui_wants_keyboard_input(), tapped);
     }
 
     fn raw_input_hook(&mut self, ctx: &eframe::egui::Context, raw: &mut eframe::egui::RawInput) {

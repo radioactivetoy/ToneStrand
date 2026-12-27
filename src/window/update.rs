@@ -146,14 +146,14 @@ impl App {
     }
 
     /// A slim bar at the top while a newer version is waiting.
-    pub(super) fn update_banner(&mut self, ctx: &egui::Context) {
+    pub(super) fn update_banner(&mut self, ui: &mut egui::Ui) {
         if self.update.dismissed || !matches!(self.update.found, Some(Found::Newer(_))) {
             return;
         }
-        egui::TopBottomPanel::top("update-banner")
+        egui::Panel::top("update-banner")
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 0 }))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 theme::card(ui, |ui| {
                     ui.horizontal(|ui| {
                         self.update_line(ui);

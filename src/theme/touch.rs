@@ -32,7 +32,7 @@ struct Hold {
 const HOLD_SLOP: f32 = 8.0;
 
 fn hold_key() -> egui::Id {
-    egui::Id::new("touch-row-hold")
+    egui::Id::unique("touch-row-hold")
 }
 
 /// Let a list row be picked up. Desktop: the usual drag payload. Touch: press and hold, then
@@ -67,15 +67,17 @@ pub fn row_payload<P: std::any::Any + Send + Sync>(resp: &egui::Response, payloa
     }
 }
 
+/// Where a long-press menu opens for the row `id` (the finger's first place), kept until the menu closes.
+fn menu_at_key(id: egui::Id) -> egui::Id {
+    id.with("touch-menu-at")
+}
+
 /// Open the context menu `response.context_menu` draws, for the row `id`, at `pos`.
 fn open_menu_at(ctx: &egui::Context, id: egui::Id, pos: egui::Pos2) {
-    // The id egui keeps its one context menu under. This copies a private constant of egui 0.31
-    // (__egui::context_menu); it is pinned to that version. After an egui upgrade, re-check it:
-    // if it changed, nothing fails to compile, the long-press menu on touch just silently never opens.
-    let menu_id = egui::Id::new("__egui::context_menu");
-    let mut bar = egui::menu::BarState::load(ctx, menu_id);
-    **bar = Some(egui::menu::MenuRoot::new(pos, id));
-    bar.store(ctx, menu_id);
+    // egui opens its own context menu on a long press at once; here it opens when the finger is lifted, where it went
+    // down: the popup is opened by the id `Popup::context_menu` uses for this row, and `row_menu` anchors it at `pos`.
+    ctx.data_mut(|d| d.insert_temp(menu_at_key(id), pos));
+    egui::Popup::open_id(ctx, id.with("popup"));
     ctx.request_repaint();
 }
 
@@ -86,7 +88,18 @@ pub fn row_menu(resp: &egui::Response, add_contents: impl FnOnce(&mut egui::Ui))
     if touch() && (resp.long_touched() || carrying(&resp.ctx)) {
         return;
     }
-    resp.context_menu(add_contents);
+    let mut popup = egui::Popup::context_menu(resp);
+    if touch() {
+        let key = menu_at_key(resp.id);
+        if egui::Popup::is_id_open(&resp.ctx, egui::Popup::default_response_id(resp)) {
+            if let Some(pos) = resp.ctx.data(|d| d.get_temp::<egui::Pos2>(key)) {
+                popup = popup.at_position(pos);
+            }
+        } else {
+            resp.ctx.data_mut(|d| d.remove::<egui::Pos2>(key));
+        }
+    }
+    popup.show(add_contents);
 }
 
 /// True on touch while a row is being carried: lists must not scroll then. Also drops a
@@ -117,7 +130,7 @@ pub fn track_keyboard_nav(ctx: &egui::Context) {
             i.pointer.any_pressed(),
         )
     });
-    let id = egui::Id::new("keyboard-nav");
+    let id = egui::Id::unique("keyboard-nav");
     if click {
         ctx.data_mut(|d| d.insert_temp(id, false));
     } else if keys {
@@ -127,7 +140,7 @@ pub fn track_keyboard_nav(ctx: &egui::Context) {
 
 /// Whether the last thing the person did was press a navigation key.
 pub fn keyboard_nav(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<bool>(egui::Id::new("keyboard-nav"))).unwrap_or(false)
+    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("keyboard-nav"))).unwrap_or(false)
 }
 
 /// A ring around a widget that is drawn by hand, when it has the keyboard focus and the person is using the
@@ -141,4 +154,12 @@ pub fn focus_ring(ui: &egui::Ui, resp: &egui::Response, radius: u8) {
             egui::StrokeKind::Outside,
         );
     }
+}
+
+/// Which ways a scroll area may be moved by dragging its contents: always, except while a row is being carried on touch.
+/// (egui 0.38 turns this on by itself only when a touch screen has been seen; the lists here always had it.)
+pub fn drag_scroll_source(ctx: &egui::Context) -> egui::containers::scroll_area::ScrollSource {
+    let drag =
+        if carrying(ctx) { egui::containers::scroll_area::DragScroll::Never } else { egui::containers::scroll_area::DragScroll::Always };
+    egui::scroll_area::ScrollSource { drag, ..Default::default() }
 }
