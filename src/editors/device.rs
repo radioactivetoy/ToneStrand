@@ -247,6 +247,29 @@ pub fn device_controllers(
                                 cmds.push(Cmd::ControllerBound { max: false, block: c.wire, cab: c.cab, index: c.index as i64, value: v });
                             }
                         }
+                        if let Some((nmin, nmax)) =
+                            bound_slider(ui, ui.scope_id().with(("dev-bound-slider", i)), &list[i].min, &list[i].max, meta.as_ref())
+                        {
+                            for (is_max, old, new) in [(false, &c.min, nmin), (true, &c.max, nmax)] {
+                                if *old != new {
+                                    if is_max {
+                                        list[i].max = new.clone();
+                                    } else {
+                                        list[i].min = new.clone();
+                                    }
+                                    changed = true;
+                                    if live {
+                                        cmds.push(Cmd::ControllerBound {
+                                            max: is_max,
+                                            block: c.wire,
+                                            cab: c.cab,
+                                            index: c.index as i64,
+                                            value: new,
+                                        });
+                                    }
+                                }
+                            }
+                        }
                         ui.label(RichText::new("to").color(muted()));
                         if let Some(v) = bound_cell(ui, &c.max, meta.as_ref()) {
                             list[i].max = v.clone();

@@ -162,7 +162,7 @@ fn knob_row(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catalo
 /// One slider with two handles for the heel and toe values. The handles can't cross, so which end is the heel is kept apart:
 /// the slider shows the lower and higher of the two, and a "Flip" button swaps them (a reversed sweep, heel above toe, stays
 /// possible, and typing exact values in the boxes still works). The handle values are rounded to the knob's own step.
-fn heel_toe_slider(
+pub(crate) fn heel_toe_slider(
     ui: &mut egui::Ui,
     id: egui::Id,
     a: &mut f64,
