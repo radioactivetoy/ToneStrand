@@ -196,6 +196,9 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        if crate::offline::is_offline() {
+            return;
+        }
         #[cfg(any(test, feature = "test-support"))]
         if NO_SAVING.load(std::sync::atomic::Ordering::SeqCst) {
             return;

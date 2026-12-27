@@ -45,6 +45,9 @@ pub struct UsbPedal {
 }
 
 pub fn list_usb_pedals() -> Vec<UsbPedal> {
+    if crate::offline::is_offline() {
+        return Vec::new();
+    }
     let Ok(devices) = nusb::list_devices() else {
         return Vec::new();
     };
@@ -68,6 +71,9 @@ pub struct UsbWire {
 
 impl UsbWire {
     pub fn open(pid: u16) -> Result<UsbWire, String> {
+        if crate::offline::is_offline() {
+            return Err(crate::offline::REFUSAL.into());
+        }
         let info = nusb::list_devices()
             .map_err(|e| e.to_string())?
             .find(|d| d.vendor_id() == LINE6_VID && d.product_id() == pid)
@@ -167,6 +173,9 @@ impl BoxWire {
     /// Open `ws://<host>/raw` with the box's token and read its hello.
     pub fn open(host: &str, token: &str, label: &str) -> Result<BoxWire, String> {
         use tungstenite::client::IntoClientRequest;
+        if crate::offline::is_offline() {
+            return Err(crate::offline::REFUSAL.into());
+        }
         // "192.168.1.5" or, for a box behind a forwarder, "192.168.1.5:8080".
         let (host, port) = split_port(host);
         let url_host = crate::boxes::url_host(host);

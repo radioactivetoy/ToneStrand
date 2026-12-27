@@ -5,7 +5,13 @@ use super::*;
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> App {
-        let (settings, settings_note) = Settings::load_reporting();
+        let (mut settings, settings_note) = Settings::load_reporting();
+        // An inspected test run without a pedal (see inspect.rs): no Box search, no saved Box, no assistant.
+        if crate::offline::is_offline() {
+            settings.discover_boxes = false;
+            settings.saved.clear();
+            settings.llm.enabled = false;
+        }
         theme::set_accent(settings.accent);
         // TONESTRAND_THEME=light|dark|system overrides the setting for one run (for pictures).
         let theme_choice = std::env::var("TONESTRAND_THEME").unwrap_or_else(|_| settings.theme.clone());
