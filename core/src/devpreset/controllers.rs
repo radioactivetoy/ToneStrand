@@ -139,14 +139,6 @@ impl DevicePreset {
         }
     }
 
-    /// The snapshot section's count of controller records and the real number of records, when they differ. They are
-    /// equal in presets the pedal wrote; a count that is too low or too high has not been seen to be harmless.
-    pub fn assignment_count_mismatch(&self) -> Option<(i64, usize)> {
-        let said = self.tone.at(&[key::SNAPSHOT_SECTION, SNAPSHOT_ASSIGNMENTS]).and_then(Value::as_i64)?;
-        let real = self.controllers_raw().count();
-        (said != real as i64).then_some((said, real))
-    }
-
     /// The records of the controller table (tone key 4).
     fn controllers_raw(&self) -> impl Iterator<Item = &Value> {
         self.tone.get(4).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_array).flatten()
