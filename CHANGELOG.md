@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Interface library upgrade:** the window library (eframe and egui) moves from 0.31 to 0.38. The look and the behaviour are meant to stay as they are; the file dialog library (`rfd`) moves to 0.18 with it.
+- **Linux: no screen reader link for now.** The Linux build no longer includes the accessibility link to screen readers, because the library behind it (`zbus` 5) has a security notice (RUSTSEC-2026-0724) and no published version of it uses the fixed `zbus` 6.9 or newer. Windows and macOS keep their screen reader support. It is switched back on for Linux when that library uses `zbus` 6.9 or newer (see `Cargo.toml`). This also removes the `zbus` entries from the 1.3.0 known issue below.
+- **Windows (GNU toolchain) builds need no `dlltool` or assembler:** a patched copy of `windows-link` is used there (`vendor/windows-link`); other targets are unchanged.
+
 ## 1.3.0 - 2026-12-27
 
 The assistant gets an access level per ability and more it can do. The Box can be updated over Wi-Fi, and the editor and library are tidier. Presets with snapshot values the pedal cannot recall right are found and can be put in order.

@@ -32,3 +32,5 @@ opt-level = 2
 [patch.crates-io]
 webbrowser = { path = "../vendor/webbrowser" }
 autocfg = { path = "../vendor/autocfg" }
+windows-link = { path = "../vendor/windows-link" }
+accesskit_unix = { path = "../vendor/accesskit_unix" }
