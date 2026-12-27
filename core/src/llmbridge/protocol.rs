@@ -832,6 +832,20 @@ mod tests {
     }
 
     #[test]
+    fn no_tool_reads_or_changes_the_assistants_own_access_settings() {
+        let list = tool_schemas();
+        for t in list.as_array().unwrap() {
+            let n = t["name"].as_str().unwrap();
+            for bad in ["setting", "access", "permission", "allow", "level_of_trust"] {
+                assert!(!n.contains(bad), "tool {n} must not touch the player's access choices");
+            }
+        }
+        for n in ["set_access", "set_settings", "update_settings", "grant_access", "set_permission"] {
+            assert!(matches!(parse_call(n, &json!({})), Err(ProtocolError::NotAllowed(_))), "{n}");
+        }
+    }
+
+    #[test]
     fn set_param_is_an_edit_of_one_step() {
         assert!(matches!(parse_call("set_param", &json!({"slot": 1, "param": "Mix"})), Err(ProtocolError::Bad(_))));
         let c = parse_call("set_param", &json!({"slot": 2, "param": "Mix", "value": 0.3})).unwrap();
