@@ -372,8 +372,41 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             let w = wire(*path, *position);
             let fam = family_of_device(preset.guess_device());
             let mut list = preset.controllers();
-            if list.iter().any(|c| c.kind == 0 && c.wire == w && c.index == *index && c.cab == *cab) {
-                return Err("that knob is already controlled".into());
+            let there = list.iter().position(|c| c.kind == 0 && c.wire == w && c.index == *index && c.cab == *cab);
+            if let Some(at) = there {
+                // Already on a MIDI CC: its number and ends are changed in place. Any other controller is never replaced.
+                let old = list[at].clone();
+                if old.controller != fam.midi_ctrl {
+                    return Err(
+                        "that knob is already on an expression pedal, a footswitch or snapshots: remove that first, or leave it".into()
+                    );
+                }
+                list[at].cc = *cc;
+                list[at].min = min.clone();
+                list[at].max = max.clone();
+                preset.set_controllers(&list);
+                if ctx.live {
+                    let block = w;
+                    let (cab, index) = (*cab, *index as i64);
+                    if old.min != *min {
+                        cmds.push(Cmd::ControllerBound { max: false, block, cab, index, value: min.clone() });
+                    }
+                    if old.max != *max {
+                        cmds.push(Cmd::ControllerBound { max: true, block, cab, index, value: max.clone() });
+                    }
+                    if old.cc != *cc {
+                        cmds.push(Cmd::ControllerCc { block, cab, index, cc: *cc });
+                    }
+                }
+                return Ok(vec![Change::AssignCc {
+                    path: *path,
+                    position: *position,
+                    cab: *cab,
+                    index: *index,
+                    cc: old.cc,
+                    min: old.min,
+                    max: old.max,
+                }]);
             }
             let (used, most) = preset.assignment_room();
             if used >= most {
@@ -386,7 +419,7 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             list.insert(at, c);
             preset.set_controllers(&list);
             if ctx.live {
-                // The window's own sequence for a knob on a MIDI CC: assign it, then its two ends and its number.
+                // The window's own commands for a knob on a MIDI CC: assign it, then its two ends and its number.
                 cmds.push(Cmd::AssignController { block: w, cab: *cab, index: *index as i64, controller: fam.midi_ctrl, cc: 1 });
                 cmds.push(Cmd::ControllerBound { max: false, block: w, cab: *cab, index: *index as i64, value: min.clone() });
                 cmds.push(Cmd::ControllerBound { max: true, block: w, cab: *cab, index: *index as i64, value: max.clone() });
@@ -982,6 +1015,38 @@ impl Builder<'_, '_> {
                 self.push(
                     Change::UnassignExp { path: s.path, position: s.position, cab: *cab, index },
                     format!("{}: {} off its expression pedal", self.label(target), meta.name),
+                )?;
+            }
+            Op::AssignCc { slot, param, cab, cc, min, max } => {
+                let (s, m) = self.block(*slot)?;
+                let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
+                let (index, meta) = find_param(self.ctx.cat, target, param)?;
+                let (lo, hi) = (clean_value(&meta, min.unwrap_or(meta.min), param)?, clean_value(&meta, max.unwrap_or(meta.max), param)?);
+                let old = values_of(&self.sim, &s, *cab)
+                    .get(index)
+                    .cloned()
+                    .filter(|v| v.as_f64().is_some())
+                    .ok_or_else(|| format!("knob '{param}' can't be controlled"))?;
+                let now = old.as_f64().unwrap_or(0.0);
+                // The CC can sweep the knob to either end: a level-like end past its cap asks, as a raise would.
+                for end in [lo, hi] {
+                    if let Verdict::NeedsApproval(why) = judge(&meta, now, end) {
+                        self.plan.approvals.push(format!("{} on a MIDI CC: {why}", self.label(target)));
+                        break;
+                    }
+                }
+                let line = format!("{}: {} on MIDI CC {cc}, {} to {}", self.label(target), meta.name, shown(&meta, lo), shown(&meta, hi));
+                self.push(
+                    Change::AssignCc {
+                        path: s.path,
+                        position: s.position,
+                        cab: *cab,
+                        index,
+                        cc: i64::from(*cc),
+                        min: to_value(&old, lo),
+                        max: to_value(&old, hi),
+                    },
+                    line,
                 )?;
             }
             Op::UnassignCc { slot, param, cab } => {
@@ -2465,5 +2530,71 @@ mod tests {
         let pl = plan("", &[unassign_cc("Drive")], &[], &q, &ctx(&c, true)).unwrap();
         let (cmds, _) = apply(&pl, &mut q, &ctx(&c, true)).unwrap();
         assert!(matches!(cmds.as_slice(), [Cmd::UnassignController { block: 0, index: 0, .. }]), "{}", cmds.len());
+    }
+
+    fn assign_cc(cc: u8, min: Option<f64>, max: Option<f64>) -> Op {
+        Op::AssignCc { slot: 0, param: "Drive".into(), cab: false, cc, min, max }
+    }
+
+    #[test]
+    fn a_knob_goes_on_a_midi_cc_its_number_and_range_change_and_undo_puts_back_exactly_what_was_there() {
+        let c = cat();
+        let mut p = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        let pl = plan("", &[assign_cc(11, Some(0.2), Some(0.7))], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(pl.lines.iter().any(|l| l.contains("MIDI CC 11")), "{:?}", pl.lines);
+        let (_, undo) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let list = p.controllers();
+        assert_eq!((list.len(), list[0].cc, list[0].index), (1, 11, 0));
+        // The same knob again: its number and range change in place, still one assignment.
+        let pl = plan("", &[assign_cc(12, Some(0.3), Some(0.6))], &[], &p, &ctx(&c, false)).unwrap();
+        let (_, undo2) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let now = p.controllers();
+        assert_eq!((now.len(), now[0].cc), (1, 12));
+        assert_eq!(now[0].min.as_f64().map(|x| (x * 100.0).round()), Some(30.0));
+        for ch in &undo2 {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        let back = p.controllers();
+        assert_eq!((back.len(), back[0].cc), (1, 11));
+        assert_eq!(
+            (back[0].min.as_f64().map(|x| (x * 100.0).round()), back[0].max.as_f64().map(|x| (x * 100.0).round())),
+            (Some(20.0), Some(70.0))
+        );
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        assert!(p.controllers().is_empty());
+    }
+
+    #[test]
+    fn a_knob_on_another_controller_is_refused_not_replaced_and_live_uses_the_windows_commands() {
+        let c = cat();
+        let mut p = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        let pl = plan("", &[assign(0, 1, None, None)], &[], &p, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let r =
+            plan("", &[assign_cc(11, None, None)], &[], &p, &ctx(&c, false)).and_then(|pl| apply(&pl, &mut p, &ctx(&c, false)).map(|_| ()));
+        assert!(r.unwrap_err().contains("expression pedal"), "the reason names the other controller");
+        assert_eq!(p.controllers()[0].controller, 1, "the expression assignment is untouched");
+        let mut q = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        let pl = plan("", &[assign_cc(11, Some(0.2), Some(0.7))], &[], &q, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&pl, &mut q, &ctx(&c, true)).unwrap();
+        assert!(
+            matches!(
+                cmds.as_slice(),
+                [
+                    Cmd::AssignController { block: 0, index: 0, cc: 1, .. },
+                    Cmd::ControllerBound { max: false, .. },
+                    Cmd::ControllerBound { max: true, .. },
+                    Cmd::ControllerCc { cc: 11, .. }
+                ]
+            ),
+            "{}",
+            cmds.len()
+        );
+        // Changing only the number sends only the number.
+        let pl = plan("", &[assign_cc(12, Some(0.2), Some(0.7))], &[], &q, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&pl, &mut q, &ctx(&c, true)).unwrap();
+        assert!(matches!(cmds.as_slice(), [Cmd::ControllerCc { cc: 12, .. }]), "{}", cmds.len());
     }
 }

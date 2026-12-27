@@ -72,7 +72,7 @@ fn is_snapshot_op(op: &Op) -> bool {
 }
 
 fn is_midi_cc_op(op: &Op) -> bool {
-    matches!(op, Op::OnOffCc { .. } | Op::UnassignCc { .. })
+    matches!(op, Op::OnOffCc { .. } | Op::AssignCc { .. } | Op::UnassignCc { .. })
 }
 
 fn is_controller_op(op: &Op) -> bool {
@@ -2897,6 +2897,7 @@ mod tests {
 
     #[test]
     fn taking_a_knob_off_a_midi_cc_follows_the_midi_setting() {
+        assert!(is_midi_cc_op(&Op::AssignCc { slot: 0, param: "Drive".into(), cab: false, cc: 11, min: None, max: None }));
         assert!(is_midi_cc_op(&Op::UnassignCc { slot: 0, param: "Drive".into(), cab: false }));
         assert!(!is_controller_op(&Op::UnassignCc { slot: 0, param: "Drive".into(), cab: false }));
     }
