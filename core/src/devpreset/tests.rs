@@ -1474,3 +1474,93 @@ fn real_presets_with_a_table_the_pedal_cannot_recall_are_listed() {
         println!("  written differently: {m}");
     }
 }
+
+mod trails_tests {
+    use super::*;
+    use crate::catalog::test_support::mini_hx_edit_dir;
+    use crate::catalog::Catalog;
+
+    const STOMP: i64 = 2162944;
+
+    fn cat() -> Catalog {
+        Catalog::load(&mini_hx_edit_dir()).unwrap()
+    }
+
+    /// A pedal path of four columns (twelve places) with a delay in the first and an amp with its cab in the second.
+    fn preset(cat: &Catalog) -> DevicePreset {
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let cab = cat.number_of_symbol("TS_TestCab").unwrap();
+        let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+        let mut slots: Vec<Value> = (0..12).map(|_| block_slot(cat, amp, None, true, true)).collect();
+        let mut p = DevicePreset::path_for_tests(slots.clone());
+        for i in 0..12 {
+            p.clear_slot(0, i);
+        }
+        slots.clear();
+        p.place_model(cat, 0, 1, delay, None);
+        p.place_model(cat, 0, 2, amp, Some(cab));
+        p
+    }
+
+    /// The pedal stores the value after the listed knobs (a delay's Trails, a cab's Mic) once it has been set: one more value,
+    /// counted in field 2 and not in field 3.
+    #[test]
+    fn a_value_after_the_listed_knobs_is_added_when_it_is_set() {
+        let c = cat();
+        let mut p = preset(&c);
+        assert_eq!(p.slot_at(1).unwrap().values.len(), 2);
+        p.set_value(0, 1, 2, Value::Bool(true));
+        p.set_paired_value(0, 2, 1, Value::int(7));
+        let back = DevicePreset::parse(&p.encode_checked().unwrap()).unwrap();
+        let delay = back.slot_at(1).unwrap();
+        assert_eq!(delay.values.len(), 3, "Trails added");
+        assert_eq!(delay.values[2], Value::Bool(true));
+        assert_eq!(back.paired_values(0, 2).get(1).and_then(Value::as_i64), Some(7), "Mic added");
+        let container =
+            back.tone.at(&[0, key::SLOTS]).and_then(Value::as_array).unwrap()[1].get(key::BODY).and_then(|b| b.get(key::VALUES)).unwrap();
+        assert_eq!((container.get(2).and_then(Value::as_i64), container.get(3).and_then(Value::as_i64)), (Some(3), Some(2)));
+        // Changing it again replaces it, and a place further on is never made up.
+        p.set_value(0, 1, 2, Value::Bool(false));
+        p.set_value(0, 1, 5, Value::F32(1.0));
+        assert_eq!(p.slot_at(1).unwrap().values, vec![Value::F32(0.5), Value::F32(0.3), Value::Bool(false)]);
+    }
+
+    /// A pedal preset with Trails on and a cab with a Mic keeps both in a .hlx, and the .hlx puts them back.
+    #[test]
+    fn trails_and_a_mic_go_through_hlx_and_back() {
+        let c = cat();
+        let mut p = preset(&c);
+        p.set_value(0, 1, 2, Value::Bool(true));
+        p.set_paired_value(0, 2, 1, Value::int(7));
+        let (json, notes) = p.to_hlx(&c, STOMP, "t").unwrap();
+        let text = json.to_string();
+        assert!(text.contains("\"@trails\":true"), "{text} {notes:?}");
+        assert!(text.contains("\"@mic\":7"), "{text}");
+        let template = preset(&c);
+        let (back, _) = DevicePreset::from_hlx(&template, &json, &c).unwrap();
+        let delay = back.slots().into_iter().find(|s| s.model == c.number_of_symbol("TS_TestDelayStereo")).unwrap();
+        assert_eq!(delay.values.get(2), Some(&Value::Bool(true)), "Trails survives");
+        let amp = back.slots().into_iter().find(|s| s.model == c.number_of_symbol("TS_TestAmp")).unwrap();
+        assert_eq!(back.paired_values(amp.path, amp.position).get(1).and_then(Value::as_i64), Some(7), "Mic survives");
+    }
+
+    /// A .hlx that says nothing about Trails leaves the pedal's value out, as the pedal does until it is set.
+    #[test]
+    fn a_hlx_without_trails_adds_nothing() {
+        let c = cat();
+        let p = preset(&c);
+        let (mut json, _) = p.to_hlx(&c, STOMP, "t").unwrap();
+        for dsp in ["dsp0"] {
+            if let Some(blocks) = json.pointer_mut(&format!("/data/tone/{dsp}")).and_then(|v| v.as_object_mut()) {
+                for (_, b) in blocks.iter_mut() {
+                    if let Some(o) = b.as_object_mut() {
+                        o.remove("@trails");
+                    }
+                }
+            }
+        }
+        let (back, _) = DevicePreset::from_hlx(&preset(&c), &json, &c).unwrap();
+        let delay = back.slots().into_iter().find(|s| s.model == c.number_of_symbol("TS_TestDelayStereo")).unwrap();
+        assert_eq!(delay.values.len(), 2);
+    }
+}

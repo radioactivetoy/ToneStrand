@@ -1232,3 +1232,21 @@ fn a_save_stops_when_the_table_cannot_be_put_in_order() {
     assert!(!ops_of(&shared).contains(&op::SAVE_PRESET));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Trails switch of a delay the pedal holds without it: the pedal stores it only once it has been set, so the document is
+/// written back to the edit buffer with the value added (and no slot is written).
+#[test]
+fn the_live_trails_switch_adds_the_value_the_pedal_does_not_have_yet() {
+    use crate::device::Cmd;
+    use crate::devpreset::block_slot;
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+    let doc = crate::devpreset::DevicePreset::path_for_tests(vec![block_slot(&cat, delay, None, true, true)]);
+    assert_eq!(doc.slot_at(0).unwrap().values.len(), 2, "the pedal has no Trails value yet");
+    let (mut s, shared, pedal) = holding(doc, |_| false);
+    run_one(&mut s, Cmd::SetHidden { block: 0, cab: false, index: 2, value: Value::Bool(true) });
+    let held = pedal.lock().unwrap().clone();
+    assert_eq!(held.slot_at(0).unwrap().values.get(2), Some(&Value::Bool(true)), "Trails is on");
+    let reqs = shared.lock().unwrap().requests.clone();
+    assert!(!reqs.iter().any(|(o, _)| [op::WRITE_SLOT_NAMED, op::SAVE_PRESET].contains(o)), "nothing is saved");
+}

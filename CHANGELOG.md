@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A delay's or reverb's Trails (and a cab's Mic) are kept when a preset is converted, and the Trails switch works.** The pedal stores these as one value after the knobs HX Edit lists, and only once it has been set. Converting a pedal preset to `.hlx` left them out, converting a `.hlx` to the pedal never set them (Trails came back Off on every delay and reverb), and the live Trails switch changed nothing when the pedal's copy did not have the value yet. All three are fixed; the test that compares real presets through `.hlx` now also checks how many values each block has. A `.hlx` file that ToneStrand made from a pedal preset before this has no Trails or Mic in it and can't get them back; backups and pedal presets are not affected. Found and fixed by Brock Henry in a fork (https://github.com/entropical/ToneStrand), whose change this takes.
+
 ## 1.3.0 - 2026-12-27
 
 The assistant gets an access level per ability and more it can do. The Box can be updated over Wi-Fi, and the editor and library are tidier. Presets with snapshot values the pedal cannot recall right are found and can be put in order.

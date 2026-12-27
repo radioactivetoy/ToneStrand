@@ -149,8 +149,16 @@ impl DevicePreset {
                 for (i, (id, vt, def)) in cat.default_values(model).into_iter().enumerate() {
                     out.set_value(pk, slot, i, knob_value(obj.get(&id), vt, def));
                 }
+                // The value after the listed knobs (a delay's or reverb's Trails), when the file has it.
+                if let Some((i, id, vt, def)) = cat.hidden_value(model).filter(|h| obj.contains_key(&h.1)) {
+                    out.set_value(pk, slot, i, knob_value(obj.get(&id), vt, def));
+                }
                 if let (Some(c), Some(cobj)) = (cab, cab_obj.as_ref()) {
                     for (i, (id, vt, def)) in cat.default_values(c).into_iter().enumerate() {
+                        out.set_paired_value(pk, slot, i, knob_value(cobj.get(&id), vt, def));
+                    }
+                    // A single cab's Mic.
+                    if let Some((i, id, vt, def)) = cat.hidden_value(c).filter(|h| cobj.get(&h.1).is_some()) {
                         out.set_paired_value(pk, slot, i, knob_value(cobj.get(&id), vt, def));
                     }
                 }
