@@ -164,6 +164,7 @@ fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) 
         | Cmd::RestoreBlock { .. }
         | Cmd::Audition { .. }
         | Cmd::SetSetting { .. }
+        | Cmd::RepairTable
         | Cmd::CopySnapshot { .. }) => live_ops(s, send, c),
         c @ (Cmd::SetCommandValues { .. }
         | Cmd::SetMomentary { .. }

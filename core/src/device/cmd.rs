@@ -130,6 +130,9 @@ pub enum Cmd {
         momentary: bool,
     },
     /// Make a snapshot of the loaded preset the same as another (the pedal's own copy and paste).
+    /// Lay out the loaded preset's controller table and the snapshots' values again when the pedal cannot recall them right (the preset
+    /// is only changed on the pedal, not saved).
+    RepairTable,
     CopySnapshot {
         from: i64,
         to: i64,
@@ -401,6 +404,7 @@ impl Cmd {
                 | Cmd::RestoreBlock { .. }
                 | Cmd::Audition { .. }
                 | Cmd::CopySnapshot { .. }
+                | Cmd::RepairTable
                 | Cmd::AssignController { .. }
                 | Cmd::AssignExpression { .. }
                 | Cmd::UnassignController { .. }
