@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The assistant sees what each controller moves.** `get_loaded_preset` (and `read_saved_preset`) now lists the preset's expression pedals, footswitch knobs and MIDI CCs: the source, the effect and knob, and the range they sweep as shown and as stored, instead of only how many assignments are used. After an `assign_exp`, reading the preset back now shows the range the pedal actually holds. Read only. The idea is taken from the same change by Brock Henry in https://github.com/entropical/ToneStrand (commit 4049e2a) that lists controllers in its preset summaries; the code is ours.
+
 ## 1.3.0 - 2026-12-27
 
 The assistant gets an access level per ability and more it can do. The Box can be updated over Wi-Fi, and the editor and library are tidier. Presets with snapshot values the pedal cannot recall right are found and can be put in order.

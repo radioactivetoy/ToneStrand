@@ -1270,6 +1270,53 @@ pub fn routing(preset: &DevicePreset, cat: &Catalog, path: i64) -> Option<(Strin
 // ---------------------------------------------------------------------------------------------------------------------
 // Reading.
 
+/// What each expression pedal, footswitch and MIDI controller moves, as the pedal holds it: the source, the knob (or "on and
+/// off" for a block) and the range with the end values as shown and as stored (so a range that is not what was asked is
+/// visible). Snapshot control is not listed here: each knob already says `per_snapshot` or `shared`.
+fn controllers_json(preset: &DevicePreset, cat: &Catalog, fam: crate::snapshots::Family, slots: &[SlotView]) -> Vec<Json> {
+    use crate::snapshots::Source;
+    preset
+        .controllers()
+        .into_iter()
+        .filter(|c| c.controller != fam.snapshots_ctrl)
+        .map(|c| {
+            let source = match Source::from_code(c.controller, fam) {
+                Some(Source::Midi) => format!("MIDI CC {}", c.cc),
+                Some(s) => s.label(),
+                None => format!("controller {}", c.controller),
+            };
+            let mut e = json!({ "source": source });
+            let Some(o) = e.as_object_mut() else { return e };
+            let slot = slots.iter().find(|s| s.wire_block() == c.wire);
+            match (c.kind, slot) {
+                (0, Some(s)) => {
+                    let model = if c.cab { s.paired } else { s.model };
+                    let meta = model.and_then(|m| param_meta(cat, m, c.index));
+                    let effect = model.map(|m| cat.model_name(m)).unwrap_or_default();
+                    o.insert("slot".into(), json!(s.global));
+                    o.insert("effect".into(), json!(if c.cab { format!("{effect} (cab)") } else { effect }));
+                    o.insert("knob".into(), json!(meta.as_ref().map_or_else(|| format!("Setting {}", c.index + 1), |p| p.name.clone())));
+                    for (name, v) in [("from", &c.min), ("to", &c.max)] {
+                        if let Some(x) = v.as_f64() {
+                            o.insert(name.into(), json!(meta.as_ref().map_or_else(|| format!("{x}"), |p| shown(p, x))));
+                            o.insert(format!("{name}_value"), json!(x));
+                        }
+                    }
+                }
+                (2, Some(s)) => {
+                    o.insert("slot".into(), json!(s.global));
+                    o.insert("effect".into(), json!(s.model.map(|m| cat.model_name(m)).unwrap_or_default()));
+                    o.insert("moves".into(), json!("the block's on and off"));
+                }
+                _ => {
+                    o.insert("moves".into(), json!("a setting of the preset itself"));
+                }
+            }
+            e
+        })
+        .collect()
+}
+
 /// The preset as the LLM sees it: names, knob values and ranges, never paths or notes.
 pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> Json {
     let cat = ctx.cat;
@@ -1377,7 +1424,8 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
     let used = preset.slots().iter().filter(|s| s.kind == Kind::Block && s.model.is_some()).count();
     json!({
         "preset_name": name, "unit": unit_name, "editing_the_pedal_live": live,
-        "slots": slots, "signal_flow_per_path": paths, "inputs": inputs, "inputs_note": "Each path's Input block. Change the source or the noise gate with set_input (or an edit_preset 'input' step). You do not need to change it for a test signal: listen_to_pedal how=test_signal switches the Input block itself on the HX Stomp and puts it back.", "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1, "controller_assignments": {"used": assign_used, "max": room_max, "note": "snapshot control, footswitch and expression assignments all count; a knob needs one to get its own value per snapshot"}, "tempo_bpm": preset.tempo(),
+        "slots": slots, "signal_flow_per_path": paths, "inputs": inputs, "inputs_note": "Each path's Input block. Change the source or the noise gate with set_input (or an edit_preset 'input' step). You do not need to change it for a test signal: listen_to_pedal how=test_signal switches the Input block itself on the HX Stomp and puts it back.", "snapshots": snaps, "current_snapshot": preset.current_snapshot() + 1, "controller_assignments": {"used": assign_used, "max": room_max, "note": "snapshot control, footswitch and expression assignments all count; a knob needs one to get its own value per snapshot"},
+        "controllers": controllers_json(preset, cat, fam, &preset.slots()), "controllers_note": "Each expression pedal, footswitch or MIDI CC and what it moves, with the range it sweeps (from = heel or off, to = toe or on, shown and as stored). Knobs on snapshots are not listed: their own entry says per_snapshot.", "tempo_bpm": preset.tempo(),
         "unit_limits": super::knowledge::unit_json(ctx.unit),
         "effects_used": used, "effects_max": fam.max_blocks, "footswitches": fam.fs_count,
         "dsp_percent_per_path_estimate": dsp.iter().map(|c| (c / DSP_BUDGET * 1000.0).round() / 10.0).collect::<Vec<f64>>(),
@@ -2240,5 +2288,50 @@ mod tests {
         // On the pedal it is still refused: the window refuses it too.
         let swap = Op::Move { slot: 0, to: 1, shift: false, reinsert: false };
         assert!(plan("", &[swap], &[], &p, &ctx(&c, true)).is_err());
+    }
+
+    fn ctl(code: i64, wire: i64, index: usize, cc: i64, min: f32, max: f32) -> crate::devpreset::Ctl {
+        let mut x = crate::devpreset::Ctl::knob(code, wire, index);
+        (x.min, x.max, x.cc, x.snaps) = (Value::F32(min), Value::F32(max), cc, vec![None; 2]);
+        x
+    }
+
+    #[test]
+    fn the_preset_the_llm_reads_says_what_each_expression_pedal_footswitch_and_midi_cc_moves() {
+        let c = cat();
+        let mut p = preset(&c, 2).with_snapshots_for_tests(2);
+        let none = preset_json(&p, &ctx(&c, false), "Mine", false);
+        assert_eq!(none["controllers"], json!([]), "nothing is assigned yet");
+        // An expression pedal with a range, through the same plan the assistant uses.
+        let pl = plan("", &[assign(0, 1, Some(0.1), Some(0.8))], &[], &p, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let pl = plan("", &[add("Test Amp", &[])], &[], &p, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        // The controller numbers of the unit the context names (the toy document has no way to say which unit it is).
+        let hx_stomp = Ctx { cat: &c, unit: 2162694, live: false, measured: None };
+        let fam = family_of_device(hx_stomp.unit);
+        // A footswitch on the first amp's Output, a MIDI CC on the second amp's, and a knob on snapshots, which is not listed
+        // here (its own entry says per_snapshot).
+        let mut list = p.controllers();
+        list.push(ctl(fam.snapshots_ctrl, 0, 1, 4, 0.0, 1.0));
+        list.push(ctl(fam.fs_first + 2, 0, 2, 4, -5.0, 5.0));
+        list.push(ctl(fam.midi_ctrl, 1, 2, 11, -10.0, 10.0));
+        list.sort_by_key(|x| (x.controller, x.wire, x.index));
+        p.set_controllers(&list);
+        let j = preset_json(&p, &hx_stomp, "Mine", false);
+        let list = j["controllers"].as_array().unwrap();
+        let by = |source: &str| list.iter().find(|e| e["source"] == source).unwrap_or_else(|| panic!("{source} in {list:?}"));
+        let exp = by("EXP 1");
+        assert_eq!((exp["effect"].as_str(), exp["knob"].as_str(), exp["slot"].as_i64()), (Some("Test Amp"), Some("Drive"), Some(0)));
+        assert_eq!((exp["from"].as_str(), exp["to"].as_str()), (Some("10 %"), Some("80 %")), "{exp}");
+        assert!((exp["from_value"].as_f64().unwrap() - 0.1).abs() < 1e-6 && (exp["to_value"].as_f64().unwrap() - 0.8).abs() < 1e-6);
+        let fs = by("FS 3");
+        assert_eq!((fs["knob"].as_str(), fs["from"].as_str(), fs["to"].as_str()), (Some("Output"), Some("-5.0 dB"), Some("5.0 dB")));
+        let midi = by("MIDI CC 11");
+        assert_eq!(
+            (midi["knob"].as_str(), midi["from"].as_str(), midi["to"].as_str()),
+            (Some("Output"), Some("-10.0 dB"), Some("10.0 dB"))
+        );
+        assert_eq!(list.len(), 3, "the snapshot knob is not listed: {list:?}");
     }
 }
