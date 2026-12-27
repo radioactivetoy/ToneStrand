@@ -1,7 +1,26 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 - 2026-12-27
 
+The assistant gets an access level per ability and more it can do. The Box can be updated over Wi-Fi, and the editor and library are tidier. Presets with snapshot values the pedal cannot recall right are found and can be put in order.
+
+### Not confirmed on a pedal
+
+These are covered by tests (against a fake pedal) but were not seen on a real pedal:
+
+- The assistant's `.hlx` conversions with real HX Edit files, a snapshot's own settings on the loaded preset, and trying a draft on the pedal.
+- The Box features (Wi-Fi update, level meter, faster listening, Bluetooth MIDI switch) need a Box firmware that supports them.
+
+### Changed
+
+- **Assistant: one access level per ability.** Settings > Assistant lists each thing the assistant can do beyond reading, each with Off, Ask each time or Allowed. New abilities start Off. Raising a level past the loudness cap still always asks.
+- **Assistant: write presets to slots.** `save_to_slot` writes the loaded preset, a draft, or a saved library or backup preset to a slot. The slot is backed up first, the document is checked against the unit's layout, the write is read back, and the answer says what the pedal's list shows afterwards.
+- **Assistant: `.hlx` files.** It can list the `.hlx` files in the library, open one as a draft for the unit in use, and save a draft as a new `.hlx` file in the library's "Assistant presets" folder (it never overwrites).
+- **Assistant: expression pedals.** `assign_exp` and `unassign_exp` put a knob on an expression pedal with a low and a high end, on the loaded preset or in a draft.
+- **Assistant: one snapshot's own settings on the pedal.** On the loaded preset it can change a block's on/off and a knob's value for the snapshot that is switched on.
+- **Assistant: try a draft on the pedal.** `audition_preset` loads a draft into the pedal's edit buffer without writing to a slot.
+- **Assistant: move uses the editor's swap.** Moving an effect onto an occupied place now swaps the same way the editor window does.
+- **Assistant: restart notice.** If the AI app was started before an update, it is told to be closed and started again, because its tool list comes from the older program.
 - **Assistant: writing a saved preset to a slot by name.** A name that is also the name of the preset loaded on the pedal no longer picks the loaded preset (with its unsaved edits) instead of the saved copy; the loaded preset is written only when `from` is left out. Several saved presets can share a name (in different folders, or a library file and a backup): `list_saved_presets` now gives each a unique `from`, and a name that fits several different presets is no longer refused with nothing to go on: the call returns each choice (where it is, when it was saved, snapshots, effects) for the assistant to show the player, and `from` with that value picks exactly one. Copies that are the same preset need no choice. Two tabs with one title are told apart as `Title (tab N)`.
 - **A preset whose snapshot values the pedal cannot recall right is found, shown and put in order.** Some stored presets (found in copies of two presets) have a controller table whose records are numbered 0, 1, 2, 5, 6 while the snapshots keep entries for 0 to 6, with a count of 0 or a wrong number of records. The pedal then recalls some knobs on snapshots with the values of the first snapshot after a switch, and a count made true alone makes it refuse every switch. Gaps in the numbers, another order and the pedal's own empty marks are normal and are left alone. "Save on pedal" puts such a table in order on the pedal first (keeping every stored value, the active snapshot and the knobs as they are) and says so; if that can't be done nothing is saved. When such a preset is loaded by hand the log says so and a "Repair table" button next to "Save on pedal" does it at once without saving. Whatever ToneStrand sends to the pedal or saves to a file is laid out again when it is like that; any other preset is written exactly as it was.
 - **A preset the assistant builds starts on snapshot 1.** It used to keep the snapshot the open preset was on, so a new preset written to a slot could load on snapshot 3.
