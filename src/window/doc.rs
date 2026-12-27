@@ -61,6 +61,15 @@ pub(super) fn next_doc_id() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// What changing the unit converted, for "Undo" (see `App::set_unit`).
+pub(super) struct UnitUndo {
+    pub(super) unit: i64,
+    pub(super) docs: Vec<SavedDoc>,
+}
+
+/// A converted tab as it was: id, path, selection, unsaved mark, content.
+pub(super) type SavedDoc = (u64, Option<PathBuf>, Option<usize>, bool, DocKind);
+
 pub(super) struct Doc {
     pub(super) id: u64,
     pub(super) title: String,

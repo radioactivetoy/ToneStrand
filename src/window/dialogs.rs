@@ -7,6 +7,7 @@ impl App {
         // What converting presets to the unit did, or why it could not.
         if let Some((title, lines, refusal)) = self.unit_report.clone() {
             let mut close = false;
+            let mut undo = false;
             // The title is the first line of the card, not a bar across its top.
             egui::Window::new("unit-report")
                 .title_bar(false)
@@ -21,12 +22,23 @@ impl App {
                         ui.label(l);
                     }
                     ui.add_space(8.0);
-                    if theme::primary_button(ui, "OK").clicked() {
-                        close = true;
-                    }
+                    ui.horizontal(|ui| {
+                        if theme::primary_button(ui, "OK").clicked() {
+                            close = true;
+                        }
+                        if !refusal
+                            && self.unit_undo.is_some()
+                            && ui.button("Undo").on_hover_text("Put the unit and the converted presets back").clicked()
+                        {
+                            undo = true;
+                        }
+                    });
                 });
-            if close {
+            if undo {
+                self.undo_unit_change();
+            } else if close {
                 self.unit_report = None;
+                self.unit_undo = None;
             }
         }
         if let Some((sl, idx, mut name)) = self.rename.take() {

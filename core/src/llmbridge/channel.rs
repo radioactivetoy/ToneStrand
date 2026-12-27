@@ -8,20 +8,24 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::protocol::{parse_call, Call};
+use super::protocol::{self, parse_call, Call};
 
 /// How long a call waits for the person (or the app) before the LLM is told it timed out.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(150);
 /// On top of the click wait: how long a listening (countdown, recording, fetching over Wi-Fi, measuring) may take.
 const LISTEN_EXTRA: Duration = Duration::from_secs(200);
 const FILE: &str = "llm-bridge.json";
+/// Open connections at once. A call is one short connection, so a handful is plenty.
+const MAX_CONNECTIONS: usize = 16;
+/// How long a half-sent line may sit before the connection is dropped.
+const PARTIAL_LINE_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply {
@@ -79,12 +83,20 @@ impl Server {
         let (tx, rx) = channel::<Request>();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
+        let open = Arc::new(AtomicUsize::new(0));
         std::thread::spawn(move || {
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let (tx, key, flag) = (tx.clone(), key.clone(), flag.clone());
-                        std::thread::spawn(move || serve(stream, &key, tx, &flag));
+                        if open.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+                            continue; // dropped: closed at once
+                        }
+                        open.fetch_add(1, Ordering::Relaxed);
+                        let (tx, key, flag, open) = (tx.clone(), key.clone(), flag.clone(), open.clone());
+                        std::thread::spawn(move || {
+                            serve(stream, &key, tx, &flag);
+                            open.fetch_sub(1, Ordering::Relaxed);
+                        });
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(100)),
                 }
@@ -125,18 +137,29 @@ fn serve(stream: TcpStream, key: &str, tx: Sender<Request>, stop: &AtomicBool) {
     };
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
+    let mut started: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
-        line.clear();
-        // At most 1 MiB per line, so a stray program cannot make the app hold an endless line in memory.
-        match (&mut reader).take((1 << 20) + 1).read_line(&mut line) {
+        // At most 1 MiB per line, so a stray program cannot make the app hold an endless line in memory. A read that
+        // times out half way keeps what it got: `line` is cleared only after a whole line was answered.
+        let room = (1u64 << 20) + 1 - line.len().min(1 << 20) as u64;
+        match (&mut reader).take(room).read_line(&mut line) {
             Ok(0) => return,
-            Ok(n) if n > 1 << 20 => return,
+            Ok(_) if line.len() > 1 << 20 => return,
             Ok(_) if !line.ends_with('\n') => return,
             Ok(_) => {}
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                if line.is_empty() {
+                    started = None;
+                } else if started.get_or_insert_with(Instant::now).elapsed() > PARTIAL_LINE_WAIT {
+                    return;
+                }
+                continue;
+            }
             Err(_) => return,
         }
+        started = None;
         let reply = answer(&line, key, &tx);
+        line.clear();
         let msg = json!({"text": reply.text, "is_error": reply.is_error}).to_string();
         if writeln!(out, "{msg}").is_err() {
             return;
@@ -146,8 +169,20 @@ fn serve(stream: TcpStream, key: &str, tx: Sender<Request>, stop: &AtomicBool) {
 
 fn answer(line: &str, key: &str, tx: &Sender<Request>) -> Reply {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return Reply::err("not a request") };
+    // A client proves it has the right key file (and that this is not some other program on a stale port) before it
+    // sends the key: the answer can only be made by whoever knows the key.
+    if let Some(nonce) = v.get("hello").and_then(Value::as_str) {
+        return Reply::ok(proof(key, nonce));
+    }
     if !v.get("key").and_then(Value::as_str).is_some_and(|k| same(k, key)) {
         return Reply::err("not allowed: wrong key");
+    }
+    // A bridge from another build (the AI app was not restarted after an update) has another tool list: say so.
+    // A bridge too old to send its build gets no check.
+    if let Some(theirs) = v.get("build").and_then(Value::as_str) {
+        if theirs != protocol::build_id() {
+            return Reply::err(BUILD_MISMATCH);
+        }
     }
     let tool = v.get("tool").and_then(Value::as_str).unwrap_or("");
     let call = match parse_call(tool, v.get("args").unwrap_or(&Value::Null)) {
@@ -161,6 +196,15 @@ fn answer(line: &str, key: &str, tx: &Sender<Request>) -> Reply {
     rrx.recv_timeout(ANSWER_WAIT + LISTEN_EXTRA).unwrap_or_else(|_| Reply::err("timed out: nobody answered"))
 }
 
+/// What the app answers to a client's `hello`: a hash of the key and the client's nonce. Not a secret in itself and
+/// not a signature, only a check that the other end knows the key before the client hands the key over.
+fn proof(key: &str, nonce: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (key, nonce, "tonestrand").hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
 /// Make one call to the running app (what `tonestrand --mcp` does for each tool call).
 pub fn call(dir: &Path, tool: &str, args: &Value) -> Result<Reply, String> {
     let text = std::fs::read_to_string(dir.join(FILE)).map_err(|_| NOT_RUNNING.to_owned())?;
@@ -170,15 +214,32 @@ pub fn call(dir: &Path, tool: &str, args: &Value) -> Result<Reply, String> {
     let mut s = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(2))
         .map_err(|_| NOT_RUNNING.to_owned())?;
     s.set_read_timeout(Some(ANSWER_WAIT + LISTEN_EXTRA + Duration::from_secs(5))).map_err(|e| e.to_string())?;
-    writeln!(s, "{}", json!({"key": key, "tool": tool, "args": args})).map_err(|e| e.to_string())?;
+    let mut reader = BufReader::new(s.try_clone().map_err(|e| e.to_string())?);
+    // First check that whatever listens on this port is the app that wrote the file (the file can be left behind by a
+    // crash, and the port reused by another program), and only then send the key.
+    let mut nonce = [0u8; 8];
+    getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
+    let nonce: String = nonce.iter().map(|x| format!("{x:02x}")).collect();
+    writeln!(s, "{}", json!({"hello": nonce})).map_err(|e| e.to_string())?;
+    let mut hi = String::new();
+    reader.read_line(&mut hi).map_err(|_| NOT_RUNNING.to_owned())?;
+    let ok = serde_json::from_str::<Value>(&hi).ok().and_then(|v| v.get("text").and_then(Value::as_str).map(str::to_owned));
+    if ok.as_deref() != Some(proof(key, &nonce).as_str()) {
+        return Err(format!("{NOT_RUNNING} (If ToneStrand was just updated, close it and open it again.)"));
+    }
+    writeln!(s, "{}", json!({"key": key, "tool": tool, "args": args, "build": protocol::build_id()})).map_err(|e| e.to_string())?;
     let mut line = String::new();
-    BufReader::new(s).read_line(&mut line).map_err(|e| format!("no answer from ToneStrand: {e}"))?;
+    reader.read_line(&mut line).map_err(|e| format!("no answer from ToneStrand: {e}"))?;
     let v: Value = serde_json::from_str(&line).map_err(|_| "ToneStrand sent something unreadable".to_owned())?;
     Ok(Reply {
         text: v.get("text").and_then(Value::as_str).unwrap_or("").to_owned(),
         is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(true),
     })
 }
+
+/// What a call answers when the AI app's connection to ToneStrand is from another build than the window.
+pub const BUILD_MISMATCH: &str = "The AI app is still using an older or newer ToneStrand connection than the open ToneStrand window, \
+so it may not know all the tools. Close the AI app completely, open it again and start a new chat.";
 
 pub const NOT_RUNNING: &str =
     "ToneStrand is not running, or the assistant is turned off. Open ToneStrand and turn it on in Settings > Assistant.";
@@ -198,6 +259,32 @@ mod tests {
         while let Ok(r) = server.rx.recv_timeout(Duration::from_secs(3)) {
             let _ = r.reply.send(Reply::ok(r.call.tool()));
         }
+    }
+
+    #[test]
+    fn a_call_from_another_build_is_told_to_restart_and_never_reaches_the_app() {
+        let d = dir("build");
+        let server = Server::start(&d).unwrap();
+        let cfg: Value = serde_json::from_str(&std::fs::read_to_string(d.join(FILE)).unwrap()).unwrap();
+        let key = cfg["key"].as_str().unwrap().to_owned();
+        let (tx, rx) = channel();
+        let line = |build: Option<&str>| {
+            let mut v = json!({"key": key, "tool": "get_loaded_preset", "args": {}});
+            if let Some(b) = build {
+                v["build"] = json!(b);
+            }
+            v.to_string()
+        };
+        assert_eq!(answer(&line(Some("0000")), &key, &tx), Reply::err(BUILD_MISMATCH));
+        assert!(rx.try_recv().is_err());
+        // The same build, or a bridge too old to send one, gets through.
+        let t = std::thread::spawn(move || {
+            let r = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            r.reply.send(Reply::ok("fine")).unwrap();
+        });
+        assert_eq!(answer(&line(Some(&protocol::build_id())), &key, &tx), Reply::ok("fine"));
+        t.join().unwrap();
+        drop(server);
     }
 
     #[test]
@@ -252,5 +339,61 @@ mod tests {
         let s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
         assert!(s.peer_addr().unwrap().ip().is_loopback());
         assert_eq!(v["key"].as_str().unwrap().len(), 48);
+    }
+
+    #[test]
+    fn a_half_sent_line_survives_a_pause() {
+        let d = dir("partial");
+        let server = Server::start(&d).unwrap();
+        let key =
+            serde_json::from_str::<Value>(&std::fs::read_to_string(d.join(FILE)).unwrap()).unwrap()["key"].as_str().unwrap().to_owned();
+        let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port)).unwrap();
+        let req = json!({"key": key, "tool": "get_loaded_preset", "args": {}}).to_string();
+        let (a, b) = req.split_at(10);
+        s.write_all(a.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(2600)); // longer than the 2 s read timeout
+        writeln!(s, "{b}").unwrap();
+        let r = server.rx.recv_timeout(Duration::from_secs(3)).expect("the whole line is one request");
+        assert_eq!(r.call.tool(), "get_loaded_preset");
+        r.reply.send(Reply::ok("fine")).unwrap();
+        let mut line = String::new();
+        BufReader::new(s).read_line(&mut line).unwrap();
+        assert!(line.contains("fine"), "{line}");
+    }
+
+    #[test]
+    fn connections_are_capped() {
+        let d = dir("cap");
+        let server = Server::start(&d).unwrap();
+        let held: Vec<TcpStream> = (0..MAX_CONNECTIONS).map(|_| TcpStream::connect((Ipv4Addr::LOCALHOST, server.port)).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(500));
+        let mut extra = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port)).unwrap();
+        extra.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut buf = [0u8; 8];
+        assert_eq!(extra.read(&mut buf).unwrap_or(0), 0, "the extra connection is closed without an answer");
+        drop(held);
+    }
+
+    #[test]
+    fn a_stale_key_file_with_another_program_on_the_port_gets_no_key() {
+        let d = dir("stale");
+        std::fs::create_dir_all(&d).unwrap();
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        std::fs::write(d.join(FILE), json!({"port": l.local_addr().unwrap().port(), "key": "secret"}).to_string()).unwrap();
+        let t = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut first = String::new();
+            r.read_line(&mut first).unwrap();
+            let mut s = s;
+            writeln!(s, "{}", json!({"text": "wrong", "is_error": false})).unwrap();
+            let mut second = String::new();
+            let _ = r.read_line(&mut second);
+            (first, second)
+        });
+        assert!(call(&d, "get_rig", &json!({})).is_err());
+        let (first, second) = t.join().unwrap();
+        assert!(first.contains("hello") && !first.contains("secret"));
+        assert!(second.is_empty(), "the key was never sent: {second}");
     }
 }

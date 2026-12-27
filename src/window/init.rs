@@ -230,6 +230,7 @@ impl App {
             last_error: None,
             unit: 2162694,
             unit_report: None,
+            unit_undo: None,
             irs: None,
             ir_sel: Default::default(),
             ir_kinds: Default::default(),

@@ -89,7 +89,7 @@ the whole program).
 Before a test sweep the window reads the pedal's loaded preset (`Cmd::ReadInput`) and finds the first path's Input block
 (`ears::input`). What happens next is decided in `ears::switch` (all steps and failures are tested there):
 
-- **HX Stomp** (the only unit the command was checked on, 2026-12-24: Nestor changed the Input source from ToneStrand's live
+- **HX Stomp** (the only unit the command was checked on, 2026-12-24: the Input source was changed from ToneStrand's live
   preset and the pedal followed): the current source is noted, the Input block is set to USB 5/6 (op 42, key 51, edit buffer
   only, never saved), read back, the sweep runs, and the original source is set again and read back. The put-back happens after
   a failure, a timeout (90 s), a dead helper, or the assistant being switched off. If the pedal does not take the switch, the

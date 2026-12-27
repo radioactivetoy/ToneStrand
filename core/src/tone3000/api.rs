@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(t.user.url, "https://www.tone3000.com/amalgamaudio");
     }
 
-    /// Real search answers carry `null` for lists and numbers (Nestor's "soldano" search failed on one).
+    /// Real search answers carry `null` for lists and numbers (a "soldano" search failed on one).
     #[test]
     fn null_means_empty() {
         let f = Fake::default();

@@ -81,6 +81,24 @@ pub fn stamp(now: std::time::SystemTime) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}{:02}", rem / 3600, rem % 3600 / 60)
 }
 
+/// `text` with the home folder written as `~`, so a report does not carry the account's user name in file paths.
+pub fn hide_home(text: &str) -> String {
+    match dirs::home_dir().and_then(|h| h.to_str().map(str::to_owned)) {
+        Some(h) if h.len() > 3 => hide_prefix(text, &h),
+        _ => text.to_owned(),
+    }
+}
+
+fn hide_prefix(text: &str, home: &str) -> String {
+    // Windows paths may be written with either slash; match both spellings, any letter case.
+    let mut out = text.replace(home, "~");
+    let flipped = if home.contains('\\') { home.replace('\\', "/") } else { home.replace('/', "\\") };
+    if flipped != home {
+        out = out.replace(&flipped, "~");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,5 +119,12 @@ mod tests {
         assert_eq!(stamp(UNIX_EPOCH), "1970-01-01 0000");
         assert_eq!(stamp(UNIX_EPOCH + Duration::from_secs(1_794_955_402)), "2026-11-17 2243");
         assert_eq!(stamp(UNIX_EPOCH + Duration::from_secs(951_782_400 + 3 * 3600 + 7 * 60)), "2000-02-29 0307");
+    }
+
+    #[test]
+    fn home_folder_is_hidden() {
+        let t = "Saved C:\\Users\\ana\\Downloads\\x and C:/Users/ana/y, /home/ana/z";
+        assert_eq!(hide_prefix(t, "C:\\Users\\ana"), "Saved ~\\Downloads\\x and ~/y, /home/ana/z");
+        assert_eq!(hide_prefix("/home/ana/z", "/home/ana"), "~/z");
     }
 }

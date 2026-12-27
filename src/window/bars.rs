@@ -464,7 +464,7 @@ impl App {
                                 if ui
                                     .small_button("Problem report")
                                     .on_hover_text(
-                                        "Save a folder with the log, the version, the unit and what is checked on it (in Downloads)",
+                                        "Save a folder with the log, the version, the unit and what is checked on it (in Downloads). The home folder is written as ~; Box addresses stay, so look it over before sending",
                                     )
                                     .clicked()
                                 {
@@ -556,7 +556,7 @@ impl App {
                 }
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("If something differs on your unit, save a problem report (Activity menu, bottom right) and send it with what you did.")
+                    RichText::new("If something differs on your unit, save a problem report (Activity menu, bottom right) and send it with what you did. It lists Box addresses; the home folder in file paths is written as ~.")
                         .small()
                         .color(muted()),
                 );
@@ -590,7 +590,7 @@ impl App {
         );
         text.push_str("Activity log:\n");
         for (_, msg) in &self.log {
-            text.push_str(msg);
+            text.push_str(&crate::support::hide_home(msg));
             text.push('\n');
         }
         let result = (|| -> Result<Vec<String>, String> {
