@@ -79,6 +79,13 @@ fn is_controller_op(op: &Op) -> bool {
     matches!(op, Op::AssignExp { .. } | Op::UnassignExp { .. })
 }
 
+/// The answer to a live edit, held until the pedal has confirmed it (or said what it holds instead).
+pub(super) struct KnobCcWait {
+    reply: Sender<Reply>,
+    ok: Reply,
+    since: Instant,
+}
+
 /// An edit waiting for the person's click.
 struct Pending {
     summary: String,
@@ -143,6 +150,10 @@ pub(super) struct Llm {
     pub(super) preset: super::llm_preset::PresetState,
     pub(super) slot: super::llm_slot::SlotState,
     pub(super) slotops: super::llm_slotops::SlotOpsState,
+    /// A live edit with a knob's MIDI CC waits here for the pedal's read-back before the assistant is answered.
+    pub(super) knob_cc: Option<KnobCcWait>,
+    /// Set by `llm_apply` when it sent such a command: the caller then holds the answer back instead of sending it.
+    knob_cc_sent: bool,
     pub(super) hlx: super::llm_hlx::HlxState,
     pub(super) audition: super::llm_audition::AuditionState,
     snap_ask: Option<SnapAsk>,
@@ -292,6 +303,7 @@ impl App {
         self.llm_preset_poll(now);
         self.llm_slot_poll(now);
         self.llm_slotops_poll(now);
+        self.llm_knob_cc_poll(now);
         self.llm_hlx_poll(now);
         self.llm_audition_poll(now);
         self.llm_sweep_poll();
@@ -1000,7 +1012,8 @@ impl App {
             });
             return None;
         }
-        Some(self.llm_apply(summary, ops, sources, &plan.lines))
+        let r = self.llm_apply(summary, ops, sources, &plan.lines);
+        self.llm_answer_or_wait(r, reply)
     }
 
     /// Apply an edit that is allowed to go ahead: planned again on the preset as it is now, and only if it reads the same as what was shown.
@@ -1042,6 +1055,7 @@ impl App {
         self.track_history(i, before.clone(), None);
         let after = Arc::new(self.docs[i].kind.clone());
         let after_print = fingerprint(&after);
+        self.llm.knob_cc_sent = live && cmds.iter().any(|c| matches!(c, Cmd::AssignKnobCc { .. } | Cmd::AssignExpression { .. }));
         for c in cmds {
             self.send(c);
         }
@@ -1077,6 +1091,41 @@ impl App {
             after_print,
         });
         Reply::ok(result.to_string())
+    }
+
+    /// The answer to an applied edit: sent at once, except for a knob's MIDI CC, which waits for the pedal's read-back.
+    fn llm_answer_or_wait(&mut self, r: Reply, reply: &Sender<Reply>) -> Option<Reply> {
+        let sent = std::mem::take(&mut self.llm.knob_cc_sent);
+        if !sent || r.is_error {
+            return Some(r);
+        }
+        if let Some(old) = self.llm.knob_cc.take() {
+            let _ = old.reply.send(Reply::err("another MIDI CC change came before the pedal answered this one: read the preset again"));
+        }
+        self.llm.knob_cc = Some(KnobCcWait { reply: reply.clone(), ok: r, since: Instant::now() });
+        None
+    }
+
+    /// The pedal confirmed a knob's MIDI CC (read back and compared): now the assistant hears it.
+    pub(super) fn llm_knob_cc_done(&mut self) {
+        if let Some(w) = self.llm.knob_cc.take() {
+            let _ = w.reply.send(w.ok);
+        }
+    }
+
+    /// The pedal said it does not hold what was asked (or the command failed): the assistant is told what it says.
+    pub(super) fn llm_knob_cc_failed(&mut self, why: &str) {
+        if let Some(w) = self.llm.knob_cc.take() {
+            let _ = w.reply.send(Reply::err(format!(
+                "NOT confirmed: the pedal reported: {why} The change may be only partly on the pedal. ToneStrand now shows the pedal's own copy: call get_loaded_preset, say plainly to the player what the pedal holds, and do not repeat the edit blindly."
+            )));
+        }
+    }
+
+    pub(super) fn llm_knob_cc_poll(&mut self, now: Instant) {
+        if self.llm.knob_cc.as_ref().is_some_and(|w| now.duration_since(w.since) > Duration::from_secs(30)) {
+            self.llm_knob_cc_failed("it did not answer in 30 seconds.");
+        }
     }
 
     /// A copy of the preset in tab `src` as a new tab for the assistant to work in.
@@ -1262,7 +1311,9 @@ impl App {
             self.llm.live_ok = true;
         }
         let r = self.llm_apply(&p.summary, &p.ops, &p.sources, &p.plan.lines);
-        let _ = p.reply.send(r);
+        if let Some(r) = self.llm_answer_or_wait(r, &p.reply) {
+            let _ = p.reply.send(r);
+        }
     }
 
     /// Flip the newest edit between before and after (the assistant cannot hear; the person can).
@@ -3005,5 +3056,30 @@ mod tests {
         assert!(is_midi_cc_op(&Op::AssignCc { slot: 0, param: "Drive".into(), cab: false, cc: 11, min: None, max: None }));
         assert!(is_midi_cc_op(&Op::UnassignCc { slot: 0, param: "Drive".into(), cab: false }));
         assert!(!is_controller_op(&Op::UnassignCc { slot: 0, param: "Drive".into(), cab: false }));
+    }
+
+    #[test]
+    fn a_live_knob_cc_is_answered_only_when_the_pedal_confirms_or_says_what_it_holds() {
+        let mut a = app_with_assignment_table();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Confirmed: the assistant hears the answer when the pedal's read-back says so.
+        a.llm.knob_cc_sent = true;
+        assert!(a.llm_answer_or_wait(Reply::ok("applied"), &tx).is_none());
+        assert!(rx.try_recv().is_err(), "nothing is said before the pedal has answered");
+        a.on_event(Event::Done("Knob on MIDI CC, number and range checked on the pedal".into()));
+        assert_eq!(rx.try_recv().unwrap().text, "applied");
+        // Not kept: the assistant is told what the pedal holds, as an error.
+        a.llm.knob_cc_sent = true;
+        assert!(a.llm_answer_or_wait(Reply::ok("applied"), &tx).is_none());
+        a.on_event(Event::Error("The pedal did not keep the MIDI assignment as asked: it holds CC 1 from -15.0 to 15.0.".into()));
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("NOT confirmed") && r.text.contains("holds CC 1"), "{r:?}");
+        // No answer from the pedal at all: the assistant is not left waiting.
+        a.llm.knob_cc_sent = true;
+        assert!(a.llm_answer_or_wait(Reply::ok("applied"), &tx).is_none());
+        a.llm_knob_cc_poll(Instant::now() + Duration::from_secs(31));
+        assert!(rx.try_recv().unwrap().is_error);
+        // Any other edit is answered at once.
+        assert!(a.llm_answer_or_wait(Reply::ok("applied"), &tx).is_some());
     }
 }

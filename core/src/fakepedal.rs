@@ -1557,3 +1557,197 @@ fn a_second_failure_and_other_failures_are_not_tried_again() {
     assert!(e.contains("did not answer"));
     assert_eq!(*tries.lock().unwrap(), 1);
 }
+
+/// How the fake pedal treats a knob's new MIDI assignment.
+#[derive(Clone, Copy, PartialEq)]
+enum Assigns {
+    /// Every command takes effect at once.
+    Honest,
+    /// A new assignment is finalised at the first read of the preset: it goes back to CC 1 and -15 to +15 whatever was set
+    /// before that read (the pedal's creating the assignment is not done when its answer comes).
+    ResetsAtFirstRead,
+    /// The number and ends are acknowledged and never kept.
+    Ignores,
+}
+
+const DEFAULT_ENDS: (f32, f32) = (-15.0, 15.0);
+
+/// A pedal holding a loaded preset that also takes the controller commands (assign, ends, number) as `how` says.
+fn holding_controllers(doc: crate::devpreset::DevicePreset, how: Assigns) -> (Session, Arc<Mutex<crate::devpreset::DevicePreset>>) {
+    use crate::devpreset::Ctl;
+    let pedal = Arc::new(Mutex::new(doc));
+    let held = pedal.clone();
+    let fresh: Arc<Mutex<Option<(i64, usize, bool)>>> = Arc::new(Mutex::new(None));
+    let (s, _) = open(move |opcode, args| {
+        let (block, index, cab) = (
+            args.get(key::BLOCK).and_then(Value::as_i64).unwrap_or(0),
+            args.get(key::PARAM_INDEX).and_then(Value::as_i64).unwrap_or(0) as usize,
+            args.get(key::PATH).and_then(Value::as_i64).unwrap_or(0) != 0,
+        );
+        let edit = |f: &dyn Fn(&mut Ctl)| {
+            let mut d = held.lock().unwrap();
+            let mut list = d.controllers();
+            if let Some(c) = list.iter_mut().find(|c| c.kind == 0 && c.wire == block && c.index == index && c.cab == cab) {
+                f(c);
+            }
+            d.set_controllers(&list);
+        };
+        match opcode {
+            op::READ_PRESET => {
+                if let Some((b, i, c)) = fresh.lock().unwrap().take() {
+                    let (lo, hi) = DEFAULT_ENDS;
+                    let mut d = held.lock().unwrap();
+                    let mut list = d.controllers();
+                    if let Some(x) = list.iter_mut().find(|x| x.kind == 0 && x.wire == b && x.index == i && x.cab == c) {
+                        (x.cc, x.min, x.max) = (1, Value::F32(lo), Value::F32(hi));
+                    }
+                    d.set_controllers(&list);
+                }
+                Reply::Ok(Value::Bin(held.lock().unwrap().encode_checked().unwrap(), 0xc4))
+            }
+            op::ASSIGN_CONTROLLER => {
+                let controller = args.get(74).and_then(Value::as_i64).unwrap_or(0);
+                let mut d = held.lock().unwrap();
+                let mut list = d.controllers();
+                list.retain(|c| !(c.kind == 0 && c.wire == block && c.index == index && c.cab == cab));
+                if controller != 0 {
+                    let mut c = Ctl::knob(controller, block, index);
+                    c.cab = cab;
+                    (c.cc, c.min, c.max) =
+                        (args.get(71).and_then(Value::as_i64).unwrap_or(1), Value::F32(DEFAULT_ENDS.0), Value::F32(DEFAULT_ENDS.1));
+                    c.snaps = vec![None; d.snapshot_names().len()];
+                    let at =
+                        list.iter().position(|x| (x.controller, x.wire, x.index) > (c.controller, c.wire, c.index)).unwrap_or(list.len());
+                    list.insert(at, c);
+                    if how == Assigns::ResetsAtFirstRead {
+                        *fresh.lock().unwrap() = Some((block, index, cab));
+                    }
+                }
+                d.set_controllers(&list);
+                Reply::Ok(Value::Nil)
+            }
+            op::CONTROLLER_MIN | op::CONTROLLER_MAX if how != Assigns::Ignores => {
+                let v = args.get(key::VALUE).cloned().unwrap_or(Value::Nil);
+                edit(&|c| if opcode == op::CONTROLLER_MAX { c.max = v.clone() } else { c.min = v.clone() });
+                Reply::Ok(Value::Nil)
+            }
+            op::CONTROLLER_CC if how != Assigns::Ignores => {
+                let n = args.get(71).and_then(Value::as_i64).unwrap_or(1);
+                edit(&|c| c.cc = n);
+                Reply::Ok(Value::Nil)
+            }
+            _ => friendly(opcode, args),
+        }
+    });
+    (s, pedal)
+}
+
+fn midi_of(doc: &crate::devpreset::DevicePreset) -> i64 {
+    crate::snapshots::family_of_device(doc.guess_device()).midi_ctrl
+}
+
+/// What the pedal holds for knob 0 of block 0: (controller, CC, low end, high end).
+fn knob0(doc: &crate::devpreset::DevicePreset) -> Option<(i64, i64, f64, f64)> {
+    doc.controllers()
+        .into_iter()
+        .find(|c| c.kind == 0 && c.wire == 0 && c.index == 0)
+        .map(|c| (c.controller, c.cc, c.min.as_f64().unwrap_or(f64::NAN), c.max.as_f64().unwrap_or(f64::NAN)))
+}
+
+fn last_document(events: &[Event]) -> Option<crate::devpreset::DevicePreset> {
+    events.iter().rev().find_map(|e| match e {
+        Event::Document { blob: Some(b), .. } => crate::devpreset::DevicePreset::parse(b).ok(),
+        _ => None,
+    })
+}
+
+fn assign_knob_cc() -> crate::device::Cmd {
+    let doc = doc_for_block_cc();
+    crate::device::Cmd::AssignKnobCc {
+        block: 0,
+        cab: false,
+        index: 0,
+        controller: midi_of(&doc),
+        cc: 5,
+        min: Value::F32(-10.0),
+        max: Value::F32(10.0),
+    }
+}
+
+#[test]
+fn a_knob_on_a_midi_cc_is_checked_on_the_pedal_and_the_window_ends_up_with_the_pedals_own_copy() {
+    for how in [Assigns::Honest, Assigns::ResetsAtFirstRead] {
+        let doc = doc_for_block_cc();
+        let midi = midi_of(&doc);
+        let (mut s, pedal) = holding_controllers(doc, how);
+        let events = run_one(&mut s, assign_knob_cc());
+        assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.starts_with("Knob on MIDI CC"))), "{:?}", events.len());
+        assert_eq!(knob0(&pedal.lock().unwrap()), Some((midi, 5, -10.0, 10.0)));
+        assert_eq!(knob0(&last_document(&events).unwrap()), Some((midi, 5, -10.0, 10.0)), "the last copy the window gets is the pedal's");
+        // Changing the number and range of the same knob goes the same way.
+        let mut again = assign_knob_cc();
+        if let crate::device::Cmd::AssignKnobCc { cc, max, .. } = &mut again {
+            (*cc, *max) = (6, Value::F32(3.0));
+        }
+        let events = run_one(&mut s, again);
+        assert!(events.iter().any(|e| matches!(e, Event::Done(_))));
+        assert_eq!(knob0(&pedal.lock().unwrap()), Some((midi, 6, -10.0, 3.0)));
+    }
+}
+
+/// What the old way left behind: the four commands one after the other, each with the refresh the assign command does, so the
+/// last copy the window got was the one from before the number and ends were set.
+#[test]
+fn sending_the_assign_and_then_the_values_separately_leaves_the_window_with_a_stale_copy() {
+    use crate::device::Cmd;
+    let doc = doc_for_block_cc();
+    let midi = midi_of(&doc);
+    let (mut s, pedal) = holding_controllers(doc, Assigns::ResetsAtFirstRead);
+    let (tx, rx) = std::sync::mpsc::channel();
+    for c in [
+        Cmd::AssignController { block: 0, cab: false, index: 0, controller: midi, cc: 1 },
+        Cmd::ControllerBound { max: false, block: 0, cab: false, index: 0, value: Value::F32(-10.0) },
+        Cmd::ControllerBound { max: true, block: 0, cab: false, index: 0, value: Value::F32(10.0) },
+        Cmd::ControllerCc { block: 0, cab: false, index: 0, cc: 5 },
+        Cmd::Disconnect,
+    ] {
+        tx.send(c).unwrap();
+    }
+    let events = Mutex::new(Vec::new());
+    crate::device::run(&mut s, &rx, &|e| events.lock().unwrap().push(e));
+    let events = events.into_inner().unwrap();
+    assert_eq!(knob0(&pedal.lock().unwrap()), Some((midi, 5, -10.0, 10.0)), "the pedal itself did take the values");
+    assert_eq!(
+        knob0(&last_document(&events).unwrap()),
+        Some((midi, 1, f64::from(DEFAULT_ENDS.0), f64::from(DEFAULT_ENDS.1))),
+        "but the window was last given the copy from right after the assign"
+    );
+}
+
+#[test]
+fn a_pedal_that_does_not_keep_the_number_and_range_is_reported_with_what_it_holds() {
+    let doc = doc_for_block_cc();
+    let midi = midi_of(&doc);
+    let (mut s, pedal) = holding_controllers(doc, Assigns::Ignores);
+    let events = run_one(&mut s, assign_knob_cc());
+    let err = events.iter().find_map(|e| match e {
+        Event::Error(m) if m.contains("did not keep") => Some(m.clone()),
+        _ => None,
+    });
+    let err = err.expect("an error");
+    assert!(err.contains("holds CC 1 from -15") && err.contains("asked CC 5 from -10"), "{err}");
+    assert!(!events.iter().any(|e| matches!(e, Event::Done(m) if m.starts_with("Knob on MIDI CC"))));
+    assert_eq!(knob0(&last_document(&events).unwrap()), knob0(&pedal.lock().unwrap()), "the window shows what the pedal holds");
+    assert_eq!(knob0(&pedal.lock().unwrap()).map(|k| k.0), Some(midi));
+}
+
+#[test]
+fn a_knob_on_another_controller_is_left_alone_by_the_midi_command() {
+    let doc = doc_for_block_cc();
+    let (mut s, pedal) = holding_controllers(doc, Assigns::Honest);
+    run_one(&mut s, crate::device::Cmd::AssignController { block: 0, cab: false, index: 0, controller: 1, cc: 4 });
+    let events = run_one(&mut s, assign_knob_cc());
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("another controller"))));
+    assert_eq!(pedal.lock().unwrap().controllers().iter().filter(|c| c.wire == 0 && c.index == 0).count(), 1);
+    assert_eq!(knob0(&pedal.lock().unwrap()).map(|k| k.0), Some(1));
+}

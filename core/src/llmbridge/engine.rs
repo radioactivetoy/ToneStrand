@@ -386,17 +386,15 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
                 list[at].max = max.clone();
                 preset.set_controllers(&list);
                 if ctx.live {
-                    let block = w;
-                    let (cab, index) = (*cab, *index as i64);
-                    if old.min != *min {
-                        cmds.push(Cmd::ControllerBound { max: false, block, cab, index, value: min.clone() });
-                    }
-                    if old.max != *max {
-                        cmds.push(Cmd::ControllerBound { max: true, block, cab, index, value: max.clone() });
-                    }
-                    if old.cc != *cc {
-                        cmds.push(Cmd::ControllerCc { block, cab, index, cc: *cc });
-                    }
+                    cmds.push(Cmd::AssignKnobCc {
+                        block: w,
+                        cab: *cab,
+                        index: *index as i64,
+                        controller: fam.midi_ctrl,
+                        cc: *cc,
+                        min: min.clone(),
+                        max: max.clone(),
+                    });
                 }
                 return Ok(vec![Change::AssignCc {
                     path: *path,
@@ -419,13 +417,15 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             list.insert(at, c);
             preset.set_controllers(&list);
             if ctx.live {
-                // The window's own commands for a knob on a MIDI CC: assign it, then its two ends and its number.
-                cmds.push(Cmd::AssignController { block: w, cab: *cab, index: *index as i64, controller: fam.midi_ctrl, cc: 1 });
-                cmds.push(Cmd::ControllerBound { max: false, block: w, cab: *cab, index: *index as i64, value: min.clone() });
-                cmds.push(Cmd::ControllerBound { max: true, block: w, cab: *cab, index: *index as i64, value: max.clone() });
-                if *cc != 1 {
-                    cmds.push(Cmd::ControllerCc { block: w, cab: *cab, index: *index as i64, cc: *cc });
-                }
+                cmds.push(Cmd::AssignKnobCc {
+                    block: w,
+                    cab: *cab,
+                    index: *index as i64,
+                    controller: fam.midi_ctrl,
+                    cc: *cc,
+                    min: min.clone(),
+                    max: max.clone(),
+                });
             }
             Ok(vec![Change::UnassignCc { path: *path, position: *position, cab: *cab, index: *index }])
         }
@@ -2660,7 +2660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_knob_on_another_controller_is_refused_not_replaced_and_live_uses_the_windows_commands() {
+    fn a_knob_on_another_controller_is_refused_not_replaced_and_live_sends_one_checked_command() {
         let c = cat();
         let mut p = with_room(preset(&c, 2).with_snapshots_for_tests(2));
         let pl = plan("", &[assign(0, 1, None, None)], &[], &p, &ctx(&c, false)).unwrap();
@@ -2672,22 +2672,10 @@ mod tests {
         let mut q = with_room(preset(&c, 2).with_snapshots_for_tests(2));
         let pl = plan("", &[assign_cc(11, Some(0.2), Some(0.7))], &[], &q, &ctx(&c, true)).unwrap();
         let (cmds, _) = apply(&pl, &mut q, &ctx(&c, true)).unwrap();
-        assert!(
-            matches!(
-                cmds.as_slice(),
-                [
-                    Cmd::AssignController { block: 0, index: 0, cc: 1, .. },
-                    Cmd::ControllerBound { max: false, .. },
-                    Cmd::ControllerBound { max: true, .. },
-                    Cmd::ControllerCc { cc: 11, .. }
-                ]
-            ),
-            "{}",
-            cmds.len()
-        );
+        assert!(matches!(cmds.as_slice(), [Cmd::AssignKnobCc { block: 0, index: 0, cc: 11, .. }]), "{}", cmds.len());
         // Changing only the number sends only the number.
         let pl = plan("", &[assign_cc(12, Some(0.2), Some(0.7))], &[], &q, &ctx(&c, true)).unwrap();
         let (cmds, _) = apply(&pl, &mut q, &ctx(&c, true)).unwrap();
-        assert!(matches!(cmds.as_slice(), [Cmd::ControllerCc { cc: 12, .. }]), "{}", cmds.len());
+        assert!(matches!(cmds.as_slice(), [Cmd::AssignKnobCc { cc: 12, .. }]), "{}", cmds.len());
     }
 }
