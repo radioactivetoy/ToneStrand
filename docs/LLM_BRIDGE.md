@@ -215,3 +215,12 @@ Settings > Assistant > "Try its drafts on my pedal": **Off** (default), **Ask ea
 - Refused while the loaded preset has unsaved changes ToneStrand can see, and for a draft made for another unit. The card warns that knobs changed on the pedal itself cannot be seen.
 - The player's own preset is remembered; `select_preset back=true` (or switching the assistant off) loads it again from its slot.
 - Not tried on a pedal, and not covered by the fake pedal's tests.
+
+## After an update: restart the AI app
+
+The tool list comes from the `tonestrand --mcp` process the AI app started, not from the open window. An AI app that was
+not restarted after an update keeps the old process and so the old tool list: the assistant then says it has no tool for
+something that exists. The bridge sends a short fingerprint of its tool list and instructions (`protocol::build_id`)
+with every call, and the window answers "close the AI app completely and start a new chat" when it differs. A bridge too
+old to send the fingerprint cannot be detected this way; for that case only a restart helps. A running AI app does not
+pick up new tools by itself (the bridge does not send `tools/list_changed`, since its list never changes while it runs).
