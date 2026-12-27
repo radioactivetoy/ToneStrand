@@ -44,6 +44,7 @@ mod llm_listen;
 mod llm_match;
 mod llm_preset;
 mod llm_settings;
+mod llm_slot;
 mod llm_sweep;
 mod meter_window;
 mod picker_glue;

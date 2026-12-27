@@ -124,7 +124,7 @@ pub struct LlmSettings {
     /// The assistant feature is on: the app listens (on this computer only) for `tonestrand --mcp`.
     pub enabled: bool,
     pub mode: Mode,
-    /// Every change waits for the person's click. A slot save and a raise past a cap always ask, whatever this says.
+    /// Every change waits for the person's click. A raise past a cap always asks, whatever this says.
     pub approve_each: bool,
     pub share_rig: bool,
     pub rig: Rig,
@@ -139,6 +139,9 @@ pub struct LlmSettings {
     /// listening still waits for the player's click.
     pub listen: bool,
     pub levels: LevelReference,
+    /// May the assistant write a preset into a pedal slot (`save_to_slot`)? Off until the player chooses. Every write
+    /// makes a backup of the slot first, and Allowed was confirmed by the player when they picked it.
+    pub slot_write: Access,
 }
 
 impl LlmSettings {
@@ -179,6 +182,7 @@ impl Default for LlmSettings {
             captures: false,
             listen: false,
             levels: LevelReference::default(),
+            slot_write: Access::Off,
         }
     }
 }
