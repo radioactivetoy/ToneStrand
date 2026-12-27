@@ -659,16 +659,15 @@ impl DevicePreset {
         }
     }
 
-    /// Replace one parameter value, keeping its type.
+    /// Replace one parameter value, keeping its type. The one value after the listed parameters (a delay's Trails, a single
+    /// cab's Mic) is added when the document lacks it: see `put_value`.
     pub fn set_value(&mut self, path: i64, position: usize, index: usize, value: Value) {
         self.keep_in_snapshot(path, position, false, index, &value);
         let Some(body) = self.body_mut(path, position) else { return };
         let has_values = body.get(key::VALUES).is_some();
         let arr = if has_values { body.get_mut(key::VALUES) } else { body.get_mut(key::IO_VALUES) };
-        if let Some(Value::Array(items, _)) = arr.and_then(|a| a.get_mut(key::ARRAY_VALUES)) {
-            if let Some(slot) = items.get_mut(index) {
-                *slot = like(slot, value);
-            }
+        if let Some(container) = arr {
+            put_value(container, index, value);
         }
     }
 
@@ -681,11 +680,31 @@ impl DevicePreset {
     pub fn set_paired_value(&mut self, path: i64, position: usize, index: usize, value: Value) {
         self.keep_in_snapshot(path, position, true, index, &value);
         let Some(body) = self.body_mut(path, position) else { return };
-        if let Some(Value::Array(items, _)) = body.get_mut(key::PAIRED_VALUES).and_then(|a| a.get_mut(key::ARRAY_VALUES)) {
-            if let Some(slot) = items.get_mut(index) {
-                *slot = like(slot, value);
-            }
+        if let Some(container) = body.get_mut(key::PAIRED_VALUES) {
+            put_value(container, index, value);
         }
+    }
+}
+
+/// Set value `index` of a values container (`{2: count, 3: parameters, 4: [values]}`), keeping the old value's type. The value
+/// just after the listed parameters (a delay's or reverb's Trails, a single cab's Mic) is only in the document once it has been
+/// set: the pedal then stores it as one more value and counts it in field 2, not in field 3 (seen in its own saves, e.g. a
+/// Plateaux with Trails on: `{2: 12, 3: 11, 4: [... 11 values, true]}`). So it is added the same way when it is missing;
+/// any index past that is left alone.
+fn put_value(container: &mut Value, index: usize, value: Value) {
+    let params = container.get(3).and_then(Value::as_i64);
+    let Some(Value::Array(items, _)) = container.get_mut(key::ARRAY_VALUES) else { return };
+    if let Some(slot) = items.get_mut(index) {
+        *slot = like(slot, value);
+        return;
+    }
+    if index != items.len() || params != Some(index as i64) {
+        return;
+    }
+    items.push(value);
+    let total = items.len() as i64;
+    if let Some(v) = container.get_mut(2) {
+        *v = like(v, Value::int(total));
     }
 }
 
