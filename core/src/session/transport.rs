@@ -45,6 +45,7 @@ impl Session {
             browse_open: false,
             warnings: Vec::new(),
             refused: None,
+            frames_seen: 0,
         };
         s.drain();
         // The order the pedal expects: control (service 5, then closed),
@@ -56,6 +57,24 @@ impl Session {
         // Prove the session answers before handing it over.
         s.preset_info()?;
         Ok(s)
+    }
+
+    /// Open a session, and when the pedal answers the opening hello but does not confirm a channel, close that link
+    /// and open it once more on a new one after `pause`. By then only the opening steps have gone out (no request, no
+    /// write), so nothing on the pedal can have changed, and it is what the person would do by connecting again. No
+    /// other failure is tried twice: a link that is gone, or a pedal that does not answer at all, stays as it is.
+    pub fn open_retrying(
+        mut make_wire: impl FnMut() -> std::result::Result<Box<dyn Wire>, String>,
+        pause: Duration,
+    ) -> std::result::Result<Session, String> {
+        match Session::open(make_wire()?) {
+            Err(SessionError::NotConfirmed) => {
+                // The failed attempt's wire is dropped by now, which closes its link.
+                std::thread::sleep(pause);
+                Session::open(make_wire()?).map_err(|e| e.to_string())
+            }
+            other => other.map_err(|e| e.to_string()),
+        }
     }
 
     /// The connected pedal's USB product id, when the link knows it.
@@ -122,7 +141,9 @@ impl Session {
         let any = !frames.is_empty();
         for f in frames {
             if let Some((hdr, body)) = ChannelHeader::decode(&f.payload) {
+                self.frames_seen += 1;
                 if let Some(ch) = self.channels.get_mut(&f.src) {
+                    ch.heard += 1;
                     if hdr.msg_type & MSG_PING != 0 {
                         ch.pinged = true;
                     }
@@ -136,14 +157,22 @@ impl Session {
         Ok(any)
     }
 
-    fn wait_incoming(&mut self, budget: Duration) -> Result<bool> {
+    /// Wait for the pedal to say something on channel `id` after what was just sent. A frame of another channel does
+    /// not count: one that was still on its way from an earlier step (an acknowledgement, the answer to a close) would
+    /// otherwise pass for the answer and the next step would go out before the pedal had answered this one. Should the
+    /// pedal answer from a node other than the channel's own, what arrived on any channel after the send is taken as
+    /// the answer once the time is up.
+    fn wait_on_channel(&mut self, id: ChannelId, budget: Duration) -> Result<bool> {
+        let heard = |s: &Session| s.channels.get(&id.device).map_or(0, |c| c.heard);
+        let (before, seen_before) = (heard(self), self.frames_seen);
         let deadline = Instant::now() + budget;
         while Instant::now() < deadline {
-            if self.read_once(Duration::from_millis(50))? {
+            self.read_once(Duration::from_millis(50))?;
+            if heard(self) > before {
                 return Ok(true);
             }
         }
-        Ok(false)
+        Ok(self.frames_seen > seen_before)
     }
 
     fn open_service(&mut self, id: ChannelId, service: u16) -> Result<()> {
@@ -154,7 +183,7 @@ impl Session {
         let mut hello = Frame::new(id.device, id.host, payload);
         hello.flags = FLAG_HANDSHAKE;
         self.write(&hello)?;
-        if !self.wait_incoming(HANDSHAKE_WAIT)? {
+        if !self.wait_on_channel(id, HANDSHAKE_WAIT)? {
             return Err(SessionError::Protocol("the pedal did not answer the opening handshake - try unplugging it for a moment".into()));
         }
         if let Some(ch) = self.channels.get_mut(&id.device) {
@@ -164,8 +193,8 @@ impl Session {
             ch.seq = 2;
         }
         self.send_stream(id, service, &Value::int(service as i64))?;
-        if !self.wait_incoming(HANDSHAKE_WAIT)? {
-            return Err(SessionError::Protocol("the pedal did not confirm the channel".into()));
+        if !self.wait_on_channel(id, HANDSHAKE_WAIT)? {
+            return Err(SessionError::NotConfirmed);
         }
         if let Some(ch) = self.channels.get_mut(&id.device) {
             ch.reader.take_messages();
@@ -178,7 +207,7 @@ impl Session {
         let mut payload = Vec::new();
         ChannelHeader { seq, msg_type: MSG_HELLO, ack }.encode(&mut payload);
         self.write(&Frame::new(id.device, id.host, payload))?;
-        self.wait_incoming(HANDSHAKE_WAIT)?;
+        self.wait_on_channel(id, HANDSHAKE_WAIT)?;
         Ok(())
     }
 

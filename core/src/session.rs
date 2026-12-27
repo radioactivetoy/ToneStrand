@@ -50,6 +50,8 @@ struct Channel {
     /// It must be answered with an acknowledgement, or after a few unanswered
     /// ones the pedal stops replying on that channel and every request times out.
     pinged: bool,
+    /// Frames that have arrived on this channel (of any kind) since it was opened.
+    heard: u32,
 }
 
 /// The pedal's "are you still there?" message on a channel (no data).
@@ -57,7 +59,7 @@ const MSG_PING: u16 = 0x10;
 
 impl Channel {
     fn new() -> Channel {
-        Channel { seq: 0, rx_bytes: 0, acked: 0, reader: StreamReader::default(), txn: FIRST_TXN, pinged: false }
+        Channel { seq: 0, rx_bytes: 0, acked: 0, reader: StreamReader::default(), txn: FIRST_TXN, pinged: false, heard: 0 }
     }
     fn ack(&self) -> u32 {
         ACK_BASE.wrapping_add(self.rx_bytes)
@@ -70,6 +72,9 @@ pub enum SessionError {
     Timeout,
     Refused(i64),
     Protocol(String),
+    /// The pedal answered the opening hello of a channel but did not confirm the service. Only the opening steps have
+    /// been sent by then, so nothing on the pedal can have changed.
+    NotConfirmed,
     /// The link is gone, or a transfer stopped half way and nothing more may be sent on it.
     Lost(String),
 }
@@ -92,6 +97,7 @@ impl std::fmt::Display for SessionError {
             SessionError::Refused(-3) => write!(f, "the pedal has no such block or setting there"),
             SessionError::Refused(-46) => write!(f, "the pedal has no such snapshot"),
             SessionError::Refused(code) => write!(f, "the pedal refused the request (code {code})"),
+            SessionError::NotConfirmed => write!(f, "the pedal did not confirm the channel"),
             SessionError::Protocol(e) | SessionError::Lost(e) => write!(f, "{e}"),
         }
     }
@@ -110,4 +116,6 @@ pub struct Session {
     warnings: Vec<String>,
     /// The code of the last request the pedal refused (see `take_refused`).
     refused: Option<i64>,
+    /// Every frame decoded so far, on any channel.
+    frames_seen: u64,
 }

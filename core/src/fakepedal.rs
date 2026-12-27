@@ -46,6 +46,15 @@ pub struct Shared {
     pub inbox: VecDeque<Vec<u8>>,
     /// How many times the session called `Wire::idle` (the keepalive of a link such as the Box's).
     pub idles: usize,
+    /// After a service on the control channel is opened, queue one more acknowledgement from that channel (as a real
+    /// pedal does now and then), which a reader that takes any frame for an answer will mistake for the next one.
+    pub stray_ack_after_control_open: bool,
+    /// Count (and, with `ignore_early_opens`, ignore) a service opened while the pedal's answer to that channel's
+    /// hello is still unread: the session went on before the pedal had been heard.
+    pub ignore_early_opens: bool,
+    pub early_opens: usize,
+    /// Ignore this many service opens altogether (the pedal does not confirm them).
+    pub ignore_opens: usize,
 }
 
 pub struct FakePedal {
@@ -110,8 +119,24 @@ impl FakePedal {
             let (Some(txn), Some(opcode)) = (msg.get(key::TXN).and_then(Value::as_i64), msg.get(key::OPCODE).and_then(Value::as_i64))
             else {
                 // Opening a service: just confirm.
+                let unread_hello =
+                    self.shared.lock().unwrap().inbox.iter().any(|b| Frame::decode_stream(b).0.iter().any(|fr| fr.src == ch));
+                {
+                    let mut s = self.shared.lock().unwrap();
+                    if unread_hello {
+                        s.early_opens += 1;
+                    }
+                    if (unread_hello && s.ignore_early_opens) || s.ignore_opens > 0 {
+                        s.ignore_opens = s.ignore_opens.saturating_sub(1);
+                        continue;
+                    }
+                }
                 let ack = self.frame(ch, host, MSG_ACK, &[]);
                 self.shared.lock().unwrap().inbox.push_back(ack);
+                if ch == ChannelId::CONTROL.device && self.shared.lock().unwrap().stray_ack_after_control_open {
+                    let stray = self.frame(ch, host, MSG_ACK, &[]);
+                    self.shared.lock().unwrap().inbox.push_back(stray);
+                }
                 continue;
             };
             let args = msg.get(key::ARGS).cloned().unwrap_or(Value::Nil);
@@ -1231,4 +1256,79 @@ fn a_save_stops_when_the_table_cannot_be_put_in_order() {
     assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was saved"))), "{}", events.len());
     assert!(!ops_of(&shared).contains(&op::SAVE_PRESET));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_late_frame_from_an_earlier_step_is_not_taken_for_the_answer_to_the_next_hello() {
+    // The pedal sends one acknowledgement more than the session expects while the control channel is opened. Taken
+    // for the next channel's answer, it sent the data channel's service open before the pedal had answered its hello,
+    // and a pedal that ignores such an open left the session unconfirmed.
+    let (fake, shared) = FakePedal::new(friendly);
+    {
+        let mut s = shared.lock().unwrap();
+        s.stray_ack_after_control_open = true;
+        s.ignore_early_opens = true;
+    }
+    let mut s = Session::open(Box::new(fake)).unwrap_or_else(|e| panic!("session didn't open: {e}"));
+    assert_eq!(shared.lock().unwrap().early_opens, 0, "every service open waited for its own hello's answer");
+    assert_eq!(s.preset_info().unwrap().1, 4);
+}
+
+#[test]
+fn a_channel_the_pedal_does_not_confirm_is_tried_once_more_on_a_new_link() {
+    let made = Arc::new(Mutex::new(Vec::<Arc<Mutex<Shared>>>::new()));
+    let log = made.clone();
+    let session = Session::open_retrying(
+        move || {
+            let (fake, shared) = FakePedal::new(friendly);
+            // The first link: the pedal does not confirm the first service that is opened.
+            if log.lock().unwrap().is_empty() {
+                shared.lock().unwrap().ignore_opens = 1;
+            }
+            log.lock().unwrap().push(shared);
+            Ok(Box::new(fake) as Box<dyn Wire>)
+        },
+        Duration::from_millis(1),
+    );
+    let mut s = session.unwrap_or_else(|e| panic!("did not open: {e}"));
+    assert_eq!(s.preset_info().unwrap().1, 4);
+    let made = made.lock().unwrap();
+    assert_eq!(made.len(), 2, "one retry");
+    // Nothing but opening steps went out on the first link: no request, no data beyond the service opens.
+    assert!(made[0].lock().unwrap().requests.is_empty());
+}
+
+#[test]
+fn a_second_failure_and_other_failures_are_not_tried_again() {
+    // Never confirmed on either link: one retry, then the error.
+    let tries = Arc::new(Mutex::new(0));
+    let t = tries.clone();
+    let e = Session::open_retrying(
+        move || {
+            *t.lock().unwrap() += 1;
+            let (fake, shared) = FakePedal::new(friendly);
+            shared.lock().unwrap().ignore_opens = 100;
+            Ok(Box::new(fake) as Box<dyn Wire>)
+        },
+        Duration::from_millis(1),
+    )
+    .err()
+    .expect("it cannot open");
+    assert!(e.contains("did not confirm"), "{e}");
+    assert_eq!(*tries.lock().unwrap(), 2);
+
+    // A link that fails is not tried again.
+    let tries = Arc::new(Mutex::new(0));
+    let t = tries.clone();
+    let e = Session::open_retrying(
+        move || {
+            *t.lock().unwrap() += 1;
+            Err("the box did not answer".to_string())
+        },
+        Duration::from_millis(1),
+    )
+    .err()
+    .expect("no wire");
+    assert!(e.contains("did not answer"));
+    assert_eq!(*tries.lock().unwrap(), 1);
 }
