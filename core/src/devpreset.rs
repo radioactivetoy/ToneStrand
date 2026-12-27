@@ -214,6 +214,45 @@ impl DevicePreset {
         Some(out)
     }
 
+    /// The offset table's second last word as stored: the end of the document as the file says it (tests only).
+    #[cfg(test)]
+    pub(crate) fn layout_stored_total(&self) -> Option<u32> {
+        let n = self.table.len() / 4;
+        let at = n.checked_sub(2)? * 4;
+        self.table.get(at..at + 4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    }
+
+    /// Where everything sits, for the report on real presets (tests only): the offset table as stored and as it would
+    /// be written, and each top-level tone key's start and length in the document.
+    #[cfg(test)]
+    pub(crate) fn layout_report(&self) -> String {
+        let words =
+            |b: &[u8]| -> Vec<u32> { b.chunks(4).filter(|c| c.len() == 4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() };
+        let ours = self.computed_table().map(|t| words(&t));
+        let magic_len = self.magic.encode().len();
+        let table_len = self.table.len();
+        let table_hdr = Value::Bin(vec![0; table_len], self.table_fmt).encode().len() - table_len;
+        let tone_at = magic_len + table_hdr + table_len;
+        let tone = self.tone.encode();
+        let mut keys = Vec::new();
+        if let Value::Map(pairs, _) = &self.tone {
+            let body: usize = pairs.iter().map(|(k, v)| k.encode().len() + v.encode().len()).sum();
+            let mut at = tone_at + tone.len() - body;
+            for (k, v) in pairs {
+                let len = k.encode().len() + v.encode().len();
+                keys.push(format!("key {:?} at {at} ({len} bytes)", k.as_i64()));
+                at += len;
+            }
+        }
+        format!(
+            "    table as stored: {:?}\n    table as written: {ours:?}\n    document: magic {magic_len} + table header {table_hdr} + table {table_len} bytes, tone from {tone_at}, {} bytes, ends at {}\n    {}",
+            words(&self.table),
+            tone.len(),
+            tone_at + tone.len(),
+            keys.join("; ")
+        )
+    }
+
     pub fn tempo(&self) -> Option<f64> {
         self.tone.at(&[key::SETTINGS, key::TEMPO])?.as_f64()
     }

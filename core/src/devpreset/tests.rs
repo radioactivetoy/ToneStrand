@@ -1145,7 +1145,8 @@ fn real_presets_round_trip_report() {
                 "{region}; {same}; length {}",
                 if bytes.len() == enc.len() { "same".into() } else { format!("{} -> {}", bytes.len(), enc.len()) }
             );
-            detail = format!("first difference at byte {at}: original [{}] written [{}]", hex(&bytes, at), hex(&enc, at));
+            detail =
+                format!("first difference at byte {at}: original [{}] written [{}]\n{}", hex(&bytes, at), hex(&enc, at), d.layout_report());
         }
         *counts.entry(kind.clone()).or_default() += 1;
         let n = shown.entry(kind.clone()).or_default();
