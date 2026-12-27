@@ -1078,3 +1078,84 @@ fn writing_the_controllers_writes_how_many_there_are() {
     d.set_controllers(&[]);
     assert_eq!(count(&d), Some(0));
 }
+
+/// Every .hxpreset under `HX_PRESETS_DIR` (folders included): is it written back byte for byte, and where and how not?
+/// Read only. For each file that differs: the first differing byte, whether it lies in the offset table (before the
+/// tone) or in the tone, the lengths, whether the decoded values are the same (`same_as`: floats by bits), and the
+/// top-level tone keys that differ when they are not. Run with `-- --nocapture`; `HX_REPORT_ALL=1` lists every file.
+#[test]
+fn real_presets_round_trip_report() {
+    let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+    let all = std::env::var("HX_REPORT_ALL").is_ok();
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("hxpreset") {
+                out.push(p);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    files(std::path::Path::new(&dir), &mut paths);
+    paths.sort();
+    let hex = |b: &[u8], at: usize| -> String {
+        let from = at.saturating_sub(4);
+        b[from..(at + 8).min(b.len())].iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+    };
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut shown: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for path in &paths {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(d) = DevicePreset::parse(&bytes) else {
+            *counts.entry("not a preset document".into()).or_default() += 1;
+            continue;
+        };
+        let enc = d.encode();
+        let kind;
+        let mut detail = String::new();
+        if enc == bytes {
+            kind = "identical".to_owned();
+        } else {
+            let at = bytes.iter().zip(&enc).position(|(a, b)| a != b).unwrap_or(bytes.len().min(enc.len()));
+            let tone_len = d.tone.encode().len();
+            let tone_start = enc.len().saturating_sub(tone_len);
+            let region = if at < tone_start { "offset table / header" } else { "inside the tone" };
+            let same = match DevicePreset::parse(&enc) {
+                Ok(back) => {
+                    if back.tone.same_as(&d.tone) {
+                        "decoded values equal".to_owned()
+                    } else {
+                        let keys: Vec<String> = match (&d.tone, &back.tone) {
+                            (Value::Map(a, _), Value::Map(b, _)) => a
+                                .iter()
+                                .filter(|(k, v)| !b.iter().any(|(k2, v2)| k.same_as(k2) && v.same_as(v2)))
+                                .map(|(k, _)| format!("{:?}", k.as_i64()))
+                                .collect(),
+                            _ => vec!["?".into()],
+                        };
+                        format!("VALUES DIFFER in tone keys {keys:?}")
+                    }
+                }
+                Err(e) => format!("the written copy does not parse: {e}"),
+            };
+            kind = format!(
+                "{region}; {same}; length {}",
+                if bytes.len() == enc.len() { "same".into() } else { format!("{} -> {}", bytes.len(), enc.len()) }
+            );
+            detail = format!("first difference at byte {at}: original [{}] written [{}]", hex(&bytes, at), hex(&enc, at));
+        }
+        *counts.entry(kind.clone()).or_default() += 1;
+        let n = shown.entry(kind.clone()).or_default();
+        if kind != "identical" && (all || *n < 3) {
+            println!("{}: {kind}\n    {detail}", path.display());
+        }
+        *n += 1;
+    }
+    println!("{} files", paths.len());
+    for (k, n) in counts {
+        println!("{n:6}  {k}");
+    }
+}
