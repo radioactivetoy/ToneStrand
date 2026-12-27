@@ -33,12 +33,32 @@ pub fn page_title(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(egui::RichText::new(text).size(22.0).strong())
 }
 
+/// Adds a button whose stroke is set on the button itself (or none) without the hover shift. egui 0.38 takes the
+/// state's own stroke width out of the button's margin, so a button whose stroke is replaced afterwards moves its
+/// text by a point when the mouse is over it. With no stroke in the hovered, pressed and open states the margin is
+/// the same in every state.
+pub fn add_steady(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::Response {
+    let w = &ui.visuals().widgets;
+    let old = (w.hovered.bg_stroke, w.active.bg_stroke, w.open.bg_stroke);
+    {
+        let w = &mut ui.visuals_mut().widgets;
+        w.hovered.bg_stroke = Stroke::NONE;
+        w.active.bg_stroke = Stroke::NONE;
+        w.open.bg_stroke = Stroke::NONE;
+    }
+    let r = ui.add(button);
+    let w = &mut ui.visuals_mut().widgets;
+    (w.hovered.bg_stroke, w.active.bg_stroke, w.open.bg_stroke) = old;
+    r
+}
+
 /// A choice in a list or a row of chips, picked or not: the picked one has the same look as the page switch at the
 /// top and the segmented controls (accent fill, `on_accent()` text), the others are plain. `ui.selectable_label` takes
 /// its look from egui's text selection colours instead, which is not the same.
 pub fn choice(ui: &mut egui::Ui, on: bool, text: impl Into<String>) -> egui::Response {
     let text = egui::RichText::new(text.into()).color(if on { on_accent() } else { ink() });
-    ui.add(
+    add_steady(
+        ui,
         egui::Button::new(text)
             .fill(if on { accent_fill() } else { Color32::TRANSPARENT })
             .stroke(Stroke::NONE)
@@ -123,7 +143,7 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], current: usize) -> Option<u
                         .stroke(Stroke::NONE)
                         .corner_radius(CornerRadius::same(7))
                         .min_size(egui::vec2(78.0, 26.0));
-                    if ui.add(b).clicked() && !on {
+                    if add_steady(ui, b).clicked() && !on {
                         clicked = Some(i);
                     }
                 }
@@ -219,4 +239,54 @@ pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, text: impl Into<egui::Wid
 pub fn radio_value<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, alternative: V, text: impl Into<egui::WidgetText>) -> egui::Response {
     let on = *current == alternative;
     with_toggle_look(ui, on, false, |ui| ui.radio_value(current, alternative, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a `choice`'s text and box are drawn, with the mouse over it or away.
+    fn drawn(hover: bool, steady: bool) -> (egui::Pos2, egui::Rect) {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut seen = None;
+        let mut last = None;
+        for i in 0..3 {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0))),
+                time: Some(f64::from(i) * 0.1),
+                ..Default::default()
+            };
+            if hover {
+                raw.events.push(egui::Event::PointerMoved(egui::pos2(30.0, 28.0)));
+            }
+            let mut rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(raw, |ui| {
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                    ui.spacing_mut().button_padding = egui::vec2(10.0, 7.0);
+                    ui.add_space(10.0);
+                    rect = if steady {
+                        choice(ui, false, "Editor").rect
+                    } else {
+                        ui.add(egui::Button::new("Editor").fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).rect
+                    };
+                });
+            });
+            out.textures_delta.clear();
+            for s in &out.shapes {
+                if let egui::epaint::Shape::Text(t) = &s.shape {
+                    if t.galley.text() == "Editor" {
+                        seen = Some(t.pos);
+                    }
+                }
+            }
+            last = Some(rect);
+        }
+        (seen.expect("the text was drawn"), last.unwrap())
+    }
+
+    #[test]
+    fn a_choice_does_not_move_when_hovered() {
+        assert_eq!(drawn(false, true), drawn(true, true), "text and box stay put under the mouse");
+    }
 }

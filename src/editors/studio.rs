@@ -8,7 +8,8 @@ fn snap_chip(ui: &mut egui::Ui, n: usize, name: &str, on: bool) -> egui::Respons
     let plain = name.trim().is_empty() || name.trim().eq_ignore_ascii_case(&format!("snapshot {n}"));
     let label = if plain { format!("{n}") } else { format!("{n}  {}", name.trim()) };
     let text = RichText::new(label).monospace().size(12.5).color(if on { on_accent() } else { ink() });
-    ui.add(
+    crate::theme::add_steady(
+        ui,
         egui::Button::new(text)
             .fill(if on { accent_fill() } else { Color32::TRANSPARENT })
             .stroke(Stroke::NONE)

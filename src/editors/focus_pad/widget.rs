@@ -89,14 +89,17 @@ pub fn focus_pad(
         let now_vals = focus_values(model, &t.values());
         ui.horizontal(|ui| {
             let button = |ui: &mut egui::Ui, text: &str, enabled: bool| {
-                ui.add_enabled(
-                    enabled,
-                    egui::Button::new(RichText::new(text).color(ink()))
-                        .min_size(Vec2::new(48.0, look.button_h))
-                        .corner_radius(CornerRadius::same(6))
-                        .fill(card_hi())
-                        .stroke(Stroke::new(1.0_f32, line())),
-                )
+                ui.add_enabled_ui(enabled, |ui| {
+                    crate::theme::add_steady(
+                        ui,
+                        egui::Button::new(RichText::new(text).color(ink()))
+                            .min_size(Vec2::new(48.0, look.button_h))
+                            .corner_radius(CornerRadius::same(6))
+                            .fill(card_hi())
+                            .stroke(Stroke::new(1.0_f32, line())),
+                    )
+                })
+                .inner
                 .clicked()
             };
             input.centre = button(ui, "Centre", true);
