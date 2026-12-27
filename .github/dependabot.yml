@@ -7,8 +7,8 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     # These need windows-sys 0.61, whose import libraries need dlltool and a C toolchain; a windows-gnu PC without
-    # them cannot build it. (eframe 0.38 needs windows-sys 0.61 too, so a build there needs the dlltool folder on PATH:
-    # docs/BUILDING.md, "Windows with the GNU toolchain".) Remove an entry once such a PC builds it.
+    # them cannot build it. (eframe 0.38 needs windows-sys 0.61 too; vendor/windows-link makes that build work on the GNU
+    # toolchain, see docs/BUILDING.md.) Remove an entry once such a PC builds it.
     ignore:
       - dependency-name: dirs
         versions: [">=6"]

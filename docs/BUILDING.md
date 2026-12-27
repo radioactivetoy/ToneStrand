@@ -8,17 +8,6 @@
   - `x86_64-pc-windows-gnu` (what it is developed with) needs a MinGW-w64 GCC on `PATH`
     for linking (for example from MSYS2: `pacman -S mingw-w64-x86_64-gcc`).
   - `x86_64-pc-windows-msvc` needs the Visual Studio Build Tools ("Desktop development with C++").
-- **Windows with the GNU toolchain: put rustup's own `dlltool` on `PATH`.** The window library (eframe 0.38) uses
-  `windows-sys` 0.61 and `windows-link`, which link Windows libraries by name (`raw-dylib`); for the GNU target rustc then
-  runs `dlltool` to make the import libraries. Rustup ships one with the toolchain, so nothing needs installing:
-
-  ```powershell
-  $env:PATH = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;$env:PATH"
-  cargo build --release
-  ```
-
-  Without it the build stops with `error calling dlltool` (program not found). (The Android build script adds the same
-  folder. The MSVC toolchain needs nothing extra.)
 - macOS: Xcode command-line tools (`xcode-select --install`).
 - Linux: builds and passes its tests (CI job "linux", Ubuntu 22.04); not yet tried with a pedal. A C linker (`build-essential`)
   is all that is needed; the window libraries (X11, Wayland, OpenGL, xkbcommon) are loaded when the program runs, not linked.
@@ -46,7 +35,7 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
 
 ### Patched crates (`vendor/`)
 
-`Cargo.toml` patches two crates with local copies:
+`Cargo.toml` patches three crates with local copies:
 
 - `vendor/webbrowser`: a small stand-in that opens links with the system's default handler
   (Windows `ShellExecuteW`, macOS `open`, Linux `xdg-open`). The published crate links
@@ -54,6 +43,14 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
   MSVC toolchain (`x86_64-pc-windows-msvc`) `shlwapi` is available, so remove the `webbrowser`
   line under `[patch.crates-io]` in `Cargo.toml` and delete this folder; then build once with
   the MSVC toolchain and check that a link in the window still opens. Keep it for GNU builds.
+- `vendor/windows-link`: windows-link 0.2.1 (used by eframe 0.38's Windows crates) declares Windows functions with
+  `raw-dylib`, which on the GNU toolchain makes rustc run `dlltool`, and `dlltool` runs the assembler `as`. Rustup's
+  self-contained MinGW folder has `dlltool.exe` but no `as.exe`, so such a PC cannot build it. The copy declares the functions
+  plainly on the GNU target (`src/lib.rs`) and its `build.rs` asks for the import libraries (`libkernel32.a` and the like) that
+  that same folder carries; every other target keeps the original code. Checked by linking the Windows GNU build with no
+  `dlltool` and no `as` on the path: it has the same imported DLLs as the 0.31 build. **When it can go:** when the
+  GNU toolchain no longer needs `dlltool` for `raw-dylib`, or on a machine that has MinGW binutils everywhere; remove the
+  `windows-link` line under `[patch.crates-io]` and delete the folder. The MSVC toolchain (and the release builds on GitHub) never use it.
 - `vendor/autocfg`: upstream autocfg 1.1.0 with one change in `src/lib.rs`: its check of the scratch folder no longer
   refuses a folder Windows reports as read-only (OneDrive does that for synced folders, which broke builds there).
   Elsewhere the upstream crate works: without the `[patch.crates-io]` line `cargo check` builds (checked 2026-12-07; the lock
