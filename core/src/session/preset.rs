@@ -103,6 +103,15 @@ impl Session {
     /// reply is an error, not an empty slot: callers back the slot up before writing, so a reply they can't
     /// understand must stop them.
     pub fn fetch_slot(&mut self, setlist: i64, index: i64) -> Result<Option<Vec<u8>>> {
+        let Some(bytes) = self.fetch_slot_raw(setlist, index)? else { return Ok(None) };
+        crate::devpreset::DevicePreset::parse(&bytes).map_err(SessionError::Protocol)?;
+        Ok(Some(bytes))
+    }
+
+    /// A slot's stored bytes as the pedal sends them, not checked as a preset document. Used to keep what a damaged slot
+    /// holds (a write that broke off can leave a truncated preset) before it is written over. A reply that is not binary
+    /// at all, or a link that fails, is still an error.
+    pub fn fetch_slot_raw(&mut self, setlist: i64, index: i64) -> Result<Option<Vec<u8>>> {
         self.open_browse();
         let (_, v) = self.request(
             op::FETCH_PRESET,
@@ -121,9 +130,7 @@ impl Session {
         if bytes.is_empty() {
             return Ok(None);
         }
-        let bytes = bytes.to_vec();
-        crate::devpreset::DevicePreset::parse(&bytes).map_err(SessionError::Protocol)?;
-        Ok(Some(bytes))
+        Ok(Some(bytes.to_vec()))
     }
 
     /// Write a document straight into a slot and name it. Returns the bytes sent, to compare

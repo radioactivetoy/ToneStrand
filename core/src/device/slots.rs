@@ -41,7 +41,25 @@ pub fn slot_op(s: &mut Session, send: &dyn Fn(Event), sl: i64, from: i64, to: i6
     let names = s.presets(sl).map_err(|e| e.to_string())?;
     let name_of = |i: i64| names.get(i.max(0) as usize).cloned().unwrap_or_default();
     let a = s.fetch_slot(sl, from).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is empty: nothing to copy", label(from)))?;
-    let b = s.fetch_slot(sl, to).map_err(|e| e.to_string())?;
+    // The target's bytes are read as they are: a damaged one (cut short by a write that broke off) is kept by the backup below
+    // and may be written over by a copy or a move, but not swapped back (it is not a preset to put in the other slot).
+    let b = s.fetch_slot_raw(sl, to).map_err(|e| e.to_string())?;
+    let b = match b {
+        Some(bytes) if super::backup::is_damaged_preset(&bytes) => {
+            if op == SlotOp::Swap {
+                return Err(format!(
+                    "{} is damaged (it can't be read as a preset), so it can't be swapped. Copy or move onto it, or clear it",
+                    label(to)
+                ));
+            }
+            None
+        }
+        Some(bytes) => {
+            crate::devpreset::DevicePreset::parse(&bytes).map_err(|e| format!("{} was not read as a preset: {e}", label(to)))?;
+            Some(bytes)
+        }
+        None => None,
+    };
 
     send(Event::Busy("Backing up the slots that change...".into()));
     let changing = if op == SlotOp::Copy { vec![to] } else { vec![to, from] };
