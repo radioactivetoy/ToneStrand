@@ -241,6 +241,14 @@ pub fn explain_box_error(code: &str) -> String {
     }
 }
 
+/// A read that found nothing within its time. Windows can report that as "overlapped I/O is in progress" (997) or
+/// as its own timeout codes (10060, 10035) that Rust does not always map to `WouldBlock`/`TimedOut`; none of them
+/// means the link is gone, and the next read goes on where this one stopped.
+fn is_read_timeout(e: &std::io::Error) -> bool {
+    matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+        || (cfg!(windows) || cfg!(test)) && matches!(e.raw_os_error(), Some(997 | 10060 | 10035))
+}
+
 impl Wire for BoxWire {
     fn product_id(&self) -> Option<u16> {
         self.pid
@@ -272,9 +280,7 @@ impl Wire for BoxWire {
                 }
                 Ok(tungstenite::Message::Close(_)) => return Err("the box closed the link".into()),
                 Ok(_) => continue,
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
-                    return Err(TIMEOUT.into())
-                }
+                Err(tungstenite::Error::Io(e)) if is_read_timeout(&e) => return Err(TIMEOUT.into()),
                 Err(e) => return Err(format!("lost the box: {e}")),
             }
         }
@@ -303,6 +309,22 @@ impl Drop for BoxWire {
     fn drop(&mut self) {
         let _ = self.ws.close(None);
         let _ = self.ws.flush();
+    }
+}
+
+#[cfg(test)]
+mod read_timeout_tests {
+    use super::is_read_timeout;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn windows_codes_for_nothing_arrived_are_timeouts_and_a_reset_is_not() {
+        assert!(is_read_timeout(&Error::from_raw_os_error(997)), "overlapped I/O in progress");
+        assert!(is_read_timeout(&Error::from_raw_os_error(10060)));
+        assert!(is_read_timeout(&Error::from_raw_os_error(10035)));
+        assert!(is_read_timeout(&Error::from(ErrorKind::TimedOut)));
+        assert!(!is_read_timeout(&Error::from(ErrorKind::ConnectionReset)));
+        assert!(!is_read_timeout(&Error::from_raw_os_error(10054)), "connection reset by peer");
     }
 }
 
