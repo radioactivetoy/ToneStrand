@@ -207,7 +207,7 @@ impl App {
                                 ui.label(RichText::new(format!("Version {} is available.", offer.version)).strong().color(good()));
                                 if s.connected_here || software.client {
                                     ui.label(RichText::new("Disconnect from the pedal first (Device menu > Disconnect), then open this window again.").color(orange()));
-                                } else if ui.button("Update now").on_hover_text("Takes about a minute. The Box restarts once.").clicked() {
+                                } else if ui.button("Update now").on_hover_text("Takes about two minutes: sending takes up to a minute, then the Box restarts once and ToneStrand watches it for another minute.").clicked() {
                                     start = Some(offer.clone());
                                 }
                             }

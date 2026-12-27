@@ -339,6 +339,13 @@ impl Session {
         Err(SessionError::Timeout)
     }
 
+    /// The wait after a request that writes flash (a slot, an IR): the pedal is busy for a moment and keeps sending
+    /// notifications, so the session keeps reading and acknowledging for as long as the pause lasts instead of
+    /// sleeping. A failure here is not reported: the write is done, and the next request finds the link's state.
+    pub(super) fn after_flash_write(&mut self) {
+        let _ = self.settle(super::SETTLE_FLASH);
+    }
+
     /// Wait for `span`, still reading and acknowledging, so the link stays alive. Notifications that arrive are kept
     /// for the next `idle`. (`idle` stops at the first quiet moment; this one really waits.)
     pub fn settle(&mut self, span: Duration) -> Result<()> {
