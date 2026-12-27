@@ -1024,7 +1024,7 @@ fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
     let label = RichText::new(text).size(14.0).color(if on { on_accent() } else { ink() });
     let mut b = egui::Button::new(label).min_size(Vec2::new(0.0, 30.0)).corner_radius(egui::CornerRadius::same(15));
     b = if on { b.fill(accent_fill()) } else { b.fill(egui::Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, line())) };
-    ui.add(b).clicked()
+    crate::theme::add_steady(ui, b).clicked()
 }
 
 /// Big numbers short: 1,313 and 100K and 1.2M.

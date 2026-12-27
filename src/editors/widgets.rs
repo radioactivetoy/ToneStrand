@@ -406,7 +406,7 @@ pub(super) fn switch_response(ui: &mut egui::Ui, text: &str, on: bool) -> egui::
     let label = RichText::new(text).color(if on { on_accent() } else { ink() });
     let mut b = egui::Button::new(label).min_size(Vec2::new(56.0, 26.0)).corner_radius(CornerRadius::same(6));
     b = if on { b.fill(accent_fill()) } else { b.fill(card_hi()).stroke(Stroke::new(1.0_f32, line())) };
-    ui.add(b)
+    crate::theme::add_steady(ui, b)
 }
 
 fn value_widget(ui: &mut egui::Ui, meta: Option<&Param>, v: &Value) -> (Option<Value>, bool) {
