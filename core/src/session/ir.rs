@@ -72,7 +72,7 @@ impl Session {
             ]),
         )?;
         self.browse_open = false;
-        std::thread::sleep(SETTLE_FLASH);
+        self.after_flash_write();
         Ok(())
     }
 
@@ -80,7 +80,7 @@ impl Session {
         self.open_browse();
         self.request(op::RENAME_IR, Value::map(vec![(IR_SLOT, Value::int(slot)), (key::NAME, wire_name(name, IR_NAME_MAX))]))?;
         self.browse_open = false;
-        std::thread::sleep(SETTLE_FLASH);
+        self.after_flash_write();
         Ok(())
     }
 
@@ -88,7 +88,7 @@ impl Session {
         self.open_browse();
         self.request(op::DELETE_IR, Value::map(vec![(IR_SLOT, Value::int(slot))]))?;
         self.browse_open = false;
-        std::thread::sleep(SETTLE_FLASH);
+        self.after_flash_write();
         Ok(())
     }
 }
