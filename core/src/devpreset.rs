@@ -881,6 +881,9 @@ impl DevicePreset {
     pub fn tone_for_tests_set_current_snapshot(&mut self, i: usize) {
         if let Some(v) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, 6]) {
             *v = Value::int(i as i64);
+        }
+    }
+
     /// Put a wrong count of controller records in the snapshot section (to test finding and correcting it).
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]

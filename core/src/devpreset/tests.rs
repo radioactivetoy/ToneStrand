@@ -1104,6 +1104,8 @@ fn a_knob_that_holds_another_snapshots_value_than_the_stored_one_is_found() {
     // Showing the snapshot makes the knob hold what is stored.
     assert!(d.show_snapshot(1));
     assert!(d.snapshot_value_mismatches().is_empty());
+}
+
 /// Every knob of the blocks in a preset, as (wire number, index).
 fn test_knobs(d: &DevicePreset) -> Vec<(i64, usize)> {
     d.slots().iter().filter(|s| s.kind == Kind::Block).flat_map(|s| (0..s.values.len()).map(move |i| (s.wire_block(), i))).collect()
