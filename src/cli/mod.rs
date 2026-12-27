@@ -123,7 +123,8 @@ fn read_preset(f: &str) -> Option<devpreset::DevicePreset> {
 
 /// A session to the first USB pedal, or to a paired ToneStrand Box at `host`.
 fn open_session(host: Option<&str>) -> Option<session::Session> {
-    let w: Box<dyn wire::Wire> = if let Some(host) = host {
+    type Make = Box<dyn FnMut() -> Result<Box<dyn wire::Wire>, String>>;
+    let (make, pause): (Make, std::time::Duration) = if let Some(host) = host {
         let settings = boxes::Settings::load();
         // A box behind a forwarder ("192.168.1.5:8080") uses the pairing saved for its address.
         let bare = host.rsplit_once(':').filter(|(h, _)| !h.contains(':')).map_or(host, |(h, _)| h);
@@ -134,16 +135,26 @@ fn open_session(host: Option<&str>) -> Option<session::Session> {
             bad!("no saved pairing for {host}");
             return None;
         };
-        Box::new(need(wire::BoxWire::open(host, &token, "box"), "the box")?)
+        let host = host.to_owned();
+        (
+            Box::new(move || {
+                wire::BoxWire::open(&host, &token, "box").map(|w| Box::new(w) as Box<dyn wire::Wire>).map_err(|e| format!("the box: {e}"))
+            }),
+            std::time::Duration::from_millis(2000),
+        )
     } else {
         let pedals = wire::list_usb_pedals();
         let Some(p) = pedals.first() else {
             bad!("no USB pedal found (name a ToneStrand Box address as the last argument to use one)");
             return None;
         };
-        Box::new(need(wire::UsbWire::open(p.pid), "the pedal")?)
+        let pid = p.pid;
+        (
+            Box::new(move || wire::UsbWire::open(pid).map(|w| Box::new(w) as Box<dyn wire::Wire>).map_err(|e| format!("the pedal: {e}"))),
+            std::time::Duration::from_millis(500),
+        )
     };
-    need(session::Session::open(w), "the session")
+    need(session::Session::open_retrying(make, pause), "the session")
 }
 
 /// A pedal document from a file, or from a slot of the pedal ("42B").

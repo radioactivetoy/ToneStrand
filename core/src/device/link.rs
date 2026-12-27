@@ -47,17 +47,17 @@ pub fn connect(target: Target, repaint: impl Fn() + Send + 'static) -> Link {
             repaint();
         };
         send(Event::Busy("Connecting...".into()));
-        let wire: Result<Box<dyn Wire>, String> = match target {
-            Target::Usb { pid } => UsbWire::open(pid).map(|w| Box::new(w) as Box<dyn Wire>),
-            Target::Box { host, token, label } => BoxWire::open(&host, &token, &label).map(|w| Box::new(w) as Box<dyn Wire>),
+        // A box takes about 1.5 s after a session to be ready for the next one, so a second try waits a little longer.
+        type Make = Box<dyn FnMut() -> Result<Box<dyn Wire>, String>>;
+        let (retry_after, make): (Duration, Make) = match target {
+            Target::Usb { pid } => (Duration::from_millis(500), Box::new(move || UsbWire::open(pid).map(|w| Box::new(w) as Box<dyn Wire>))),
+            Target::Box { host, token, label } => {
+                (Duration::from_millis(2000), Box::new(move || BoxWire::open(&host, &token, &label).map(|w| Box::new(w) as Box<dyn Wire>)))
+            }
         };
-        let wire = match wire {
-            Ok(w) => w,
-            Err(e) => return send(Event::Failed(e)),
-        };
-        let mut s = match Session::open(wire) {
+        let mut s = match Session::open_retrying(make, retry_after) {
             Ok(s) => s,
-            Err(e) => return send(Event::Failed(e.to_string())),
+            Err(e) => return send(Event::Failed(e)),
         };
         if let Some(pid) = s.product_id() {
             send(Event::ProductId(pid));
