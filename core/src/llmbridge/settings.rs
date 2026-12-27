@@ -142,6 +142,10 @@ pub struct LlmSettings {
     /// May the assistant write a preset into a pedal slot (`save_to_slot`)? Off until the player chooses. Every write
     /// makes a backup of the slot first, and Allowed was confirmed by the player when they picked it.
     pub slot_write: Access,
+    /// May the assistant read the player's `.hlx` files in the library, open one as a draft, and save a draft as a new
+    /// `.hlx` there (`list_hlx_files`, `open_hlx`, `save_hlx`)? Ask each time asks before each file is written; reading
+    /// needs only that it is not Off. It never overwrites a file and never touches files outside the library.
+    pub hlx_files: Access,
 }
 
 impl LlmSettings {
@@ -183,6 +187,7 @@ impl Default for LlmSettings {
             listen: false,
             levels: LevelReference::default(),
             slot_write: Access::Off,
+            hlx_files: Access::Off,
         }
     }
 }

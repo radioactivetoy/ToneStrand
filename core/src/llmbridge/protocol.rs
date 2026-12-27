@@ -200,6 +200,17 @@ pub enum Call {
         new_file: bool,
     },
     /// One whole change: all steps are checked together, shown as one card, and undone together.
+    /// The names of the `.hlx` files in the player's library (only when the player allowed it).
+    ListHlxFiles,
+    /// Open a library `.hlx` as a draft tab, converted for the player's unit (what could not be carried over is listed).
+    OpenHlx {
+        name: String,
+    },
+    /// Save a draft as a new `.hlx` file in the library's "Assistant presets" folder; never overwrites.
+    SaveHlx {
+        from: Option<String>,
+        name: Option<String>,
+    },
     /// Write a preset into a pedal slot (only when the player allowed it; a backup of the slot is made first).
     SaveToSlot {
         slot: String,
@@ -257,6 +268,9 @@ impl Call {
             Call::ReadSavedPreset { .. } => "read_saved_preset",
             Call::RememberTaste { .. } => "remember_taste",
             Call::SaveToSlot { .. } => "save_to_slot",
+            Call::ListHlxFiles => "list_hlx_files",
+            Call::OpenHlx { .. } => "open_hlx",
+            Call::SaveHlx { .. } => "save_hlx",
             Call::Edit { .. } => "edit_preset",
             Call::CreateDraft { .. } => "create_draft",
             Call::CreateVariations { .. } => "create_variations",
@@ -265,7 +279,15 @@ impl Call {
 
     /// Whether the call only reads.
     pub fn is_read_only(&self) -> bool {
-        !matches!(self, Call::Edit { .. } | Call::CreateDraft { .. } | Call::CreateVariations { .. } | Call::SaveToSlot { .. })
+        !matches!(
+            self,
+            Call::Edit { .. }
+                | Call::CreateDraft { .. }
+                | Call::CreateVariations { .. }
+                | Call::SaveToSlot { .. }
+                | Call::OpenHlx { .. }
+                | Call::SaveHlx { .. }
+        )
     }
 }
 
@@ -547,6 +569,12 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
             gear: s(args, "gear").map(|g| text(&g, 20)),
             limit: args.get("limit").and_then(Value::as_u64).map_or(8, |n| n.clamp(1, 15) as usize),
         },
+        "list_hlx_files" => Call::ListHlxFiles,
+        "open_hlx" => Call::OpenHlx { name: text(&need_s(args, "name")?, 100) },
+        "save_hlx" => Call::SaveHlx {
+            from: s(args, "from").map(|f| text(&f, 60)).filter(|f| !f.trim().is_empty()),
+            name: s(args, "name").map(|n| text(&n, 60)).filter(|n| !n.trim().is_empty()),
+        },
         "save_to_slot" => Call::SaveToSlot {
             slot: text(&need_s(args, "slot")?, 8),
             from: s(args, "from").map(|f| text(&f, 60)).filter(|f| !f.trim().is_empty()),
@@ -760,6 +788,9 @@ pub fn tool_schemas() -> Value {
         tool("plan_snapshot_levels", "Level the snapshots of the loaded preset: from the loudness you measured for each snapshot (listen_to_pedal, same method every time), say how far each has to move to match the reference snapshot (or sit 'offsets_db' above or below it) and the next value of the ONE level knob you choose (slot and param, e.g. a block's output or channel volume). Reads the preset, changes nothing. After you change the knobs and measure again, call it again with the earlier tries in 'earlier' so it learns the knob's real effect; stop when all are within tolerance. If the knob is shared by all snapshots it tells you to use a draft.", json!({"slot": {"type": "integer"}, "param": {"type": "string", "description": "The level knob, by name."}, "measured": {"type": "array", "items": {"type": "object", "properties": {"snapshot": {"type": "integer"}, "loudness": {"type": "number", "description": "heard loudness (LUFS) or loudness_vs_dry_lu: the same measure for every snapshot."}, "earlier": {"type": "array", "items": {"type": "object", "properties": {"knob_value": {"type": "number"}, "loudness": {"type": "number"}}, "required": ["knob_value", "loudness"]}}}, "required": ["snapshot", "loudness"]}}, "reference": {"type": "integer", "description": "The snapshot that stays as it is. Default: the first measured."}, "offsets_db": {"type": "array", "items": {"type": "object", "properties": {"snapshot": {"type": "integer"}, "db": {"type": "number", "description": "Wanted dB above (negative: below) the reference."}}, "required": ["snapshot", "db"]}}, "tolerance_db": {"type": "number", "description": "Default 0.5."}}), &["slot", "param", "measured"]),
         tool("check_preset", "A read-only check-up of the loaded preset: blocks that are off in every snapshot, blocks that do nothing (Mix or Level at the minimum), and, when you pass measurements from listen_to_pedal, clipping, little headroom, a muddy, boomy, harsh or fizzy curve, and (with a recording made while the player is silent) hum or hiss. It suggests and changes nothing: report the findings in plain words, say they are rules of thumb, and ask before changing anything.", json!({"heard": {"type": "object", "description": "From a listen_to_pedal answer's 'heard': peak_dbfs, rms_dbfs, clipping and curve (the list of hz/db points).", "properties": {"peak_dbfs": {"type": "number"}, "rms_dbfs": {"type": "number"}, "clipping": {"type": "boolean"}, "curve": {"type": "array", "items": {"type": "object", "properties": {"hz": {"type": "number"}, "db": {"type": "number"}}, "required": ["hz", "db"]}}}}, "noise_rms_dbfs": {"type": "number", "description": "heard.rms_dbfs of a recording made while the player was NOT playing."}}), &[]),
         tool("create_variations", "Make 2 or 3 versions of one sound, as separate drafts named 'Name A', 'Name B', 'Name C' (new tabs; nothing reaches the pedal), so the player can flip between the tabs and judge the tone. Each version changes ONE decision (say it in 'what_differs': the amp, the drive, the reverb...) and keeps everything else, including the final level, the same. Loudness is not matched automatically: a draft cannot be measured until it is on the pedal, so keep the output levels the same and tell the player to turn down whichever sounds louder before judging; after the player loads them you can level them with plan_snapshot_levels.", json!({"name": {"type": "string", "description": "Up to 14 characters; 'A', 'B', 'C' is added."}, "summary": {"type": "string"}, "variations": {"type": "array", "minItems": 2, "maxItems": 3, "items": {"type": "object", "properties": {"what_differs": {"type": "string", "description": "The one decision this version changes."}, "blocks": {"type": "array", "items": {"type": "object", "properties": block_props(), "required": ["model"]}}, "snapshot_names": {"type": "array", "items": {"type": "string"}}}, "required": ["what_differs", "blocks"]}}, "tempo_bpm": {"type": "number"}, "unit": {"type": "string", "description": "Leave out unless the player asked for another unit."}, "sources": sources_schema()}), &["name", "variations"]),
+        tool("list_hlx_files", "The names of the .hlx files (Helix/HX Edit preset files) in the player's library, without their locations. Works only if the player allowed .hlx files (Settings > Assistant > What the assistant may do).", json!({}), &[]),
+        tool("open_hlx", "Open one of the player's library .hlx files (a name from list_hlx_files) as a draft tab, converted for the unit ToneStrand is set to, and read it back like get_loaded_preset. It lists what could not be carried over (effects the unit lacks, positions beyond its paths). The file itself is never changed; edit the draft with edit_preset. Works only if the player allowed .hlx files.", json!({"name": {"type": "string"}}), &["name"]),
+        tool("save_hlx", "Save a draft as a NEW .hlx file in the library's 'Assistant presets' folder, for HX Edit or sharing. It never overwrites a file (a number is added to the name when it exists) and cannot write anywhere else. 'from' is the draft's name (omit for the draft you are working on). Works only if the player allowed .hlx files; they may be asked each time. The answer lists what the conversion left out or changed.", json!({"from": {"type": "string"}, "name": {"type": "string", "description": "File name without extension."}}), &[]),
         tool("save_to_slot", "Write a preset into a pedal slot, replacing what the slot holds. Works only if the player allowed it (Settings > Assistant > What the assistant may do): otherwise it is refused and you tell the player what you would have saved and where. ToneStrand backs the slot up first, shows the player what will be replaced (unless they set it to Allowed), and checks the preset fits the unit; it never writes a preset made for another unit. 'from' is the name of a draft tab you made; leave it out to save the preset loaded on the pedal as it is now. Pick the slot with the player, from select_preset list=true: never overwrite a slot the player has not named or agreed to, and say which preset it holds. Needs a connected pedal.", json!({"slot": {"type": "string", "description": "The slot as the unit shows it, such as \"01A\" or \"12C\"."}, "from": {"type": "string", "description": "A draft's name. Omit for the loaded preset."}, "name": {"type": "string", "description": "The name in the slot (the pedal keeps 16 plain characters). Omit to keep the preset's own name."}}), &["slot"]),
         tool("select_preset", "Level or compare several of the player's presets: list=true gives the presets of the pedal's current list with their slot names (01A, 01B...) and which is loaded; preset=\"01B\" loads that slot on the pedal; back=true returns to the preset the player started on. It only selects: nothing is edited or saved. Refused while the loaded preset has unsaved changes that ToneStrand can see (ask the player to save or undo them first); changes made on the pedal's own knobs and switches cannot be seen, so the player is warned when they approve (once per session). Finish a round with back=true. Needs a connected pedal.", json!({"list": {"type": "boolean"}, "preset": {"type": ["string", "integer"], "description": "The slot name as the unit shows it, such as \"01A\" or \"12C\" (most reliable), or the preset's name (refused with the matching slots when several or only part of a name match), or its number in the list from 1. Unknown slots are refused, never guessed."}, "back": {"type": "boolean"}}), &[]),
         tool("select_snapshot", "Switch the pedal to one of the loaded preset's own snapshots (1 to N) so you can compare them with listen_to_pedal, or pass back=true to return to the snapshot the player was on before you started. It only selects: nothing is edited or saved, and it needs a connected pedal. The player approves once per session. Warning to pass on: if the pedal's Snapshot Edits setting is Discard, unsaved changes in the snapshot being left are lost, so ask the player to save on the pedal first if they have unsaved edits. When you finish a round, go back with back=true.", json!({"snapshot": {"type": "integer", "description": "From 1."}, "back": {"type": "boolean", "description": "true: return to the snapshot the player started on."}}), &[]),
@@ -839,7 +870,7 @@ mod tests {
     fn every_listed_tool_is_known_to_the_parser() {
         let list = tool_schemas();
         let names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 26);
+        assert_eq!(names.len(), 29);
         for n in names {
             // Missing arguments are a Bad, never NotAllowed.
             assert!(!matches!(parse_call(n, &json!({})), Err(ProtocolError::NotAllowed(_))), "{n}");

@@ -58,6 +58,17 @@ impl App {
             changed |= access_bool_row(ui, "Read my saved presets", &mut l.read_saved, "So you can ask for \"a lead like my Pneuma one\". It sees the effects, settings and snapshots of presets saved in your library and backups. It cannot change or delete them, and file locations are not shared.");
             changed |= access_bool_row(ui, "Remember my taste", &mut l.remember_taste, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
             changed |= access_bool_row(ui, "Look for NAM captures on TONE3000 (my pedal runs them)", &mut l.captures, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
+            let mut hlx = l.hlx_files;
+            if access_row(
+                ui,
+                "Use my .hlx files (library)",
+                &[Access::Off, Access::Ask, Access::Allowed],
+                &mut hlx,
+                "Lets the assistant list the .hlx files in your library, open one as a draft (the file is never changed) and save a draft as a new .hlx in the folder \"Assistant presets\". It sees file names only, never where they are, and never overwrites a file. Ask each time confirms every file it writes; reading needs only that this is not Off.",
+            ) {
+                l.hlx_files = hlx;
+                changed = true;
+            }
             let mut slot = l.slot_write;
             if access_row(
                 ui,

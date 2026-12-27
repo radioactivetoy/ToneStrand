@@ -129,6 +129,7 @@ const VIA_BOX: &str = "cannot listen now: the pedal is connected through a ToneS
 pub(super) struct Llm {
     pub(super) preset: super::llm_preset::PresetState,
     pub(super) slot: super::llm_slot::SlotState,
+    pub(super) hlx: super::llm_hlx::HlxState,
     snap_ask: Option<SnapAsk>,
     snap_wait: Option<SnapWait>,
     /// The person allowed the assistant to switch snapshots for this session.
@@ -163,7 +164,7 @@ pub(super) struct Llm {
     /// The person allowed live editing of the pedal for this session.
     live_ok: bool,
     /// The tab the assistant is editing in drafts mode.
-    work_doc: Option<u64>,
+    pub(super) work_doc: Option<u64>,
     audit: Option<Audit>,
     /// "Undo all" was pressed while the preset holds changes of the player's own: the names of those tabs, waiting for
     /// the answer to the warning.
@@ -275,6 +276,7 @@ impl App {
         self.llm_snapshot_confirm(now);
         self.llm_preset_poll(now);
         self.llm_slot_poll(now);
+        self.llm_hlx_poll(now);
         self.llm_sweep_poll();
         self.llm_restore_poll();
         self.llm_listen_poll();
@@ -328,6 +330,7 @@ impl App {
         self.llm.snap_ok = false;
         self.llm_preset_stop();
         self.llm_slot_stop("declined: the player switched the assistant off.");
+        self.llm_hlx_stop();
         self.llm.server = None;
         self.llm.live_ok = false;
         self.llm.error = None;
@@ -402,6 +405,9 @@ impl App {
                 }
                 Err(e) => Reply::err(e),
             }),
+            Call::ListHlxFiles => Some(self.llm_list_hlx()),
+            Call::OpenHlx { name } => Some(self.llm_open_hlx(name)),
+            Call::SaveHlx { from, name } => self.llm_save_hlx(from.as_deref(), name.as_deref(), &reply),
             Call::SaveToSlot { slot, from, name } => self.llm_save_to_slot(slot, from.as_deref(), name.as_deref(), &reply),
             Call::SelectPreset { target } => self.llm_select_preset(target.clone(), &reply),
             Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
@@ -1037,7 +1043,7 @@ impl App {
         self.push_llm_draft(preset.clone(), &name)
     }
 
-    fn push_llm_draft(&mut self, preset: crate::devpreset::DevicePreset, name: &str) -> usize {
+    pub(super) fn push_llm_draft(&mut self, preset: crate::devpreset::DevicePreset, name: &str) -> usize {
         let id = next_doc_id();
         let short: String = name.chars().take(16).collect();
         self.docs.push(Doc {
@@ -1061,7 +1067,7 @@ impl App {
     }
 
     /// A pedal-format preset saved in the backups or the library, to start a draft from. Only read; at most a few files are tried.
-    fn llm_template_from_files(&self, fits: &dyn Fn(&DevicePreset) -> bool) -> Option<(DevicePreset, String)> {
+    pub(super) fn llm_template_from_files(&self, fits: &dyn Fn(&DevicePreset) -> bool) -> Option<(DevicePreset, String)> {
         let mut files: Vec<PathBuf> = self.backup_dirs().iter().flat_map(|d| backups::scan_backups(d)).map(|b| b.path).collect();
         if let Ok(rd) = std::fs::read_dir(&self.library_dir) {
             files.extend(rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset"))));
@@ -1313,6 +1319,7 @@ impl App {
         }
         self.llm_preset_card(ctx);
         self.llm_slot_card(ctx);
+        self.llm_hlx_card(ctx);
         if let Some(a) = &self.llm.snap_ask {
             let mut choice = None;
             let what = match a.target {
@@ -2362,5 +2369,61 @@ mod tests {
         a.llm_stop();
         assert!(rx.try_recv().unwrap().is_error);
         assert!(cmds.try_recv().is_err());
+    }
+
+    fn app_with_library() -> App {
+        let mut a = app_with_preset();
+        let dir = std::env::temp_dir().join(format!("tonestrand-llm-hlx-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        a.library_dir = dir;
+        a
+    }
+
+    #[test]
+    fn hlx_files_are_off_by_default_and_nothing_is_read_or_written() {
+        let mut a = app_with_library();
+        std::fs::write(a.library_dir.join("Mine.hlx"), b"{}").unwrap();
+        for call in [Call::ListHlxFiles, Call::OpenHlx { name: "Mine".into() }, Call::SaveHlx { from: None, name: Some("X".into()) }] {
+            let r = ask(&mut a, call);
+            assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        }
+        assert!(!a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER).exists());
+    }
+
+    #[test]
+    fn a_hlx_is_a_new_file_in_the_assistant_folder_and_never_overwrites() {
+        let mut a = app_with_library();
+        a.settings.llm.hlx_files = Access::Allowed;
+        let json = crate::hlx::blank_for("T", 2162694);
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..2 {
+            assert!(a.llm_hlx_queue(&json, vec![], "Evil name", &tx).is_none());
+            assert!(!rx.try_recv().unwrap().is_error);
+        }
+        let dir = a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER);
+        let mut names: Vec<String> =
+            std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Evil name 2.hlx", "Evil name.hlx"], "a second save adds a number");
+        let list = ask(&mut a, Call::ListHlxFiles);
+        assert!(list.text.contains("Evil name 2") && !list.text.contains(dir.to_string_lossy().as_ref()), "{list:?}");
+        assert!(ask(&mut a, Call::OpenHlx { name: "nope".into() }).is_error);
+    }
+
+    #[test]
+    fn with_ask_a_hlx_waits_for_the_click() {
+        let mut a = app_with_library();
+        a.settings.llm.hlx_files = Access::Ask;
+        let json = crate::hlx::blank_for("T", 2162694);
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(a.llm_hlx_queue(&json, vec![], "Waits", &tx).is_none());
+        assert!(!a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER).exists(), "nothing written before the click");
+        a.llm_hlx_decide(false);
+        assert!(rx.try_recv().unwrap().is_error);
+        assert!(a.llm_hlx_queue(&json, vec![], "Waits", &tx).is_none());
+        a.llm_hlx_decide(true);
+        assert!(!rx.try_recv().unwrap().is_error);
+        assert!(a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER).join("Waits.hlx").exists());
     }
 }
