@@ -139,24 +139,25 @@ impl T3k {
             gear: gear.into(),
             format: "nam".into(),
             license: lic.into(),
-            description: "A capture of a real amp, with the gain low and the tone controls at noon. Close-miked.".into(),
+            description: "A made-up capture for a picture: the gain low and the tone controls at noon.".into(),
+            images: vec![format!("demo:{id}")],
             downloads_count: dl,
             favorites_count: dl / 40,
             a2_models_count: 2,
             sizes: vec!["lite".into(), "standard".into()],
             user: tone3000::api::Creator { display_name: who.into(), is_verified: true, ..Default::default() },
             published_at: "2026-12-10T10:00:00+00:00".into(),
-            makes: vec![Named { name: "Soldano SLO-100".into(), ..Default::default() }],
+            makes: vec![Named { name: "Example Amps".into(), ..Default::default() }],
             tags: vec![Named { name: "clean".into(), ..Default::default() }, Named { name: "crunch".into(), ..Default::default() }],
             ..Default::default()
         };
         let data = vec![
-            tone("1", "Soldano SLO-100 Clean", "Splawn Sound", "amp-cab", "t3k", 20815),
-            tone("2", "Tube Screamer TS808", "Jo Pedals", "pedal", "cc-by", 4320),
-            tone("3", "Marshall Silver Jubilee - Drive", "AmalgamAudio", "amp-cab", "cc-by-nc", 987),
-            tone("4", "Fender Deluxe Reverb", "Studio Seven", "amp", "cco", 312),
-            tone("5", "EVH 5150iii Ivory FULL Pack", "AmpsPedalsPickups", "amp", "t3k", 100_400),
-            tone("6", "Friedman JOSE 20 Head", "ralfstoney", "amp", "cc-by", 1007),
+            tone("1", "Clean Combo", "Example Sounds", "amp-cab", "t3k", 20815),
+            tone("2", "Overdrive Pedal", "Sample Pedals", "pedal", "cc-by", 4320),
+            tone("3", "Crunch Head - Drive", "Demo Audio", "amp-cab", "cc-by-nc", 987),
+            tone("4", "Tweed Combo", "Studio Demo", "amp", "cco", 312),
+            tone("5", "High Gain Head Full Pack", "Test Captures", "amp", "t3k", 100_400),
+            tone("6", "British Head 20", "Sample Maker", "amp", "cc-by", 1007),
         ];
         let models = vec![
             Model { id: "m1".into(), name: "Clean".into(), size: "lite".into(), ..Default::default() },
@@ -179,12 +180,7 @@ impl T3k {
                     .collect(),
             )),
             updates: Some(vec![Checked {
-                source: Source {
-                    tone_title: "Fender Deluxe Reverb".into(),
-                    model_name: "Lite".into(),
-                    model_id: "x".into(),
-                    ..Default::default()
-                },
+                source: Source { tone_title: "Tweed Combo".into(), model_name: "Lite".into(), model_id: "x".into(), ..Default::default() },
                 status: Status::Newer(Model::default()),
             }]),
             ..Default::default()

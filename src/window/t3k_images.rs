@@ -76,6 +76,27 @@ impl Thumbs {
         if url.is_empty() {
             return None;
         }
+        // "demo:<n>" is a plain gradient made here, for pictures of the page with made-up results (`TONESTRAND_T3K=demo`).
+        if let Some(n) = url.strip_prefix("demo:").and_then(|n| n.parse::<u32>().ok()) {
+            if !self.slots.contains_key(url) {
+                let (w, h) = (240usize, 160usize);
+                let hue = (n * 47 % 360) as f32;
+                let px = (0..w * h)
+                    .map(|i| {
+                        let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                        let c: egui::Color32 =
+                            egui::ecolor::Hsva::new(hue / 360.0 + 0.08 * x, 0.35, 0.28 + 0.3 * (1.0 - y) * (0.4 + 0.6 * x), 1.0).into();
+                        c
+                    })
+                    .collect();
+                let img = egui::ColorImage::new([w, h], px);
+                self.slots.insert(url.to_owned(), Slot::Ready(ctx.load_texture(format!("t3k:{url}"), img, egui::TextureOptions::LINEAR)));
+            }
+            return match self.slots.get(url) {
+                Some(Slot::Ready(t)) => Some(t),
+                _ => None,
+            };
+        }
         if !self.slots.contains_key(url) {
             if self.in_flight >= AT_ONCE {
                 return None;

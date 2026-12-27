@@ -40,10 +40,8 @@ change is heard at once. Drag the list's edge in, or press the arrow at its top,
 
 ![The editor with the preset list closed to a slim strip at the left edge](docs/images/editor-list-closed.png)
 
-![The IRs page listing the 47 User IRs on the pedal, with buttons to send, download, rename and remove them](docs/images/pedal-irs.png)
-
-*The pedal's User IRs: which of the 128 slots are in use, with download, rename, remove and
-"Send IRs or NAM captures" (the slot is backed up first).*
+The **IRs** page lists the pedal's User IRs: which of the 128 slots are in use, with download, rename, remove and
+"Send IRs or NAM captures" (the slot is backed up first).
 
 ![The Command Center tab of the Controllers card: a grid of the pedal's triggers (six instant commands, five footswitches, two expression pedals) with the selected trigger's command and values below](docs/images/command-center.png)
 
