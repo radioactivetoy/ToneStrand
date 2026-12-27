@@ -1180,3 +1180,69 @@ fn real_presets_round_trip_report() {
         println!("{n:6}  {k}");
     }
 }
+
+mod key_12 {
+    use super::*;
+
+    /// A made-up key 12: 128 text entries of 32 characters and a zero byte, like the lists a pedal keeps.
+    fn with_key_12(mut d: DevicePreset) -> DevicePreset {
+        let entries = (0..128).map(|i| Value::str(&format!("{:032x}\0", i * 7919 + 1))).collect();
+        let Value::Map(pairs, _) = &mut d.tone else { panic!("tone is a map") };
+        pairs.push((Value::int(12), Value::Array(entries, crate::msgpack::AUTO)));
+        d
+    }
+
+    fn words(d: &DevicePreset) -> Vec<u32> {
+        d.table.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    }
+
+    fn start_of_key_12(bytes: &[u8]) -> usize {
+        // key 12 is the last key and its value is an array16 of 128 entries: fixint 12, then dc 00 80
+        bytes.windows(4).rposition(|w| w == [0x0c, 0xdc, 0x00, 0x80]).expect("key 12 is in the document")
+    }
+
+    #[test]
+    fn the_table_states_the_end_at_the_start_of_key_12_when_it_is_present() {
+        let plain = DevicePreset::paths_for_tests(vec![]);
+        let d = with_key_12(plain);
+        let bytes = d.encode();
+        let back = DevicePreset::parse(&bytes).unwrap();
+        let w = words(&back);
+        let at = start_of_key_12(&bytes) as u32;
+        assert_eq!(w[10], at);
+        assert_eq!(w[11], at);
+        assert!(at < bytes.len() as u32, "the end leaves key 12 out");
+        // what the pedal sent comes back byte for byte, and writing it twice changes nothing
+        assert_eq!(back.encode(), bytes);
+        assert_eq!(back.encode_checked().unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_table_as_the_pedal_wrote_it_is_kept_byte_for_byte() {
+        let d = with_key_12(DevicePreset::paths_for_tests(vec![]));
+        let bytes = d.encode();
+        let again = DevicePreset::parse(&bytes).unwrap();
+        // the stored table is the one the pedal would state: parsing and writing does not move it
+        assert_eq!(again.table, d.computed_table().unwrap());
+        assert_eq!(again.encode(), bytes);
+    }
+
+    #[test]
+    fn without_key_12_the_end_is_the_end_of_the_document() {
+        let d = DevicePreset::paths_for_tests(vec![]);
+        let bytes = d.encode();
+        let w = words(&DevicePreset::parse(&bytes).unwrap());
+        assert_eq!(w[10] as usize, bytes.len());
+        assert_eq!(w[11] as usize, bytes.len());
+    }
+
+    #[test]
+    fn editing_a_preset_with_key_12_keeps_key_12_and_the_end_before_it() {
+        let mut d = with_key_12(DevicePreset::paths_for_tests(vec![]));
+        d.set_tempo(97.0);
+        let bytes = d.encode_checked().unwrap();
+        let back = DevicePreset::parse(&bytes).unwrap();
+        assert!(back.tone.get(12).is_some(), "key 12 is still there");
+        assert_eq!(words(&back)[10] as usize, start_of_key_12(&bytes));
+    }
+}
