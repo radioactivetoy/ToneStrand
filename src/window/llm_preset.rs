@@ -38,6 +38,16 @@ pub(super) struct PresetState {
 }
 
 impl PresetState {
+    /// Remember where the player's own preset is (the first time only), so `back` and switching off can return to it.
+    pub(super) fn keep_home(&mut self, home: (i64, i64, String)) {
+        self.home.get_or_insert(home);
+    }
+
+    /// The list position (from 0) of the player's own preset, when it is remembered.
+    pub(super) fn home_slot(&self) -> Option<usize> {
+        self.home.as_ref().map(|h| h.1.max(0) as usize)
+    }
+
     /// The pedal went away: nothing allowed or remembered for it carries over to the next connection.
     pub(super) fn forget_pedal(&mut self) {
         self.ask = None;

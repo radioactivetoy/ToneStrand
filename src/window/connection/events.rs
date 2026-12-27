@@ -320,6 +320,35 @@ impl App {
                     })
                 };
                 let mut preset = preset;
+                // A preset the pedal handed over whose knobs on snapshots disagree with the snapshot it is on plays the
+                // knobs' values until another snapshot is picked: say so, so that what the window shows is not a surprise.
+                if asked {
+                    let off = preset.snapshot_value_mismatches();
+                    if !off.is_empty() {
+                        let snap = preset.snapshot_names().get(preset.current_snapshot()).cloned().unwrap_or_default();
+                        self.note(
+                            LogLevel::Info,
+                            format!(
+                                "{name}: {} knob(s) hold other values than the ones stored for snapshot \"{snap}\" (the pedal plays the knobs' values until you pick another snapshot).",
+                                off.len()
+                            ),
+                        );
+                    }
+                }
+                // A preset whose controller table and snapshot values do not fit the way the pedal reads them is recalled wrongly on a
+                // snapshot switch. Said once when it is loaded by hand; "Repair table" next to Save on pedal puts it right.
+                if asked {
+                    let problems = preset.controller_table_problems();
+                    if !problems.is_empty() {
+                        self.note(
+                            LogLevel::Bad,
+                            format!(
+                                "{name}: its controller table and snapshot values do not match the way the pedal reads them ({}). The pedal recalls some knobs' values wrongly when you switch snapshots. \"Repair table\" next to Save on pedal puts it in order on the pedal, and Save on pedal does it first too.",
+                                problems.join("; ")
+                            ),
+                        );
+                    }
+                }
                 if let Some(i) = existing {
                     // The pedal keeps its running tempo outside the preset it hands over, so a copy read after our own edit says
                     // the saved tempo. The same preset, still loaded, keeps the tempo the unit reported.

@@ -63,6 +63,14 @@ pub(super) fn live_ops(s: &mut Session, send: &dyn Fn(Event), cmd: Cmd) -> Resul
             read_live(s, send)?;
             send(Event::Done("Effect put back on the pedal (Save on pedal keeps it)".into()));
         }
+        Cmd::Audition { doc, name } => {
+            let now = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;
+            super::exec_backup::check_doc_layout(&now, &name, 0, &doc)?;
+            send(Event::Busy("Loading it on the pedal...".into()));
+            s.write_edit_buffer(doc).map_err(|e| e.to_string())?;
+            read_live(s, send)?;
+            send(Event::Done(format!("\"{name}\" is loaded on the pedal to try (not saved; Save on pedal keeps it)")));
+        }
         Cmd::SetSetting { field, value } => {
             let mut doc = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;
             if !doc.set_setting_int(field, value) {
@@ -71,6 +79,16 @@ pub(super) fn live_ops(s: &mut Session, send: &dyn Fn(Event), cmd: Cmd) -> Resul
             s.write_edit_buffer(doc.encode_checked()?).map_err(|e| e.to_string())?;
             read_live(s, send)?;
             send(Event::Done("Changed on the pedal (Save on pedal keeps it)".into()));
+        }
+        Cmd::RepairTable => {
+            let doc = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;
+            let Some(fixed) = doc.with_consistent_table() else {
+                send(Event::Done("The controller table is already in order".into()));
+                return Ok(());
+            };
+            s.write_edit_buffer(fixed.encode_checked()?).map_err(|e| e.to_string())?;
+            read_live(s, send)?;
+            send(Event::Done("Controller table put in order on the pedal (Save on pedal keeps it)".into()));
         }
         Cmd::CopySnapshot { from, to, keep_name } => {
             send(Event::Busy("Copying the snapshot...".into()));
