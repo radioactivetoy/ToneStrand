@@ -72,7 +72,7 @@ fn is_snapshot_op(op: &Op) -> bool {
 }
 
 fn is_midi_cc_op(op: &Op) -> bool {
-    matches!(op, Op::OnOffCc { .. })
+    matches!(op, Op::OnOffCc { .. } | Op::UnassignCc { .. })
 }
 
 fn is_controller_op(op: &Op) -> bool {
@@ -2998,5 +2998,11 @@ mod tests {
         assert!(a.llm_audition("Lead idea", &tx).is_none());
         assert!(matches!(cmds.try_recv().unwrap(), Cmd::Audition { .. }));
         assert!(!rx.try_recv().unwrap().is_error);
+    }
+
+    #[test]
+    fn taking_a_knob_off_a_midi_cc_follows_the_midi_setting() {
+        assert!(is_midi_cc_op(&Op::UnassignCc { slot: 0, param: "Drive".into(), cab: false }));
+        assert!(!is_controller_op(&Op::UnassignCc { slot: 0, param: "Drive".into(), cab: false }));
     }
 }
