@@ -19,7 +19,10 @@ members = [".", "core"]
 [dependencies]
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "flac", "mp3", "ogg", "vorbis", "isomp4", "aac"] }
 tonestrand-core = { path = "core" }
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+# The screen reader link (`accesskit`) is on for Windows and macOS only, in the target sections below. On Linux it comes with
+# accesskit_unix, atspi and zbus 5, and zbus before 6.9 has RUSTSEC-2026-0724; no published accesskit_unix uses zbus 6 yet.
+# Switch it back on for Linux (add "accesskit" to the Linux eframe line) once accesskit_unix needs zbus 6.9 or newer.
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow"] }
 # egui 0.38 no longer bundles its emoji fonts unless asked (the icons on buttons, like the gear and the arrows, come from them);
 # eframe has no switch for it, so the feature is turned on here (features add up across the same crate).
 egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
@@ -39,10 +42,11 @@ libc = "0.2"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rfd = "0.18"
 
+
 # Linux and the BSDs: eframe (winit) needs a window system chosen at build time; both are loaded when the program runs,
 # so one binary works on X11 and on Wayland and needs no development packages to build.
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
-eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit", "x11", "wayland"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 # The assistant's ears (src/audio.rs) need the ALSA development package here, so they are a feature: `--features linux-audio`.
 cpal = { version = "0.15", optional = true }
 
@@ -70,6 +74,9 @@ webbrowser = { path = "vendor/webbrowser" }
 # windows-link: on the GNU toolchain, plain declarations and import libraries instead of `raw-dylib`, which would need
 # `dlltool` and the assembler (neither is in rustup's MinGW folder together). Other targets are unchanged. See docs/BUILDING.md.
 windows-link = { path = "vendor/windows-link" }
+# accesskit_unix: an empty stand-in, so the Linux screen reader link (zbus 5, RUSTSEC-2026-0724) is not in Cargo.lock.
+# Remove it together with switching `accesskit` back on for Linux (see the eframe line above). See docs/BUILDING.md.
+accesskit_unix = { path = "vendor/accesskit_unix" }
 # autocfg: upstream autocfg 1.1.0 (the version Cargo.lock pins) with one change in src/lib.rs: the check of the scratch
 # folder no longer refuses a folder Windows reports as read-only, which OneDrive does for synced folders (a build whose
 # target folder is inside one then fails its probes). Anywhere else the upstream crate builds fine: without this line
@@ -80,6 +87,8 @@ autocfg = { path = "vendor/autocfg" }
 # Linux needs the ALSA development package (libasound2-dev), so it is a feature there: `--features linux-audio`.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 cpal = "0.15"
+# The screen reader link, on here (see the eframe line above for Linux).
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
 
 # Windows only: the pedal's multichannel (ASIO) driver is called through COM, written in Rust (src/asio.rs), so no C
 # compiler is needed. Same `windows` version as cpal uses, so the build has one copy.

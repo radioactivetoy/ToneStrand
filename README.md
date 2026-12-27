@@ -241,6 +241,7 @@ changes your presets. It can also be a Bluetooth MIDI device for setlist apps: t
 | [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) | From download to the first edit: install, connect over USB or a Box, backups, Gig check |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | The messages ToneStrand shows, what they mean and what to do |
 | [docs/BUILDING.md](docs/BUILDING.md) | Toolchains, platform requirements, build and test commands |
+| [docs/INSPECTION.md](docs/INSPECTION.md) | Test builds that an assistant can see and click through (never in a release) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the program is organised: modules, threads, data flow, UI |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The pedal's USB protocol and the box relay (ToneRelay) |
 | [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md) | Preset documents, `.hlx`, `.hxb`/`.hls`, IR `.wav`, NAM conversion |
