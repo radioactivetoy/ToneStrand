@@ -67,6 +67,10 @@ fn fingerprint(kind: &DocKind) -> String {
     }
 }
 
+fn is_snapshot_op(op: &Op) -> bool {
+    matches!(op, Op::SnapshotOn { .. } | Op::SnapshotSet { .. })
+}
+
 fn is_controller_op(op: &Op) -> bool {
     matches!(op, Op::AssignExp { .. } | Op::UnassignExp { .. })
 }
@@ -379,9 +383,12 @@ impl App {
     }
 
     /// Edits that touch expression pedal assignments need the player's setting to allow them.
-    fn llm_controllers_allowed(&self, ops: &[Op]) -> Result<(), String> {
+    fn llm_controllers_allowed(&self, ops: &[Op], live: bool) -> Result<(), String> {
         if self.settings.llm.controllers == Access::Off && ops.iter().any(is_controller_op) {
             return Err("not allowed: the player has not let the assistant assign expression pedals (Settings > Assistant > What the assistant may do). Nothing was changed. Tell them which knob and pedal you would have set up.".into());
+        }
+        if live && self.settings.llm.snapshot_edits == Access::Off && ops.iter().any(is_snapshot_op) {
+            return Err("not allowed: the player has not let the assistant change a snapshot's own settings on the pedal's loaded preset (Settings > Assistant > What the assistant may do). Nothing was changed. Make a draft instead (drafts can change any snapshot), or tell the player what you would have set.".into());
         }
         Ok(())
     }
@@ -948,7 +955,7 @@ impl App {
                 return Some(Reply::err(e));
             }
         }
-        if let Err(e) = self.llm_controllers_allowed(ops) {
+        if let Err(e) = self.llm_controllers_allowed(ops, live) {
             return Some(Reply::err(e));
         }
         let measured = self.llm_measured(live);
@@ -965,6 +972,9 @@ impl App {
         };
         if self.settings.llm.controllers == Access::Ask && ops.iter().any(is_controller_op) {
             plan.approvals.push("expression pedal assignments are set to ask each time".into());
+        }
+        if live && self.settings.llm.snapshot_edits == Access::Ask && ops.iter().any(is_snapshot_op) {
+            plan.approvals.push("changes to a snapshot's own settings on the pedal are set to ask each time".into());
         }
         let needs = !plan.approvals.is_empty() || self.settings.llm.approve_each || (live && !self.llm.live_ok);
         if needs {
@@ -985,15 +995,15 @@ impl App {
 
     /// Apply an edit that is allowed to go ahead: planned again on the preset as it is now, and only if it reads the same as what was shown.
     fn llm_apply(&mut self, summary: &str, ops: &[Op], sources: &[Source], shown: &[String]) -> Reply {
-        // The setting may have changed while the card was open.
-        if let Err(e) = self.llm_controllers_allowed(ops) {
-            return Reply::err(e);
-        }
         let Some(cat) = self.catalog.clone() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
         let (mut i, live) = match self.llm_target() {
             Ok(t) => t,
             Err(e) => return Reply::err(e),
         };
+        // The settings may have changed while the card was open.
+        if let Err(e) = self.llm_controllers_allowed(ops, live) {
+            return Reply::err(e);
+        }
         // Drafts: the first edit starts a copy in its own tab, so the person's own preset is never touched.
         if !live && self.llm.work_doc != Some(self.docs[i].id) {
             i = self.llm_start_draft(i);
@@ -2476,5 +2486,39 @@ mod tests {
         let r = rx.try_recv().unwrap();
         assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
         assert_eq!(a.docs.len(), 1);
+    }
+
+    #[test]
+    fn a_snapshots_own_settings_on_the_pedal_are_off_by_default_and_drafts_are_not_affected() {
+        let mut a = app_with_preset();
+        let (link, _cmds) = Link::for_tests();
+        a.link = Some(link);
+        a.settings.llm.mode = Mode::Live;
+        a.settings.llm.approve_each = false;
+        a.llm.live_ok = true;
+        if let DocKind::Device { origin, preset } = &mut a.docs[0].kind {
+            *origin = Origin::Live { setlist: 0, index: 0 };
+            *preset = preset.clone().with_snapshots_for_tests(2);
+        }
+        a.current = Some((0, 0, "One".into()));
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        let snap = || Call::Edit {
+            summary: "snap".into(),
+            ops: vec![Op::SnapshotOn { snapshot: 1, slot: 0, enabled: false }],
+            sources: Vec::new(),
+        };
+        let r = ask(&mut a, snap());
+        assert!(r.is_error && r.text.contains("not allowed") && r.text.contains("draft"), "{r:?}");
+        a.settings.llm.snapshot_edits = Access::Ask;
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: snap(), reply: tx });
+        let early = rx.try_recv();
+        assert!(early.is_err() && a.llm.pending.len() == 1, "waits for the click even with live editing allowed: {early:?}");
+        // In a draft the setting does not matter.
+        a.llm.pending.clear();
+        a.settings.llm.mode = Mode::Drafts;
+        a.settings.llm.snapshot_edits = Access::Off;
+        let r = ask(&mut a, snap());
+        assert!(!r.text.contains("not allowed"), "{r:?}");
     }
 }

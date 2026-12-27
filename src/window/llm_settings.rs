@@ -58,6 +58,17 @@ impl App {
             changed |= access_bool_row(ui, "Read my saved presets", &mut l.read_saved, "So you can ask for \"a lead like my Pneuma one\". It sees the effects, settings and snapshots of presets saved in your library and backups. It cannot change or delete them, and file locations are not shared.");
             changed |= access_bool_row(ui, "Remember my taste", &mut l.remember_taste, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
             changed |= access_bool_row(ui, "Look for NAM captures on TONE3000 (my pedal runs them)", &mut l.captures, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
+            let mut snap = l.snapshot_edits;
+            if access_row(
+                ui,
+                "Change one snapshot's own settings on the pedal",
+                &[Access::Off, Access::Ask, Access::Allowed],
+                &mut snap,
+                "On the pedal's loaded preset, lets the assistant turn a block on or off, or set a knob that already has its own value per snapshot, in the snapshot that is switched on (it asks you before switching snapshots). Off leaves this to drafts, which can change any snapshot without touching the pedal. Ask each time shows each change and waits for your click.",
+            ) {
+                l.snapshot_edits = snap;
+                changed = true;
+            }
             let mut ctl = l.controllers;
             if access_row(
                 ui,
