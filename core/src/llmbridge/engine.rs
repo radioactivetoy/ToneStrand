@@ -85,6 +85,22 @@ pub enum Change {
         index: usize,
         to: f64,
     },
+    /// A knob on an expression pedal: controller number (the pedal's number from 1), range ends.
+    AssignExp {
+        path: i64,
+        position: usize,
+        cab: bool,
+        index: usize,
+        exp: i64,
+        min: f64,
+        max: f64,
+    },
+    UnassignExp {
+        path: i64,
+        position: usize,
+        cab: bool,
+        index: usize,
+    },
     /// An Input block's source (route number).
     InputSource {
         path: i64,
@@ -241,6 +257,69 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
                 .into_iter()
                 .collect())
         }
+        Change::AssignExp { path, position, cab, index, exp, min, max } => {
+            let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            let w = wire(*path, *position);
+            let fam = family_of_device(preset.guess_device());
+            if *exp < 1 || *exp > fam.exp_count {
+                return Err(format!("this unit has {} expression pedal inputs (1 to {})", fam.exp_count, fam.exp_count));
+            }
+            let mut list = preset.controllers();
+            if list.iter().any(|c| c.kind == 0 && c.wire == w && c.index == *index && c.cab == *cab) {
+                return Err("that knob is already controlled (an expression pedal, snapshots, a footswitch or MIDI): remove that first, or leave it".into());
+            }
+            let (used, most) = preset.assignment_room();
+            if used >= most {
+                return Err(format!("the preset already holds {used} of {most} controller assignments"));
+            }
+            let old = values_of(preset, &s, *cab).get(*index).cloned().ok_or("that knob does not exist")?;
+            let mut c = Ctl::knob(*exp, w, *index);
+            c.cab = *cab;
+            (c.min, c.max, c.cc, c.snaps) = (to_value(&old, *min), to_value(&old, *max), 4, vec![None; preset.snapshot_names().len()]);
+            // The pedal's order: by controller, then slot, then knob (an expression pedal sorts before snapshot control).
+            let at = list.iter().position(|x| (x.controller, x.wire, x.index) > (c.controller, c.wire, c.index)).unwrap_or(list.len());
+            list.insert(at, c);
+            preset.set_controllers(&list);
+            if ctx.live {
+                cmds.push(Cmd::AssignExpression {
+                    block: w,
+                    cab: *cab,
+                    index: *index as i64,
+                    controller: *exp,
+                    min: to_value(&old, *min),
+                    max: to_value(&old, *max),
+                });
+            }
+            Ok(vec![Change::UnassignExp { path: *path, position: *position, cab: *cab, index: *index }])
+        }
+        Change::UnassignExp { path, position, cab, index } => {
+            let w = wire(*path, *position);
+            let fam = family_of_device(preset.guess_device());
+            let mut list = preset.controllers();
+            let Some(at) = list.iter().position(|c| c.kind == 0 && c.wire == w && c.index == *index && c.cab == *cab) else {
+                return Err("that knob has no controller".into());
+            };
+            let old = list[at].clone();
+            if old.controller < 1 || old.controller > fam.exp_count {
+                return Err(
+                    "that knob is on snapshots, a footswitch or MIDI, not an expression pedal: the assistant leaves those alone".into()
+                );
+            }
+            list.remove(at);
+            preset.set_controllers(&list);
+            if ctx.live {
+                cmds.push(Cmd::UnassignController { block: w, cab: *cab, index: *index as i64 });
+            }
+            Ok(vec![Change::AssignExp {
+                path: *path,
+                position: *position,
+                cab: *cab,
+                index: *index,
+                exp: old.controller,
+                min: old.min.as_f64().unwrap_or(0.0),
+                max: old.max.as_f64().unwrap_or(1.0),
+            }])
+        }
         Change::InputSource { path, position, to } => {
             let old = preset.io_route(*path, *position).ok_or("that Input block has no source setting")?;
             preset.set_io_route(*path, *position, *to);
@@ -297,18 +376,41 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
             Ok(vec![Change::Tempo { bpm: old }])
         }
         Change::SnapOn { snapshot, path, position, on } => {
-            if ctx.live {
-                return Err("per-snapshot on/off can only be set in a draft".into());
+            let w = wire(*path, *position);
+            if ctx.live && *snapshot != preset.current_snapshot() {
+                return Err("only the snapshot that is switched on can be changed on the pedal".into());
             }
-            preset.set_snapshot_enabled(*snapshot, wire(*path, *position).max(0) as usize, *on);
-            Ok(Vec::new())
+            let was = preset.snapshot_enabled(*snapshot, w.max(0) as usize);
+            preset.set_snapshot_enabled(*snapshot, w.max(0) as usize, *on);
+            if ctx.live {
+                // The pedal keeps the block's on/off per snapshot: the switched-on snapshot takes this one.
+                preset.set_enabled(*path, *position, *on);
+                cmds.push(Cmd::SetEnabled { block: w, enabled: *on });
+            }
+            Ok(was.map(|on| Change::SnapOn { snapshot: *snapshot, path: *path, position: *position, on }).into_iter().collect())
         }
         Change::SnapParam { snapshot, path, position, cab, index, to } => {
-            if ctx.live {
-                return Err("per-snapshot knob values can only be set in a draft".into());
-            }
             let w = wire(*path, *position);
             let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            if ctx.live {
+                // The knob already has its own value per snapshot (checked when planning): the pedal stores a change
+                // into the snapshot that is switched on.
+                if *snapshot != preset.current_snapshot() {
+                    return Err("only the snapshot that is switched on can be changed on the pedal".into());
+                }
+                if *cab || !preset.snapshot_controlled().iter().any(|(k, _)| *k == (w, *index, false)) {
+                    return Err("this knob has the same value in every snapshot".into());
+                }
+                let old = values_of(preset, &s, false).get(*index).cloned().ok_or("that knob does not exist")?;
+                let new = to_value(&old, *to);
+                preset.set_value(*path, *position, *index, new.clone());
+                cmds.push(Cmd::SetParam { block: w, path: 0, index: *index as i64, value: new });
+                return Ok(old
+                    .as_f64()
+                    .map(|v| Change::SnapParam { snapshot: *snapshot, path: *path, position: *position, cab: false, index: *index, to: v })
+                    .into_iter()
+                    .collect());
+            }
             if *cab {
                 return Err("a cab's knob cannot have its own value per snapshot; use the amp or another block's knob".into());
             }
@@ -359,32 +461,15 @@ const FULL_CHAIN_OFFER: &str = "every slot on the path is full, so the effects c
 
 const FULL_CHAIN: &str = "every slot on the path is full, and ToneStrand moves an effect only through an empty place (the pedal can overwrite an effect it moves onto), so nothing was changed. Tell the player plainly that one slot has to be freed first (an effect of their choice removed, or the move done by hand on the pedal). Do not remove an effect yourself to make this work.";
 
-/// An empty place on the path's main lane that is neither `a` nor `b`.
-fn spare_slot(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Option<usize> {
-    main_lane(preset, path).into_iter().find(|s| s.kind == Kind::Empty && s.position != a && s.position != b).map(|s| s.position)
-}
-
-/// The commands that exchange two places on the pedal. The pedal's "move block" is only known to work into an EMPTY place
-/// (the editor's insert does exactly that); onto an effect it can replace what is there. So two effects trade places
-/// through a spare empty place, and an effect and an empty place are one move into the empty one.
+/// The commands that exchange two places on the pedal: the same ones the editor window sends when you drag one effect onto
+/// another (`device::swap_commands`), so the assistant can do exactly what you can.
 fn swap_commands(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Result<Vec<Cmd>, String> {
-    let (sa, sb) =
-        (slot_of(preset, path, a).ok_or("that slot does not exist")?, slot_of(preset, path, b).ok_or("that slot does not exist")?);
-    if a == b {
-        return Err("pick two different slots".into());
-    }
-    if ![sa.kind, sb.kind].iter().all(|k| matches!(k, Kind::Block | Kind::Empty)) {
-        return Err("only an effect and another effect or an empty slot can trade places".into());
-    }
-    let mv = |from: usize, to: usize| Cmd::MoveBlock { from: wire(path, from), to: wire(path, to) };
-    Ok(match (sa.kind == Kind::Block, sb.kind == Kind::Block) {
-        (true, true) => {
-            let free = spare_slot(preset, path, a, b).ok_or(FULL_CHAIN)?;
-            vec![mv(a, free), mv(b, a), mv(free, b)]
+    crate::device::swap_commands(preset, path, a, b).map_err(|e| {
+        if e == crate::device::NO_SPARE_PLACE {
+            FULL_CHAIN.to_owned()
+        } else {
+            e.to_owned()
         }
-        (true, false) => vec![mv(a, b)],
-        (false, true) => vec![mv(b, a)],
-        (false, false) => Vec::new(),
     })
 }
 
@@ -443,8 +528,22 @@ impl Builder<'_, '_> {
     fn push(&mut self, c: Change, line: String) -> Result<(), String> {
         let sim_ctx = Ctx { cat: self.ctx.cat, unit: self.ctx.unit, live: false, measured: None };
         // Per-snapshot changes are refused only on the live preset, which the sim is not.
-        if self.ctx.live && matches!(c, Change::SnapOn { .. } | Change::SnapParam { .. } | Change::Tempo { .. }) {
-            return Err("per-snapshot on/off and knob values can only be set in a draft (ask for a draft, or turn live editing off)".into());
+        if self.ctx.live {
+            match &c {
+                Change::Tempo { .. } => return Err("the tempo can only be changed in a draft".into()),
+                Change::SnapOn { snapshot, .. } | Change::SnapParam { snapshot, .. } if *snapshot != self.sim.current_snapshot() => {
+                    return Err(format!(
+                        "on the pedal's loaded preset only the snapshot that is switched on can be changed (snapshot {} now): switch with select_snapshot first, or make a draft to change any snapshot",
+                        self.sim.current_snapshot() + 1
+                    ));
+                }
+                Change::SnapParam { path, position, cab, index, .. }
+                    if *cab || !self.sim.snapshot_controlled().iter().any(|(k, _)| *k == (wire(*path, *position), *index, false)) =>
+                {
+                    return Err("this knob has the same value in every snapshot (or is a cab's knob): a draft can give it its own value per snapshot".into());
+                }
+                _ => {}
+            }
         }
         let inv = apply_change(&mut self.sim, &sim_ctx, &c, &mut Vec::new())?;
         self.inverse.push(inv);
@@ -726,13 +825,52 @@ impl Builder<'_, '_> {
                 if *shift && b.kind == Kind::Block && a.position != b.position {
                     return self.shift_block(&a, &b, m, *reinsert);
                 }
-                if b.kind == Kind::Block && spare_slot(&self.sim, a.path, a.position, b.position).is_none() {
-                    return Err(FULL_CHAIN.into());
+                // On the pedal two effects trade through a spare empty place. In a draft nothing is sent, so a full path
+                // swaps just as the editor window does when you drag one effect onto another in a tab that is not live.
+                if self.ctx.live {
+                    swap_commands(&self.sim, a.path, a.position, b.position)?;
                 }
                 let other = if b.kind == Kind::Block { b.model.map(|x| self.label(x)).unwrap_or_default() } else { "an empty slot".into() };
                 self.push(Change::Swap { path: a.path, a: a.position, b: b.position }, format!("Swap {} with {other}", self.label(m)))?;
             }
             Op::Footswitch { slot, fs } => self.footswitch(*slot, *fs)?,
+            Op::AssignExp { slot, param, cab, exp, min, max } => {
+                let (s, m) = self.block(*slot)?;
+                let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
+                let (index, meta) = find_param(self.ctx.cat, target, param)?;
+                let (lo, hi) = (clean_value(&meta, min.unwrap_or(meta.min), param)?, clean_value(&meta, max.unwrap_or(meta.max), param)?);
+                let now = values_of(&self.sim, &s, *cab)
+                    .get(index)
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| format!("knob '{param}' can't be controlled"))?;
+                // The pedal can sweep the knob to either end: a level-like end past its cap asks, as a raise would.
+                for end in [lo, hi] {
+                    if let Verdict::NeedsApproval(why) = judge(&meta, now, end) {
+                        self.plan.approvals.push(format!("{} on an expression pedal: {why}", self.label(target)));
+                        break;
+                    }
+                }
+                let line = format!(
+                    "{}: {} on expression pedal {exp}, {} to {}",
+                    self.label(target),
+                    meta.name,
+                    shown(&meta, lo),
+                    shown(&meta, hi)
+                );
+                self.push(
+                    Change::AssignExp { path: s.path, position: s.position, cab: *cab, index, exp: i64::from(*exp), min: lo, max: hi },
+                    line,
+                )?;
+            }
+            Op::UnassignExp { slot, param, cab } => {
+                let (s, m) = self.block(*slot)?;
+                let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
+                let (index, meta) = find_param(self.ctx.cat, target, param)?;
+                self.push(
+                    Change::UnassignExp { path: s.path, position: s.position, cab: *cab, index },
+                    format!("{}: {} off its expression pedal", self.label(target), meta.name),
+                )?;
+            }
             Op::Input(e) => self.input(e)?,
             Op::Tempo { bpm } => {
                 let bpm = bpm.clamp(20.0, 250.0);
@@ -827,7 +965,8 @@ impl Builder<'_, '_> {
         if lane[lo..=hi].iter().any(|s| !matches!(s.kind, Kind::Block | Kind::Empty)) {
             return Err("a split or merge sits between the two slots; the effects cannot slide past it".into());
         }
-        let full = lane.iter().all(|s| s.kind != Kind::Empty);
+        // Only the pedal needs an empty place to slide through; a draft just reorders.
+        let full = self.ctx.live && lane.iter().all(|s| s.kind != Kind::Empty);
         if full && !reinsert {
             return Err(FULL_CHAIN_OFFER.into());
         }
@@ -1777,11 +1916,39 @@ mod tests {
     }
 
     #[test]
-    fn per_snapshot_changes_are_refused_on_the_live_preset() {
+    fn on_the_live_preset_only_the_switched_on_snapshot_can_be_changed() {
         let c = cat();
-        let p = preset(&c, 1);
-        let e = plan("", &[Op::SnapshotOn { snapshot: 1, slot: 0, enabled: false }], &[], &p, &ctx(&c, true)).unwrap_err();
-        assert!(e.contains("snapshot"), "{e}");
+        let mut p = preset(&c, 1).with_snapshots_for_tests(3);
+        p.show_snapshot(0);
+        // Another snapshot than the one that is on: refused with the way forward.
+        let e = plan("", &[Op::SnapshotOn { snapshot: 2, slot: 0, enabled: false }], &[], &p, &ctx(&c, true)).unwrap_err();
+        assert!(e.contains("select_snapshot"), "{e}");
+        // The switched-on one: one SetEnabled for the pedal.
+        let on = Op::SnapshotOn { snapshot: 1, slot: 0, enabled: false };
+        let pl = plan("", &[on], &[], &p, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&pl, &mut p, &ctx(&c, true)).unwrap();
+        assert!(matches!(cmds.as_slice(), [Cmd::SetEnabled { enabled: false, .. }]), "no snapshot switching is sent");
+        // A knob with one value in every snapshot cannot be given its own on the pedal; the tempo neither.
+        let set = Op::SnapshotSet { snapshot: 1, slot: 0, param: "Drive".into(), value: 0.7, cab: false };
+        assert!(plan("", &[set], &[], &p, &ctx(&c, true)).unwrap_err().contains("every snapshot"));
+        assert!(plan("", &[Op::Tempo { bpm: 90.0 }], &[], &p, &ctx(&c, true)).is_err());
+    }
+
+    #[test]
+    fn a_knob_with_its_own_value_per_snapshot_changes_in_the_switched_on_snapshot_on_the_pedal() {
+        let c = cat();
+        let mut p = preset(&c, 1).with_snapshots_for_tests(2);
+        let w = 0;
+        assert!(p.put_on_snapshots(w, 0, Value::F32(0.0), Value::F32(1.0)), "the knob is on snapshots");
+        let set = Op::SnapshotSet { snapshot: 1, slot: 0, param: "Drive".into(), value: 0.9, cab: false };
+        let pl = plan("", &[set], &[], &p, &ctx(&c, true)).unwrap();
+        let (cmds, undo) = apply(&pl, &mut p, &ctx(&c, true)).unwrap();
+        assert!(matches!(cmds.as_slice(), [Cmd::SetParam { index: 0, .. }]), "one knob command, no snapshot switch");
+        assert_eq!(p.slot_at(0).unwrap().values[0].as_f64().map(|v| (v * 10.0).round()), Some(9.0));
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, true), ch, &mut Vec::new()).unwrap();
+        }
+        assert_ne!(p.slot_at(0).unwrap().values[0].as_f64().map(|v| (v * 10.0).round()), Some(9.0));
     }
 
     #[test]
@@ -1984,5 +2151,94 @@ mod tests {
         let (lo, hi) = (k["expression_pedal"]["heel"].as_f64().unwrap(), k["expression_pedal"]["toe"].as_f64().unwrap());
         assert!((lo - 0.1).abs() < 1e-6 && (hi - 0.8).abs() < 1e-6, "{k}");
         assert!(j["slots"][0]["knobs"][1].get("expression_pedal").is_none());
+    }
+
+    fn assign(slot: usize, exp: u8, min: Option<f64>, max: Option<f64>) -> Op {
+        Op::AssignExp { slot, param: "Drive".into(), cab: false, exp, min, max }
+    }
+
+    #[test]
+    fn a_knob_goes_on_an_expression_pedal_and_comes_off_again_with_undo() {
+        let c = cat();
+        let mut p = preset(&c, 2).with_snapshots_for_tests(2);
+        let pl = plan("", &[assign(0, 1, Some(0.1), Some(0.8))], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(pl.lines.iter().any(|l| l.contains("expression pedal 1")), "{:?}", pl.lines);
+        let (_, undo) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let list = p.controllers();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].controller, list[0].index, list[0].kind), (1, 0, 0));
+        // Next to a snapshot-controlled knob the pedal's order holds: the expression pedal comes first, and the
+        // snapshot knob keeps its values.
+        let mut q = preset(&c, 2).with_snapshots_for_tests(2);
+        let own = q.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0));
+        let own_before = q.snapshot_controlled();
+        assert!(own && !own_before.is_empty(), "the toy preset has a knob on snapshots to protect");
+        let pl = plan("", &[assign(0, 1, None, None)], &[], &q, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert_eq!(q.snapshot_controlled(), own_before, "snapshot values survive");
+        let order: Vec<i64> = q.controllers().iter().map(|x| x.controller).collect();
+        assert!(order.windows(2).all(|w| w[0] <= w[1]), "{order:?}");
+        // The same knob cannot get a second controller.
+        assert!(plan("", &[assign(0, 2, None, None)], &[], &p, &ctx(&c, false)).is_err());
+        // Undo takes it off again.
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        assert!(p.controllers().is_empty());
+    }
+
+    #[test]
+    fn an_expression_pedal_can_be_taken_off_and_put_back_by_undo() {
+        let c = cat();
+        let mut p = preset(&c, 2).with_snapshots_for_tests(2);
+        let pl = plan("", &[assign(0, 1, Some(0.2), Some(0.7))], &[], &p, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let off = Op::UnassignExp { slot: 0, param: "Drive".into(), cab: false };
+        let pl = plan("", &[off], &[], &p, &ctx(&c, false)).unwrap();
+        let (_, undo) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        assert!(p.controllers().is_empty());
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        let back = p.controllers();
+        assert_eq!((back.len(), back[0].controller), (1, 1));
+        assert!(
+            plan("", &[Op::UnassignExp { slot: 0, param: "Mode".into(), cab: false }], &[], &p, &ctx(&c, false)).is_err(),
+            "no controller there"
+        );
+    }
+
+    #[test]
+    fn a_pedal_number_the_unit_does_not_have_is_refused_and_live_sends_the_pedals_own_commands() {
+        let c = cat();
+        let mut p = preset(&c, 2).with_snapshots_for_tests(2);
+        assert!(plan("", &[assign(0, 9, None, None)], &[], &p, &ctx(&c, false)).is_err());
+        let pl = plan("", &[assign(0, 1, Some(0.1), Some(0.8))], &[], &p, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&pl, &mut p, &ctx(&c, true)).unwrap();
+        assert_eq!(cmds.len(), 1, "one command that assigns, sets both ends and checks them");
+        let Cmd::AssignExpression { controller, min, max, .. } = &cmds[0] else { panic!("not the expression command") };
+        assert_eq!((*controller, min.as_f64(), max.as_f64()), (1, Some(0.1f32 as f64), Some(0.8f32 as f64)));
+    }
+
+    #[test]
+    fn in_a_draft_a_full_path_can_swap_and_shift_like_the_window_does() {
+        let c = cat();
+        let p = two_blocks(&c, 0);
+        assert_eq!(p.slots().iter().filter(|s| s.kind == Kind::Empty).count(), 0, "no empty place");
+        let amp = p.slot_at(0).unwrap().model;
+        let swap = Op::Move { slot: 0, to: 1, shift: false, reinsert: false };
+        let pl = plan("", &[swap], &[], &p, &ctx(&c, false)).unwrap();
+        let mut q = p.clone();
+        let (cmds, _) = apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert!(cmds.is_empty(), "a draft sends nothing");
+        assert_eq!(q.slot_at(1).unwrap().model, amp);
+        let shift = Op::Move { slot: 0, to: 1, shift: true, reinsert: false };
+        let pl = plan("", &[shift], &[], &p, &ctx(&c, false)).unwrap();
+        let mut q = p.clone();
+        apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert_eq!(q.slot_at(1).unwrap().model, amp);
+        // On the pedal it is still refused: the window refuses it too.
+        let swap = Op::Move { slot: 0, to: 1, shift: false, reinsert: false };
+        assert!(plan("", &[swap], &[], &p, &ctx(&c, true)).is_err());
     }
 }
