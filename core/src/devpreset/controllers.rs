@@ -146,42 +146,59 @@ impl DevicePreset {
         (said != real as i64).then_some((said, real))
     }
 
-    /// What is inconsistent in how the controller table and the snapshots' stored values refer to each other (empty
-    /// when it is all in order). The table's records are numbered 0, 1, 2, ... (`t`); every snapshot keeps one entry
-    /// per record under that number and none for a number the table does not have; the snapshot section counts the
-    /// records. A preset that breaks this is read by the pedal differently from how this app reads it (the app finds a
-    /// value by its number; some entries the pedal does not use are not found by it).
+    /// What is wrong in how the controller table and the snapshots' stored values refer to each other (empty when it is
+    /// in order). The records' numbers are only ids: gaps are normal (the pedal gives a new record the lowest free one,
+    /// and closes the entries up when one is taken off), and the table does not list the records in the entries' order.
+    /// What the pedal needs: the snapshot section counts the records; in every snapshot the entries come first, one
+    /// for each of the records that has values (no more, none twice, none for a number the table does not have), and
+    /// after them only empty ones (number 13 or 64). The pedal recalls as many entries as the count says and they have
+    /// to be the records': a number it cannot match leaves later knobs on the values of the first snapshot, and a
+    /// count that is too high makes it refuse every snapshot change.
     pub fn controller_table_problems(&self) -> Vec<String> {
         let mut problems = Vec::new();
         let Some(table) = self.tone.get(4).and_then(Value::as_array) else { return problems };
-        let mut ts: Vec<i64> =
-            table.iter().filter_map(Value::as_array).flatten().filter_map(|e| e.get(0).and_then(Value::as_i64)).collect();
-        ts.sort_unstable();
-        if ts.iter().copied().ne(0..ts.len() as i64) {
-            problems.push(format!("the records are numbered {ts:?}, not 0 to {}", ts.len().saturating_sub(1)));
+        // (record number, whether it has values in the snapshots: a block's on/off has none)
+        let records: Vec<(i64, bool)> = table
+            .iter()
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(|e| Some((e.get(0).and_then(Value::as_i64)?, e.get(1)?.get(4).and_then(Value::as_i64) != Some(2))))
+            .collect();
+        let mut ids: Vec<i64> = records.iter().map(|r| r.0).collect();
+        ids.sort_unstable();
+        if ids.windows(2).any(|w| w[0] == w[1]) {
+            problems.push("two records have the same number".to_owned());
         }
         if let Some((said, real)) = self.assignment_count_mismatch() {
             problems.push(format!("the snapshot section counts {said} records but the table holds {real}"));
         }
-        if let Some(Value::Array(snaps, _)) = self.tone.at(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
-            for (n, snap) in snaps.iter().enumerate() {
-                let used: Vec<i64> = snap
-                    .get(2)
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter().filter_map(Value::as_array).filter_map(|r| r.get(1).and_then(Value::as_i64)).filter(|t| *t != 64).collect()
-                    })
-                    .unwrap_or_default();
-                let strays: Vec<i64> = used.iter().copied().filter(|t| !ts.contains(t)).collect();
-                if !strays.is_empty() {
-                    problems.push(format!("snapshot {} keeps values for record(s) {strays:?}, which the table does not have", n + 1));
-                }
-                let mut sorted = used.clone();
-                sorted.sort_unstable();
-                sorted.dedup();
-                if sorted.len() != used.len() {
-                    problems.push(format!("snapshot {} keeps two entries for one record", n + 1));
-                }
+        let Some(Value::Array(snaps, _)) = self.tone.at(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) else { return problems };
+        let is_empty_mark = |t: i64| matches!(t, 13 | 64) && !ids.contains(&t);
+        for (n, snap) in snaps.iter().enumerate() {
+            let entries: Vec<i64> = snap
+                .get(2)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(|r| r.as_array().and_then(|r| r.get(1)).and_then(Value::as_i64).unwrap_or(64)).collect())
+                .unwrap_or_default();
+            let used: Vec<i64> = entries.iter().copied().take_while(|t| !is_empty_mark(*t)).collect();
+            let after: Vec<i64> = entries.iter().copied().skip(used.len()).filter(|t| !is_empty_mark(*t)).collect();
+            let strays: Vec<i64> = used.iter().copied().filter(|t| !ids.contains(t)).collect();
+            let mut missing: Vec<i64> = records.iter().filter(|r| r.1 && !used.contains(&r.0)).map(|r| r.0).collect();
+            missing.sort_unstable();
+            let mut twice: Vec<i64> = used.iter().copied().filter(|t| used.iter().filter(|u| *u == t).count() > 1).collect();
+            twice.sort_unstable();
+            twice.dedup();
+            if !strays.is_empty() {
+                problems.push(format!("snapshot {} holds entries for record numbers {strays:?}, which the table does not have", n + 1));
+            }
+            if !missing.is_empty() {
+                problems.push(format!("snapshot {} has no entry for record(s) {missing:?}", n + 1));
+            }
+            if !twice.is_empty() {
+                problems.push(format!("snapshot {} has two entries for record(s) {twice:?}", n + 1));
+            }
+            if !after.is_empty() {
+                problems.push(format!("snapshot {} has entries {after:?} after the empty ones", n + 1));
             }
         }
         problems
@@ -189,7 +206,7 @@ impl DevicePreset {
 
     /// The same preset with the table numbered 0, 1, 2, ..., the snapshots' entries laid out by those numbers (values
     /// found by the number they were stored under, entries of numbers the table does not have dropped) and the true
-    /// count: `None` when nothing is inconsistent, so a preset in order is never touched.
+    /// count: `None` when nothing is wrong, so a preset in order (gaps in the numbers included) is never touched.
     pub fn with_consistent_table(&self) -> Option<DevicePreset> {
         if self.controller_table_problems().is_empty() {
             return None;

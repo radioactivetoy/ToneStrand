@@ -1102,10 +1102,10 @@ fn ops_of(shared: &Arc<Mutex<Shared>>) -> Vec<i64> {
 }
 
 #[test]
-fn save_on_pedal_puts_a_stray_entry_in_order_first_and_changes_nothing_else() {
+fn save_on_pedal_puts_a_table_the_pedal_cannot_recall_in_order_first_and_changes_nothing_else() {
     use crate::device::Cmd;
     let dir = scratch_dir("save-repair");
-    let bad = crate::devpreset::tests::stray_entry_after_a_live_unassign();
+    let bad = crate::devpreset::tests::pneuma_like();
     assert!(!bad.controller_table_problems().is_empty());
     let (snapshot, values, stored) = (
         bad.current_snapshot(),
@@ -1129,23 +1129,26 @@ fn save_on_pedal_puts_a_stray_entry_in_order_first_and_changes_nothing_else() {
 }
 
 #[test]
-fn save_on_pedal_writes_nothing_to_the_edit_buffer_when_the_table_is_in_order() {
+fn save_on_pedal_writes_nothing_to_the_edit_buffer_when_the_pedal_can_recall_the_table() {
     use crate::device::Cmd;
-    let dir = scratch_dir("save-in-order");
-    let good = crate::devpreset::tests::stray_entry_after_a_live_unassign().with_consistent_table().unwrap();
-    let (mut s, shared, _) = pedal_holding_unsaved(good, false);
-    run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
-    let ops = ops_of(&shared);
-    assert!(!ops.contains(&op::WRITE_EDIT_BUFFER), "nothing to put in order");
-    assert!(ops.contains(&op::SAVE_PRESET));
-    let _ = std::fs::remove_dir_all(&dir);
+    // Every layout the pedal itself leaves, gaps and its empty marks included, is saved as the pedal holds it.
+    for (what, doc) in crate::devpreset::tests::layouts_the_pedal_leaves() {
+        let dir = scratch_dir("save-in-order");
+        let (mut s, shared, _) = pedal_holding_unsaved(doc, false);
+        let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+        let ops = ops_of(&shared);
+        assert!(!ops.contains(&op::WRITE_EDIT_BUFFER), "{what}: nothing to put in order");
+        assert!(ops.contains(&op::SAVE_PRESET), "{what}");
+        assert!(!events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("put in order"))), "{what}: nothing said");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]
 fn a_save_stops_when_the_table_cannot_be_put_in_order() {
     use crate::device::Cmd;
     let dir = scratch_dir("save-repair-refused");
-    let (mut s, shared, _) = pedal_holding_unsaved(crate::devpreset::tests::stray_entry_after_a_live_unassign(), true);
+    let (mut s, shared, _) = pedal_holding_unsaved(crate::devpreset::tests::pneuma_like(), true);
     let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
     assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was saved"))), "{}", events.len());
     assert!(!ops_of(&shared).contains(&op::SAVE_PRESET));

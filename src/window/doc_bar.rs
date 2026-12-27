@@ -276,8 +276,8 @@ impl App {
                 let mut clean = false;
                 if let Origin::Live { setlist: sl, index } = origin {
                     let btn = egui::Button::new(RichText::new("Save on pedal").strong().color(on_accent())).fill(accent_fill());
-                    // How the preset's controller table and the snapshots' values refer to each other: out of order, the pedal
-                    // recalls the wrong values on a snapshot switch. Saving puts it in order first.
+                    // How the preset's controller table and the snapshots' values refer to each other: that the pedal cannot recall, it
+                    // takes the wrong values on a snapshot switch. Saving puts it right first.
                     let table_problems = preset.controller_table_problems();
                     if ui
                         .add_enabled(connected, btn)
@@ -290,7 +290,7 @@ impl App {
                     }
                     if !table_problems.is_empty() {
                         let tip = format!(
-                            "The controller table and the snapshots' values do not match: {}.\nThe pedal recalls some knobs' values wrongly on a snapshot switch. Repair puts them in order on the pedal now; Save on pedal puts them in order first too.",
+                            "The controller table and the snapshots' values do not match the way the pedal reads them: {}.\nThe pedal recalls some knobs' values wrongly on a snapshot switch. Repair puts them in order on the pedal now; Save on pedal puts them in order first too.",
                             table_problems.join("; ")
                         );
                         if ui

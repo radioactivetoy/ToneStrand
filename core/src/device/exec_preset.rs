@@ -59,9 +59,8 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last: &mut Loade
             if let Some(note) = backup_slot(s, &backup, sl, index)? {
                 send(Event::Info(note));
             }
-            // The pedal stores its own copy of the loaded preset, whatever is in it: when the controller table is out of
-            // order (a live unassign leaves a stray entry; a copy loaded from the pedal may have more), it is put in
-            // order first, or the save would keep it that way.
+            // The pedal stores its own copy of the loaded preset, whatever is in it: when its controller table is one the
+            // pedal cannot recall (see `controller_table_problems`), it is put in order first, or the save would keep it.
             put_table_in_order_before_saving(s, send)?;
             send(Event::Busy("Saving on the pedal...".into()));
             s.save_current(sl, index, &name).map_err(|e| e.to_string())?;
@@ -84,7 +83,7 @@ fn put_table_in_order_before_saving(s: &mut Session, send: &dyn Fn(Event)) -> Re
     let Some(fixed) = crate::devpreset::DevicePreset::parse(&blob).ok().and_then(|d| d.with_consistent_table()) else { return Ok(()) };
     s.write_edit_buffer(fixed.encode_checked()?)
         .map_err(|e| format!("Could not put the controller table in order before saving; nothing was saved ({e})"))?;
-    send(Event::Info("The controller table was out of order: it was put in order on the pedal before saving".into()));
+    send(Event::Info("The controller table could not be recalled right by the pedal: it was put in order before saving".into()));
     read_live(s, send)?;
     Ok(())
 }
