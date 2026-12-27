@@ -7,7 +7,6 @@ The assistant can do more with controllers and preset slots, the editor and libr
 ### Not confirmed on a pedal
 
 - Writing over a slot that holds a cut-short preset, and the automatic second try when the pedal does not confirm a channel while a connection opens, are tested against a simulated pedal only.
-- Renaming a slot with the assistant is tested against the simulated pedal only. Copying, moving and swapping slots, the MIDI CC functions, Trails and Mic, the controller read-out and the range slider were checked on an HX Stomp.
 - The range slider for expression pedals and the closable preset list were not tried on a touch screen.
 
 ### Assistant
