@@ -74,11 +74,11 @@ impl App {
                 ui.horizontal(|ui| {
                     if ui.button("Disconnect").clicked() {
                         self.disconnect();
-                        ui.close_menu();
+                        ui.close();
                     }
                     if self.connected.is_some() && ui.button("Refresh").on_hover_text("Read the preset list again").clicked() {
                         self.send(Cmd::Refresh);
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
                 return;
@@ -88,7 +88,7 @@ impl App {
             }
             for (i, p) in self.usb.clone().iter().enumerate() {
                 let sel = self.pick == Some(Pick::Usb(i));
-                if ui.add_enabled(!locked, egui::SelectableLabel::new(sel, format!("🎸  {}", p.product))).clicked() {
+                if ui.add_enabled(!locked, egui::Button::selectable(sel, format!("🎸  {}", p.product))).clicked() {
                     self.pick = Some(Pick::Usb(i));
                     self.pick_manual = true;
                 }
@@ -104,7 +104,7 @@ impl App {
                 let paired = self.settings.token_for(b).is_some();
                 ui.horizontal(|ui| {
                     let text = format!("📡  {}", if b.name.is_empty() { &b.host } else { &b.name });
-                    if ui.add_enabled(!locked, egui::SelectableLabel::new(sel, text)).clicked() {
+                    if ui.add_enabled(!locked, egui::Button::selectable(sel, text)).clicked() {
                         self.pick = Some(Pick::Box(i));
                         self.pick_manual = true;
                         self.check_box(b.host.clone());
@@ -115,7 +115,7 @@ impl App {
                 });
             }
             // Adding a box by its address: tucked behind a small link.
-            let addr_id = egui::Id::new("show-box-address");
+            let addr_id = egui::Id::unique("show-box-address");
             let show_addr = ui.data(|d| d.get_temp::<bool>(addr_id)).unwrap_or(false) || self.boxes.is_empty();
             if !show_addr && ui.small_button("+ Add a box by address").clicked() {
                 ui.data_mut(|d| d.insert_temp(addr_id, true));
@@ -168,7 +168,7 @@ impl App {
                     };
                     let btn = egui::Button::new(RichText::new("Connect").strong().color(on_accent())).fill(accent_fill());
                     if ui.add_enabled(can, btn).on_disabled_hover_text("Pick a pedal, or a paired box, first").clicked() {
-                        ui.close_menu();
+                        ui.close();
                         self.connect(ctx);
                     }
                 }

@@ -83,7 +83,7 @@ pub(super) fn paint_pad(ui: &egui::Ui, rect: Rect, inner: Rect, model: &FocusMod
     p.rect_filled(rect, round, Color32::from_rgb(0x10, 0x11, 0x14));
     // The model's whole photo, centred at its own aspect ratio (never cropped or stretched), dimmed; the rest stays the dark card.
     if let Some(tex) = crate::modelinfo::photo(ui.ctx(), symbol) {
-        let img = contain_rect(tex.size_vec2(), rect);
+        let img = contain_rect(tex.resolution_vec2(), rect);
         p.add(egui::Shape::mesh(photo_mesh(&tex, img)));
     }
     p.rect_stroke(rect, round, Stroke::new(1.0_f32, line()), egui::StrokeKind::Inside);

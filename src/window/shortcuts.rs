@@ -8,7 +8,7 @@ impl App {
     /// handled with the preset's bar.) They are left alone while a text field has the keyboard
     /// or a question is showing.
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.wants_keyboard_input() || self.close_ask.is_some() || self.confirm.is_some() || self.unit_report.is_some() {
+        if ctx.egui_wants_keyboard_input() || self.close_ask.is_some() || self.confirm.is_some() || self.unit_report.is_some() {
             return;
         }
         let ctrl = egui::Modifiers::COMMAND;

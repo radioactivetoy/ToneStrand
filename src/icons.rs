@@ -254,20 +254,20 @@ fn sheet() -> Option<&'static ColorImage> {
 }
 
 fn crop(img: &ColorImage, x0: usize, y0: usize, w: usize, h: usize) -> ColorImage {
-    let [iw, ih] = img.size;
+    let [iw, ih] = img.resolution();
     let mut px = Vec::with_capacity(w * h);
     for y in y0..y0 + h {
         for x in x0..x0 + w {
-            px.push(if x < iw && y < ih { img.pixels[y * iw + x] } else { Color32::BLACK });
+            px.push(if x < iw && y < ih { img.pixels()[y * iw + x] } else { Color32::BLACK });
         }
     }
-    ColorImage { size: [w, h], pixels: px }
+    ColorImage::new([w, h], px)
 }
 
 /// A line icon: brightness becomes opacity, so it sits on any background.
 fn line_icon(img: ColorImage) -> ColorImage {
     let pixels = img
-        .pixels
+        .pixels()
         .iter()
         .map(|c| {
             let [r, g, b, _] = c.to_srgba_unmultiplied();
@@ -279,12 +279,12 @@ fn line_icon(img: ColorImage) -> ColorImage {
             Color32::from_rgba_unmultiplied((r as f32 * k) as u8, (g as f32 * k) as u8, (b as f32 * k) as u8, m)
         })
         .collect();
-    ColorImage { size: img.size, pixels }
+    ColorImage::new(img.resolution(), pixels)
 }
 
 /// A tile: the black around it (reached from the edges without crossing its border) becomes transparent.
 fn tile_icon(mut img: ColorImage) -> ColorImage {
-    let [w, h] = img.size;
+    let [w, h] = img.resolution();
     let dark = |c: Color32| {
         let [r, g, b, _] = c.to_srgba_unmultiplied();
         r.max(g).max(b) < 14
@@ -300,11 +300,11 @@ fn tile_icon(mut img: ColorImage) -> ColorImage {
         stack.push(y * w + w - 1);
     }
     while let Some(i) = stack.pop() {
-        if seen[i] || !dark(img.pixels[i]) {
+        if seen[i] || !dark(img.pixels()[i]) {
             continue;
         }
         seen[i] = true;
-        img.pixels[i] = Color32::TRANSPARENT;
+        img.pixels_mut()[i] = Color32::TRANSPARENT;
         let (x, y) = (i % w, i / w);
         if x > 0 {
             stack.push(i - 1);
@@ -327,9 +327,9 @@ fn tile_icon(mut img: ColorImage) -> ColorImage {
 /// mixed with that black. Left as they are they show as a dark band around the tile on a coloured block. Turn
 /// them into the border colour with a matching transparency (the mix undone), two pixels deep.
 fn soften_edge(img: &mut ColorImage) {
-    let [w, h] = img.size;
+    let [w, h] = img.resolution();
     let at = |x: usize, y: usize| y * w + x;
-    let clear: Vec<bool> = img.pixels.iter().map(|p| p.a() == 0).collect();
+    let clear: Vec<bool> = img.pixels().iter().map(|p| p.a() == 0).collect();
     // How far each opaque pixel is from the transparent outside (1 = touching it), up to 2.
     let mut ring = vec![0u8; w * h];
     for depth in 1..=2u8 {
@@ -357,7 +357,7 @@ fn soften_edge(img: &mut ColorImage) {
         let [r, g, b, _] = p.to_srgba_unmultiplied();
         r.max(g).max(b) as f32
     };
-    let src = img.pixels.clone();
+    let src = img.pixels().to_vec();
     for y in 0..h {
         for x in 0..w {
             let i = at(x, y);
@@ -385,7 +385,7 @@ fn soften_edge(img: &mut ColorImage) {
             let a = (own / reference).clamp(0.0, 1.0);
             let [r, g, b, _] = src[i].to_srgba_unmultiplied();
             let up = |c: u8| (c as f32 / a.max(0.05)).min(255.0) as u8;
-            img.pixels[i] = Color32::from_rgba_unmultiplied(up(r), up(g), up(b), (a * 255.0) as u8);
+            img.pixels_mut()[i] = Color32::from_rgba_unmultiplied(up(r), up(g), up(b), (a * 255.0) as u8);
         }
     }
 }
@@ -511,11 +511,11 @@ mod tests {
     #[test]
     fn sheet_cuts_into_icons() {
         let img = sheet().expect("sheet decodes");
-        assert_eq!(img.size, [1524, 839]);
+        assert_eq!(img.resolution(), [1524, 839]);
         // A tile keeps its border and its inside; the black around it goes.
         let t = tile_icon(crop(img, 671, ROWS[0] - 2, TILE, TILE));
-        assert_eq!(t.pixels[0].a(), 0, "corner outside the tile is transparent");
-        assert!(t.pixels[(TILE / 2) * TILE + TILE / 2].a() > 200, "middle of the tile stays");
+        assert_eq!(t.pixels()[0].a(), 0, "corner outside the tile is transparent");
+        assert!(t.pixels()[(TILE / 2) * TILE + TILE / 2].a() > 200, "middle of the tile stays");
         assert_eq!(column_for("Delay").map(|i| COLUMNS[i].0), Some("delay"));
         assert_eq!(column_for("Volume/Pan").map(|i| COLUMNS[i].0), Some("volume"));
         assert_eq!(row_for("distortion", "Distortion", "HD2_DistScream808", "Scream 808"), 2);

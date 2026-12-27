@@ -403,7 +403,7 @@ impl ToneLib {
                     return;
                 }
                 let multi = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
-                egui::ScrollArea::vertical().id_salt("tonelib").auto_shrink([false, false]).drag_to_scroll(!theme::carrying(ui.ctx())).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("tonelib").auto_shrink([false, false]).scroll_source(theme::drag_scroll_source(ui.ctx())).show(ui, |ui| {
                     for &i in &shown {
                         let e = &self.entries[i];
                         let on = self.selected.contains(&e.path);
@@ -464,17 +464,17 @@ impl ToneLib {
                         theme::row_menu(&r, |ui| {
                             if !cfg!(target_os = "android") && ui.button("Show in Explorer").clicked() {
                                 folders::open_in_explorer(e.path.parent().unwrap_or(&self.root));
-                                ui.close_menu();
+                                ui.close();
                             }
                             if let Some(src) = e.source.as_ref().filter(|s| !s.tone_url.is_empty()) {
                                 if ui.button("Open on TONE3000").clicked() {
                                     ui.ctx().open_url(egui::OpenUrl::new_tab(&src.tone_url));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             }
                             if e.kind == Kind::Nam && e.problem.is_none() && ui.button(if e.converted.is_some() { "Convert again" } else { "Convert" }).clicked() {
                                 convert_this = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                         if convert_this {

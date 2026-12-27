@@ -137,7 +137,7 @@ impl App {
         }
 
         // Up and Down, before the chain sees them.
-        let typing = ui.ctx().wants_keyboard_input();
+        let typing = ui.ctx().egui_wants_keyboard_input();
         let (up, down) = if self.pinned.armed && !typing {
             ui.input_mut(|x| {
                 (x.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), x.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))

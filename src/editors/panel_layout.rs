@@ -136,7 +136,7 @@ pub(super) fn cab_menu(ui: &mut egui::Ui, cat: &Catalog, current: i64, dual: boo
                     }
                     if ui.selectable_label(m.number == current, crate::realnames::show(&m.name)).clicked() {
                         picked = Some(m.number);
-                        ui.close_menu();
+                        ui.close();
                     }
                 }
             }

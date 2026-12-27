@@ -84,7 +84,7 @@ pub fn device_controllers(
                 None => 4,
             }
         };
-        let tab_id = egui::Id::new("dev-ctl-tab");
+        let tab_id = egui::Id::unique("dev-ctl-tab");
         let mut tab: usize = ui
             .data(|d| d.get_temp(tab_id))
             .unwrap_or_else(|| std::env::var("TONESTRAND_CTL_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
@@ -323,7 +323,7 @@ pub fn device_controllers(
                                                 list.insert(at, c);
                                                 changed = true;
                                             }
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                     }
                                 });

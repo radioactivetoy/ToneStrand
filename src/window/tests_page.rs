@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// The hidden Tests page: a careful, self-restoring run of every pedal operation.
-    pub(super) fn tests_page(&mut self, ctx: &egui::Context) {
+    pub(super) fn tests_page(&mut self, ui: &mut egui::Ui) {
         let connected = self.connected.is_some() && self.link.is_some();
         // Sensible defaults: the last preset slot that isn't loaded, and the highest empty IR slot.
         let loaded = self.current.as_ref().filter(|c| c.0 == self.setlist).map(|c| c.1);
@@ -19,7 +19,7 @@ impl App {
         let mut start = false;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     theme::page_title(ui, "Pedal self-test");
                     theme::pill(ui, "HIDDEN · Ctrl+Shift+T", orange());
@@ -49,7 +49,7 @@ impl App {
                                     let i = i as i64;
                                     let is_loaded = Some(i) == loaded;
                                     let text = format!("{}  {n}{}", slot_label(i as usize), if is_loaded { "  (loaded)" } else { "" });
-                                    if ui.add_enabled(!is_loaded, egui::SelectableLabel::new(self.tests.preset_slot == Some(i), text)).clicked() {
+                                    if ui.add_enabled(!is_loaded, egui::Button::selectable(self.tests.preset_slot == Some(i), text)).clicked() {
                                         self.tests.preset_slot = Some(i);
                                     }
                                 }

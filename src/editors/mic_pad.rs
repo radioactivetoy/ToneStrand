@@ -76,7 +76,7 @@ fn pad_widget(ui: &mut egui::Ui, at: (f64, f64), symbol: Option<&str>, tile: Opt
     let stroke = if let Some(tex) = &photo {
         // As in Focus: the cab's photo, dimmed, on a dark card (it is dark in both palettes), the cross-hair in white.
         p.rect_filled(rect, CornerRadius::same(8), Color32::from_rgb(0x10, 0x11, 0x14));
-        let img = tex.size_vec2();
+        let img = tex.resolution_vec2();
         let k = (rect.width() / img.x.max(1.0)).min(rect.height() / img.y.max(1.0));
         let shown = egui::Rect::from_center_size(rect.center(), img * k);
         p.image(tex.id(), shown, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_gray(135));

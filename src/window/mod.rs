@@ -104,7 +104,24 @@ impl eframe::App for App {
         }
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    /// Everything that listens (the pedal and the Box, the assistant, background jobs): eframe calls this on every
+    /// frame and also while the window is minimized or hidden, when it draws nothing. Nothing here may draw.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Answers of the file dialogs, before anything is drawn.
+        self.poll_picks();
+        self.poll_updates(ctx);
+        self.poll_t3k(ctx);
+        self.poll_llm(ctx);
+        self.poll_scan();
+        self.poll_imports();
+        self.watch_library(ctx);
+        self.tones.poll_scan();
+        self.poll(ctx);
+        self.auto_pick();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
         theme::track_keyboard_nav(ctx);
         // A Focus on/off choice made in the editor is kept in the settings (never in a picture run).
         if let Some(choices) = crate::editors::focus_take_changed_choices() {
@@ -116,12 +133,7 @@ impl eframe::App for App {
         if cfg!(target_os = "android") {
             self.follow_storage(ctx);
         }
-        // Answers of the file dialogs, before anything is drawn.
-        self.poll_picks();
-        self.poll_updates(ctx);
         self.update_notes_window(ctx);
-        self.poll_t3k(ctx);
-        self.poll_llm(ctx);
         if std::mem::take(&mut self.close_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -136,7 +148,7 @@ impl eframe::App for App {
             // Still at the small first size a moment later: size it to the monitor ourselves.
             if pass == 20 {
                 let (monitor, maximized) = ctx.input(|i| (i.viewport().monitor_size, i.viewport().maximized));
-                let inner = ctx.screen_rect().size() * ctx.zoom_factor();
+                let inner = ctx.content_rect().size() * ctx.zoom_factor();
                 if let Some(m) = monitor {
                     if inner.x < m.x * 0.85 || inner.y < m.y * 0.75 {
                         if maximized == Some(true) {
@@ -168,22 +180,16 @@ impl eframe::App for App {
         self.guard_quit(ctx);
         self.shortcuts(ctx);
         self.drop_files(ctx);
-        self.poll_scan();
-        self.poll_imports();
-        self.watch_library(ctx);
-        self.tones.poll_scan();
-        self.poll(ctx);
-        self.auto_pick();
         // The hidden Tests page.
         if !cfg!(target_os = "android") && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T)) {
             self.view = if self.view == View::Tests { View::Editor } else { View::Tests };
         }
-        self.phone_notice(ctx);
-        self.studio_top_bar(ctx);
-        self.status_bar(ctx);
-        self.left_panel(ctx);
-        ctx.data_mut(|d| d.remove::<egui::Rect>(egui::Id::new(BLOCK_PANEL_RECT)));
-        self.central(ctx);
+        self.phone_notice(ui);
+        self.studio_top_bar(ui);
+        self.status_bar(ui);
+        self.left_panel(ui);
+        ctx.data_mut(|d| d.remove::<egui::Rect>(egui::Id::unique(BLOCK_PANEL_RECT)));
+        self.central(ui);
         self.dialogs(ctx);
         self.llm_windows(ctx);
         self.close_dialog(ctx);

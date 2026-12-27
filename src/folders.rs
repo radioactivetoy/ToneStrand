@@ -137,11 +137,11 @@ pub fn pane(
     top.context_menu(|ui| {
         if ui.button("New folder here").clicked() {
             pane.adding = Some(String::new());
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("Show in Explorer").clicked() {
             open_in_explorer(root);
-            ui.close_menu();
+            ui.close();
         }
     });
     for f in folders {
@@ -205,15 +205,15 @@ pub fn pane(
         r.context_menu(|ui| {
             if ui.button("New folder inside").clicked() {
                 pane.adding = Some(f.clone());
-                ui.close_menu();
+                ui.close();
             }
             if ui.button("Rename").clicked() {
                 pane.renaming = Some((f.clone(), leaf.to_owned()));
-                ui.close_menu();
+                ui.close();
             }
             if ui.button("Show in Explorer").clicked() {
                 open_in_explorer(&root.join(f));
-                ui.close_menu();
+                ui.close();
             }
             ui.separator();
             if ui.button(RichText::new("Remove (only when empty)").color(bad())).clicked() {
@@ -226,7 +226,7 @@ pub fn pane(
                     }
                     Err(_) => pane.error = Some(format!("\"{leaf}\" isn't empty: move or delete what's in it first.")),
                 }
-                ui.close_menu();
+                ui.close();
             }
         });
     }
@@ -272,7 +272,7 @@ pub fn pane(
 }
 
 fn ui_paint_drop(r: &egui::Response) {
-    r.ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-hint"))).rect_stroke(
+    r.ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-hint"))).rect_stroke(
         r.rect.expand(2.0),
         egui::CornerRadius::same(6),
         egui::Stroke::new(2.0_f32, accent()),

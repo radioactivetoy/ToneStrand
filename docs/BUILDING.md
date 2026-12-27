@@ -8,6 +8,17 @@
   - `x86_64-pc-windows-gnu` (what it is developed with) needs a MinGW-w64 GCC on `PATH`
     for linking (for example from MSYS2: `pacman -S mingw-w64-x86_64-gcc`).
   - `x86_64-pc-windows-msvc` needs the Visual Studio Build Tools ("Desktop development with C++").
+- **Windows with the GNU toolchain: put rustup's own `dlltool` on `PATH`.** The window library (eframe 0.38) uses
+  `windows-sys` 0.61 and `windows-link`, which link Windows libraries by name (`raw-dylib`); for the GNU target rustc then
+  runs `dlltool` to make the import libraries. Rustup ships one with the toolchain, so nothing needs installing:
+
+  ```powershell
+  $env:PATH = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-gnu\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;$env:PATH"
+  cargo build --release
+  ```
+
+  Without it the build stops with `error calling dlltool` (program not found). (The Android build script adds the same
+  folder. The MSVC toolchain needs nothing extra.)
 - macOS: Xcode command-line tools (`xcode-select --install`).
 - Linux: builds and passes its tests (CI job "linux", Ubuntu 22.04); not yet tried with a pedal. A C linker (`build-essential`)
   is all that is needed; the window libraries (X11, Wayland, OpenGL, xkbcommon) are loaded when the program runs, not linked.

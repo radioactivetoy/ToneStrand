@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The picture the graphics layer handed back (set by the callback of `ViewportCommand::Screenshot`).
+static SHOT: std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>> = std::sync::Mutex::new(None);
+
 fn save_png(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
@@ -9,13 +12,13 @@ fn save_png(path: &Path, image: &egui::ColorImage) -> Result<(), String> {
         }
     }
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let [w, h] = image.size;
+    let [w, h] = image.resolution();
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let mut writer = enc.write_header().map_err(|e| e.to_string())?;
     let mut data = Vec::with_capacity(w * h * 4);
-    for c in &image.pixels {
+    for c in image.pixels().iter() {
         let [r, g, b, _] = c.to_srgba_unmultiplied();
         data.extend_from_slice(&[r, g, b, 255]);
     }
@@ -32,19 +35,18 @@ impl App {
         let drawable = ctx.input(|i| {
             let v = i.viewport();
             v.minimized != Some(true) && v.inner_rect.is_some_and(|r| r.width() >= 200.0 && r.height() >= 200.0)
-        }) && ctx.screen_rect().width() >= 200.0;
+        }) && ctx.content_rect().width() >= 200.0;
         if *frames >= 120 && !*requested && drawable {
             *requested = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            let repaint = ctx.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |image| {
+                *SHOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(image);
+                repaint.request_repaint();
+            })));
         }
         let path = path.clone();
         let too_long = *frames > 900;
-        let shot = ctx.input(|i| {
-            i.raw.events.iter().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
+        let shot = SHOT.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(image) = shot {
             if let Err(e) = save_png(&path, &image) {
                 eprintln!("could not save the screenshot: {e}");

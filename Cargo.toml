@@ -19,7 +19,10 @@ members = [".", "core"]
 [dependencies]
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "flac", "mp3", "ogg", "vorbis", "isomp4", "aac"] }
 tonestrand-core = { path = "core" }
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+# egui 0.38 no longer bundles its emoji fonts unless asked (the icons on buttons, like the gear and the arrows, come from them);
+# eframe has no switch for it, so the feature is turned on here (features add up across the same crate).
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 mdns-sd = "0.13"
@@ -31,12 +34,12 @@ dirs = "5"
 libc = "0.2"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-rfd = "0.15"
+rfd = "0.18"
 
 # Linux and the BSDs: eframe (winit) needs a window system chosen at build time; both are loaded when the program runs,
 # so one binary works on X11 and on Wayland and needs no development packages to build.
 [target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
-eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "accesskit", "x11", "wayland"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "accesskit", "x11", "wayland"] }
 # The assistant's ears (src/audio.rs) need the ALSA development package here, so they are a feature: `--features linux-audio`.
 cpal = { version = "0.15", optional = true }
 

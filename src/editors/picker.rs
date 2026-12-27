@@ -295,7 +295,7 @@ fn picker_list(
                 let fits = fit.usable();
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 34.0), egui::Sense::click());
                 crate::theme::focus_ring(ui, &resp, 6);
-                resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, crate::realnames::show(&m.name)));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::realnames::show(&m.name)));
                 let p = ui.painter();
                 if resp.hovered() && fits {
                     p.rect_filled(rect, CornerRadius::same(6), card_hi());
@@ -551,7 +551,7 @@ pub fn picker_window(ctx: &egui::Context, state: &mut Option<PickerState>, cat: 
 /// Whether there is room for the effects list beside the editor: a wide window, and not Android, where
 /// the list stays a pop-up.
 pub fn can_pin(ctx: &egui::Context) -> bool {
-    !cfg!(target_os = "android") && ctx.screen_rect().width() >= 1250.0
+    !cfg!(target_os = "android") && ctx.content_rect().width() >= 1250.0
 }
 
 /// What the effect list is filtered to for an FX loop (0), a send (1) or a return (2).

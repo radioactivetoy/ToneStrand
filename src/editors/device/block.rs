@@ -51,7 +51,7 @@ pub(super) fn block_panel(ui: &mut egui::Ui, ed: &mut DeviceEdit, selected: &mut
         let full = ui.available_width();
         let focus_on = focus_model.is_some() && sym.as_deref().is_some_and(focus_pad::in_focus);
         let touch = theme::touch();
-        let pad = focus_pad::pad_size(full, ui.ctx().screen_rect().height(), touch);
+        let pad = focus_pad::pad_size(full, ui.ctx().content_rect().height(), touch);
         let pad_w = pad.x;
         let h = if focus_on { focus_pad::panel_height(pad, touch) } else { super::BODY_H };
         // A cab with a mic: the pad stands in for the photo (as the Focus pad does), when there is room for a photo column.
