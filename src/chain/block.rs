@@ -155,11 +155,6 @@ fn draw_studio_block(ui: &egui::Ui, rect: Rect, look: StudioBlock) {
         if bright { Color32::from_white_alpha(110) } else { Color32::from_black_alpha(140) },
     );
     p.galley(at, g, tc);
-    if !on {
-        let pill = Rect::from_min_size(rect.right_top() + Vec2::new(-52.0, 11.0), Vec2::new(28.0, 15.0));
-        p.rect_filled(pill, CornerRadius::same(4), card_hi());
-        p.text(pill.center(), egui::Align2::CENTER_CENTER, "OFF", egui::FontId::proportional(9.5), muted());
-    }
 }
 
 /// A send, return or FX loop on the chain: no effect box, the line itself leaves the chain.
@@ -246,7 +241,6 @@ fn draw_loop_marker(ui: &egui::Ui, rect: Rect, title: &str, on: bool, selected: 
         p.circle_filled(light, 4.0, good());
     } else {
         p.circle_stroke(light, 4.0, Stroke::new(1.5_f32, Color32::from_gray(110)));
-        p.text(rect.center_bottom() + Vec2::new(0.0, -10.0), egui::Align2::CENTER_BOTTOM, "OFF", egui::FontId::proportional(10.0), muted());
     }
 }
 
