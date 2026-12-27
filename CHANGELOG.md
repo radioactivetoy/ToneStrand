@@ -11,6 +11,7 @@
 
 ### Changed
 
+- **The preset list on the left of the editor can be hidden.** Drag its edge in past the narrowest width (or press the arrow at its top) and it slides shut, leaving a slim strip; drag that strip's edge out or click it to bring the list back. Whether it is open, and how wide it is, is kept for next time. On a touch screen the edge is wider to catch.
 - **Interface library upgrade:** the window library (eframe and egui) moves from 0.31 to 0.38. The look and the behaviour are meant to stay as they are; the file dialog library (`rfd`) moves to 0.18 with it.
 - **Linux: no screen reader link for now.** The Linux build no longer includes the accessibility link to screen readers, because the library behind it (`zbus` 5) has a security notice (RUSTSEC-2026-0724) and no published version of it uses the fixed `zbus` 6.9 or newer. Windows and macOS keep their screen reader support. It is switched back on for Linux when that library uses `zbus` 6.9 or newer (see `Cargo.toml`). This also removes the `zbus` entries from the 1.3.0 known issue below.
 - **Windows (GNU toolchain) builds need no `dlltool` or assembler:** a patched copy of `windows-link` is used there (`vendor/windows-link`); other targets are unchanged.
