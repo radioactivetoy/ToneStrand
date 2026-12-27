@@ -240,7 +240,11 @@ impl App {
     pub(super) fn llm_slot_poll(&mut self, now: Instant) {
         if self.llm.slot.ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.slot.ask.take() {
-                self.llm_event(&format!("no answer in time: writing \"{}\" to slot {} (nothing was written)", a.new, slot_label_for(self.unit, a.index)));
+                self.llm_event(&format!(
+                    "no answer in time: writing \"{}\" to slot {} (nothing was written)",
+                    a.new,
+                    slot_label_for(self.unit, a.index)
+                ));
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was written."));
             }
         }
@@ -255,7 +259,11 @@ impl App {
         self.llm_event(&if done {
             format!("the pedal's list shows \"{}\" in slot {slot}: written", w.new)
         } else {
-            format!("the pedal's list did not show \"{}\" in slot {slot} within {} s: not confirmed (it may have failed)", w.new, CONFIRM_WAIT.as_secs())
+            format!(
+                "the pedal's list did not show \"{}\" in slot {slot} within {} s: not confirmed (it may have failed)",
+                w.new,
+                CONFIRM_WAIT.as_secs()
+            )
         });
         let _ = w.reply.send(if done {
             Reply::ok(
