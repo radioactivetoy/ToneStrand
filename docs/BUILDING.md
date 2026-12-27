@@ -35,7 +35,7 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
 
 ### Patched crates (`vendor/`)
 
-`Cargo.toml` patches three crates with local copies:
+`Cargo.toml` patches four crates with local copies:
 
 - `vendor/webbrowser`: a small stand-in that opens links with the system's default handler
   (Windows `ShellExecuteW`, macOS `open`, Linux `xdg-open`). The published crate links
@@ -51,6 +51,11 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
   `dlltool` and no `as` on the path: it has the same imported DLLs as the 0.31 build. **When it can go:** when the
   GNU toolchain no longer needs `dlltool` for `raw-dylib`, or on a machine that has MinGW binutils everywhere; remove the
   `windows-link` line under `[patch.crates-io]` and delete the folder. The MSVC toolchain (and the release builds on GitHub) never use it.
+- `vendor/accesskit_unix`: an empty stand-in for the Linux screen reader link (accesskit_unix 0.24.2). `accesskit` is off for Linux in
+  `Cargo.toml` because the real crate needs zbus 5 (RUSTSEC-2026-0724, fixed from zbus 6.9); `accesskit_winit` still lists it as
+  an optional Linux dependency, which would keep zbus in `Cargo.lock`, so this empty crate takes its place. **When it can go:**
+  when a published accesskit_unix needs zbus 6.9 or newer: add `"accesskit"` back to the Linux eframe line in `Cargo.toml`,
+  remove the `accesskit_unix` line under `[patch.crates-io]` (also in `android/Cargo.toml`) and delete this folder.
 - `vendor/autocfg`: upstream autocfg 1.1.0 with one change in `src/lib.rs`: its check of the scratch folder no longer
   refuses a folder Windows reports as read-only (OneDrive does that for synced folders, which broke builds there).
   Elsewhere the upstream crate works: without the `[patch.crates-io]` line `cargo check` builds (checked 2026-12-07; the lock

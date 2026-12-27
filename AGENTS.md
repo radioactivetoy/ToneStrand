@@ -124,6 +124,7 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
 - Sends/returns: drawn as loop markers; placing them uses the nearest free slot. A return
   placed before its send is flagged, not prevented.
 - macOS builds in CI but has never been run; there is no Linux build yet.
+- The Linux build has no screen reader link (`accesskit` is off there, with a stand-in for `accesskit_unix`, because of RUSTSEC-2026-0724). Windows and macOS keep it. See the eframe lines in `Cargo.toml` for when to switch it back on.
 - Command Center on the pedal document (checked on an HX Stomp only): a trigger grid (Instant 1-6, FS 1-5, EXP 1-2) with
   a per-trigger editor for every command type, a snapshot selector (each snapshot keeps its own values) and
   a Momentary switch for CC Toggle and Hotkey. Slot order is from live capture. On the loaded preset a
