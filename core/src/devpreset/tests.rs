@@ -1105,3 +1105,15 @@ fn a_knob_that_holds_another_snapshots_value_than_the_stored_one_is_found() {
     assert!(d.show_snapshot(1));
     assert!(d.snapshot_value_mismatches().is_empty());
 }
+
+#[test]
+fn a_count_of_controller_records_that_is_not_true_is_found() {
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let mut d = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true)]).with_snapshots_for_tests(2);
+    assert_eq!(d.assignment_count_mismatch(), None, "no records, a count of 0");
+    assert!(d.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0)));
+    assert_eq!(d.assignment_count_mismatch(), None, "ToneStrand writes the count with the table");
+    d.tone_for_tests_set_assignment_count(0);
+    assert_eq!(d.assignment_count_mismatch(), Some((0, 1)));
+}

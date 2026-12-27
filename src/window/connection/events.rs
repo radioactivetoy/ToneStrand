@@ -323,6 +323,12 @@ impl App {
                 // A preset the pedal handed over whose knobs on snapshots disagree with the snapshot it is on plays the
                 // knobs' values until another snapshot is picked: say so, so that what the window shows is not a surprise.
                 if asked {
+                    if let Some((said, real)) = preset.assignment_count_mismatch() {
+                        self.note(
+                            LogLevel::Info,
+                            format!("{name}: its snapshot section says {said} controller assignments but the preset holds {real}. The pedal may then ignore the snapshot values when it loads it."),
+                        );
+                    }
                     let off = preset.snapshot_value_mismatches();
                     if !off.is_empty() {
                         let snap = preset.snapshot_names().get(preset.current_snapshot()).cloned().unwrap_or_default();
