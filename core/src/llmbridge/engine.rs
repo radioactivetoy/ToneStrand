@@ -101,6 +101,22 @@ pub enum Change {
         cab: bool,
         index: usize,
     },
+    /// A knob on a MIDI CC: the CC number and the range ends (only made by undoing an `UnassignCc`).
+    AssignCc {
+        path: i64,
+        position: usize,
+        cab: bool,
+        index: usize,
+        cc: i64,
+        min: Value,
+        max: Value,
+    },
+    UnassignCc {
+        path: i64,
+        position: usize,
+        cab: bool,
+        index: usize,
+    },
     /// A block's on/off on a MIDI CC (`None`: off any CC).
     BlockCc {
         path: i64,
@@ -325,6 +341,60 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
                 min: old.min.as_f64().unwrap_or(0.0),
                 max: old.max.as_f64().unwrap_or(1.0),
             }])
+        }
+        Change::UnassignCc { path, position, cab, index } => {
+            let w = wire(*path, *position);
+            let fam = family_of_device(preset.guess_device());
+            let mut list = preset.controllers();
+            let Some(at) = list.iter().position(|c| c.kind == 0 && c.wire == w && c.index == *index && c.cab == *cab) else {
+                return Err("that knob has no controller".into());
+            };
+            let old = list[at].clone();
+            if old.controller != fam.midi_ctrl {
+                return Err("that knob is not on a MIDI CC: the assistant leaves other assignments alone".into());
+            }
+            list.remove(at);
+            preset.set_controllers(&list);
+            if ctx.live {
+                cmds.push(Cmd::UnassignController { block: w, cab: *cab, index: *index as i64 });
+            }
+            Ok(vec![Change::AssignCc {
+                path: *path,
+                position: *position,
+                cab: *cab,
+                index: *index,
+                cc: old.cc,
+                min: old.min,
+                max: old.max,
+            }])
+        }
+        Change::AssignCc { path, position, cab, index, cc, min, max } => {
+            let w = wire(*path, *position);
+            let fam = family_of_device(preset.guess_device());
+            let mut list = preset.controllers();
+            if list.iter().any(|c| c.kind == 0 && c.wire == w && c.index == *index && c.cab == *cab) {
+                return Err("that knob is already controlled".into());
+            }
+            let (used, most) = preset.assignment_room();
+            if used >= most {
+                return Err(format!("the preset already holds {used} of {most} controller assignments"));
+            }
+            let mut c = Ctl::knob(fam.midi_ctrl, w, *index);
+            c.cab = *cab;
+            (c.min, c.max, c.cc, c.snaps) = (min.clone(), max.clone(), *cc, vec![None; preset.snapshot_names().len()]);
+            let at = list.iter().position(|x| (x.controller, x.wire, x.index) > (c.controller, c.wire, c.index)).unwrap_or(list.len());
+            list.insert(at, c);
+            preset.set_controllers(&list);
+            if ctx.live {
+                // The window's own sequence for a knob on a MIDI CC: assign it, then its two ends and its number.
+                cmds.push(Cmd::AssignController { block: w, cab: *cab, index: *index as i64, controller: fam.midi_ctrl, cc: 1 });
+                cmds.push(Cmd::ControllerBound { max: false, block: w, cab: *cab, index: *index as i64, value: min.clone() });
+                cmds.push(Cmd::ControllerBound { max: true, block: w, cab: *cab, index: *index as i64, value: max.clone() });
+                if *cc != 1 {
+                    cmds.push(Cmd::ControllerCc { block: w, cab: *cab, index: *index as i64, cc: *cc });
+                }
+            }
+            Ok(vec![Change::UnassignCc { path: *path, position: *position, cab: *cab, index: *index }])
         }
         Change::InputSource { path, position, to } => {
             let old = preset.io_route(*path, *position).ok_or("that Input block has no source setting")?;
@@ -912,6 +982,15 @@ impl Builder<'_, '_> {
                 self.push(
                     Change::UnassignExp { path: s.path, position: s.position, cab: *cab, index },
                     format!("{}: {} off its expression pedal", self.label(target), meta.name),
+                )?;
+            }
+            Op::UnassignCc { slot, param, cab } => {
+                let (s, m) = self.block(*slot)?;
+                let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
+                let (index, meta) = find_param(self.ctx.cat, target, param)?;
+                self.push(
+                    Change::UnassignCc { path: s.path, position: s.position, cab: *cab, index },
+                    format!("{}: {} off its MIDI CC", self.label(target), meta.name),
                 )?;
             }
             Op::Input(e) => self.input(e)?,
@@ -2334,5 +2413,57 @@ mod tests {
         let mut q = with_room(preset(&c, 2).with_snapshots_for_tests(2));
         let pl = plan("", &[on_off_cc(0, Some(7))], &[], &q, &ctx(&c, false)).unwrap();
         assert!(apply(&pl, &mut q, &ctx(&c, false)).unwrap().0.is_empty());
+    }
+
+    fn on_midi(p: &mut DevicePreset, knob: usize, cc: i64) {
+        let midi = family_of_device(p.guess_device()).midi_ctrl;
+        let s = p.slots().into_iter().find(|s| s.kind == Kind::Block).unwrap();
+        let mut ctl = crate::devpreset::Ctl::knob(midi, s.wire_block(), knob);
+        (ctl.min, ctl.max, ctl.cc) = (Value::F32(0.32), Value::F32(0.68), cc);
+        let mut list = p.controllers();
+        list.push(ctl);
+        p.set_controllers(&list);
+    }
+
+    fn unassign_cc(param: &str) -> Op {
+        Op::UnassignCc { slot: 0, param: param.into(), cab: false }
+    }
+
+    #[test]
+    fn a_knob_on_a_midi_cc_can_be_taken_off_and_undo_puts_it_back_with_its_number_and_range() {
+        let c = cat();
+        let mut p = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        on_midi(&mut p, 0, 11);
+        let pl = plan("", &[unassign_cc("Drive")], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(pl.lines.iter().any(|l| l.contains("off its MIDI CC")), "{:?}", pl.lines);
+        let (_, undo) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        assert!(p.controllers().is_empty());
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        let back = p.controllers();
+        assert_eq!((back.len(), back[0].cc, back[0].index), (1, 11, 0));
+        assert_eq!(
+            (back[0].min.as_f64().map(|x| (x * 100.0).round()), back[0].max.as_f64().map(|x| (x * 100.0).round())),
+            (Some(32.0), Some(68.0))
+        );
+        // A knob with no controller has nothing to take off.
+        assert!(plan("", &[unassign_cc("Mode")], &[], &p, &ctx(&c, false)).is_err());
+    }
+
+    #[test]
+    fn taking_a_knob_off_a_midi_cc_leaves_expression_pedals_alone_and_live_sends_one_command() {
+        let c = cat();
+        let mut p = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        let pl = plan("", &[assign(0, 1, None, None)], &[], &p, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let e = plan("", &[unassign_cc("Drive")], &[], &p, &ctx(&c, false)).and_then(|pl| apply(&pl, &mut p, &ctx(&c, false)).map(|_| pl));
+        assert!(e.is_err(), "an expression assignment is not a MIDI one");
+        assert_eq!(p.controllers().len(), 1);
+        let mut q = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        on_midi(&mut q, 0, 11);
+        let pl = plan("", &[unassign_cc("Drive")], &[], &q, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&pl, &mut q, &ctx(&c, true)).unwrap();
+        assert!(matches!(cmds.as_slice(), [Cmd::UnassignController { block: 0, index: 0, .. }]), "{}", cmds.len());
     }
 }

@@ -276,7 +276,7 @@ pub fn device_controllers(
         // Adding a knob.
         ui.add_space(6.0);
         if let Some(cat) = cat {
-            ui.menu_button("+ Add knob", |ui| {
+            ui.menu_button(if tab == 3 { "+ Add" } else { "+ Add knob" }, |ui| {
                 let sources: Vec<snapshots::Source> = match tab {
                     0 => (1..=fam.fs_count).map(snapshots::Source::Footswitch).collect(),
                     1 => (1..=fam.exp_count).map(snapshots::Source::Exp).collect(),
@@ -298,6 +298,33 @@ pub fn device_controllers(
                                 let Some(m) = model else { continue };
                                 let title = if cab { format!("{} (cab)", describe(Some(cat), m).0) } else { describe(Some(cat), m).0 };
                                 ui.menu_button(title, |ui| {
+                                    // A block's own on/off can go on a MIDI CC too (not a cab's, which is not a block of its own).
+                                    if src == snapshots::Source::Midi && !cab {
+                                        let had =
+                                            list.iter().find(|c| c.kind == 2 && c.wire == s.wire_block() && c.controller == fam.midi_ctrl);
+                                        let used: Vec<i64> = list.iter().filter(|c| c.controller == fam.midi_ctrl).map(|c| c.cc).collect();
+                                        let r = ui.add_enabled(had.is_none(), egui::Button::new("On/off"));
+                                        let r = match had {
+                                            Some(h) => r.on_disabled_hover_text(format!(
+                                                "Already on CC {}: take it off first, or change the number",
+                                                h.cc
+                                            )),
+                                            None => r.on_hover_text("A MIDI CC that switches this block on and off"),
+                                        };
+                                        if r.clicked() {
+                                            // The first number not used by another MIDI assignment of this preset.
+                                            let cc = (1..=127).find(|n| !used.contains(n)).unwrap_or(1);
+                                            if preset.set_block_cc(s.wire_block(), Some(cc)) {
+                                                list = preset.controllers();
+                                                *dirty = true;
+                                                if live {
+                                                    cmds.push(Cmd::SetBlockCc { block: s.wire_block(), cc: Some(cc) });
+                                                }
+                                            }
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
+                                    }
                                     for (k, (id, vt, _)) in cat.default_values(m).into_iter().enumerate() {
                                         let (label, meta) = cat.param(m, k);
                                         let label = if label.is_empty() { id } else { label };
