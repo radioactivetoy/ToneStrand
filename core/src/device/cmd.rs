@@ -222,6 +222,18 @@ pub enum Cmd {
         min: Value,
         max: Value,
     },
+    /// A knob on a MIDI controller with its CC number and range: assign it (or leave an existing MIDI assignment), confirm that
+    /// the pedal shows it, set the ends and the number, then read the preset back and compare. A difference is reported with
+    /// what the pedal holds, never left silently, and the window shows the pedal's own copy at the end.
+    AssignKnobCc {
+        block: i64,
+        cab: bool,
+        index: i64,
+        controller: i64,
+        cc: i64,
+        min: Value,
+        max: Value,
+    },
     UnassignController {
         block: i64,
         cab: bool,
@@ -392,6 +404,7 @@ impl Cmd {
                     | Cmd::SnapshotKnobs { .. }
                     | Cmd::ControllerBound { .. }
                     | Cmd::AssignExpression { .. }
+                    | Cmd::AssignKnobCc { .. }
                     | Cmd::SetBlockCc { .. }
                     | Cmd::ControllerCc { .. }
             )
@@ -415,6 +428,7 @@ impl Cmd {
                 | Cmd::RepairTable
                 | Cmd::AssignController { .. }
                 | Cmd::AssignExpression { .. }
+                | Cmd::AssignKnobCc { .. }
                 | Cmd::UnassignController { .. }
                 | Cmd::AssignFootswitch { .. }
                 | Cmd::UnassignFootswitch { .. }
