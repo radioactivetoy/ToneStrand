@@ -45,6 +45,7 @@ mod llm_hlx;
 mod llm_listen;
 mod llm_match;
 mod llm_preset;
+mod llm_saved;
 mod llm_settings;
 mod llm_slot;
 mod llm_sweep;

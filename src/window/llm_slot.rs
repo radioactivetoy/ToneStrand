@@ -12,6 +12,7 @@ use tonestrand_core::llmbridge::settings::Access;
 use tonestrand_core::proto::{slot_index_for, slot_label_for};
 use tonestrand_core::session::{pedal_name, PRESET_NAME_MAX};
 
+use super::llm_saved::Found;
 use super::*;
 
 const CONFIRM_WAIT: Duration = Duration::from_secs(20);
@@ -93,48 +94,10 @@ impl App {
                 },
                 None => return Some(Reply::err("the pedal's loaded preset is not open in ToneStrand: name a draft with 'from'")),
             },
-            Some(n) => {
-                let want = n.trim().to_lowercase();
-                // The preset loaded on the pedal is never matched by name: it is "the preset loaded" (leave 'from' out), and
-                // its tab usually has the same name as the saved copy, which is what a name is then meant to find.
-                let tab = self.docs.iter().position(|d| {
-                    matches!(d.kind, DocKind::Device { .. })
-                        && !d.is_live()
-                        && (d.name.to_lowercase() == want || d.title.to_lowercase() == want)
-                });
-                match tab {
-                    Some(i) => {
-                        // A tab and a saved copy with the same name are two different things: never pick one silently.
-                        let saved = self.llm_saved_preset(n);
-                        if saved.is_ok() || saved.as_ref().is_err_and(|e| e.contains("fits ")) {
-                            return Some(Reply::err(format!(
-                                "'{}' is both an open tab (with whatever is in it now) and a saved preset (a library file or a pedal backup), so nothing was chosen or written. Ask the player which one they mean: the tab by its exact title \"{}\", or the saved copy by its exact file name.",
-                                want.chars().take(30).collect::<String>(),
-                                self.docs[i].title
-                            )));
-                        }
-                        let what = if self.docs[i].path.is_some() {
-                            "the open tab of a file"
-                        } else if self.docs[i].title.contains("(assistant)") {
-                            "the assistant's draft"
-                        } else {
-                            "the open tab"
-                        };
-                        match self.llm_slot_tab(i, unit) {
-                            Ok(p) => (
-                                p,
-                                self.docs[i].name.clone(),
-                                format!("{what} \"{}\" as it is now, with its unsaved changes", self.docs[i].title),
-                            ),
-                            Err(e) => return Some(Reply::err(e)),
-                        }
-                    }
-                    None => match self.llm_saved_preset(n) {
-                        Ok(found) => found,
-                        Err(e) => return Some(Reply::err(e)),
-                    },
-                }
-            }
+            Some(n) => match self.llm_slot_source(n, unit) {
+                Ok(x) => x,
+                Err(e) => return Some(Reply::err(e)),
+            },
         };
         let bytes = match preset.encode_checked() {
             Ok(b) => b,
@@ -169,52 +132,87 @@ impl App {
         Ok(preset.clone())
     }
 
-    /// A saved pedal preset (library `.hxpreset` files and the "before overwrite" copies in Pedal backups) by its file
-    /// name or its preset name: (preset, name, where it came from). Several matches are listed and none is used.
-    fn llm_saved_preset(&self, want: &str) -> Result<(DevicePreset, String, String), String> {
-        let want = want.trim().to_lowercase();
-        let mut found: Vec<(PathBuf, String, String)> = Vec::new();
-        let mut add = |path: PathBuf, name: String, kind: &str| {
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned();
-            if (stem.to_lowercase() == want || name.to_lowercase() == want) && !found.iter().any(|f| f.0 == path) {
-                found.push((path, name, format!("{kind} \"{stem}\"")));
-            }
+    /// What `from` names: an open tab (never the loaded preset's), or a saved preset in the library or the backups.
+    /// A name that fits several different things is not picked: the choices go back to the assistant to ask the player.
+    fn llm_slot_source(&self, from: &str, unit: i64) -> Result<(DevicePreset, String, String), String> {
+        let want = from.trim().to_lowercase();
+        // "Title (tab 2)" names one tab by its place in the tab bar.
+        let by_place =
+            want.strip_suffix(')').and_then(|w| w.rsplit_once(" (tab ")).and_then(|(t, n)| Some((t.to_owned(), n.parse::<usize>().ok()?)));
+        let is_device = |d: &Doc| matches!(d.kind, DocKind::Device { .. }) && !d.is_live();
+        let by_id = self.llm_saved_by_id(from);
+        let tabs: Vec<usize> = match &by_place {
+            _ if by_id.is_some() => Vec::new(),
+            Some((t, n)) => self
+                .docs
+                .get(n.saturating_sub(1))
+                .filter(|d| is_device(d) && (d.name.to_lowercase() == *t || d.title.to_lowercase() == *t))
+                .map(|_| vec![n - 1])
+                .unwrap_or_default(),
+            None => (0..self.docs.len())
+                .filter(|i| {
+                    is_device(&self.docs[*i]) && (self.docs[*i].name.to_lowercase() == want || self.docs[*i].title.to_lowercase() == want)
+                })
+                .collect(),
         };
-        let mut folders = vec![self.library_dir.clone()];
-        let mut seen = 0;
-        while let Some(d) = folders.pop() {
-            seen += 1;
-            let Ok(rd) = std::fs::read_dir(&d) else { continue };
-            for e in rd.flatten() {
-                let path = e.path();
-                if path.is_dir() && seen < 200 && path.file_name().is_some_and(|n| n != "Pedal backups") {
-                    folders.push(path);
-                } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset")) {
-                    let name = crate::files::read_name_sidecar(&path)
-                        .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned());
-                    add(path, name, "the library preset");
+        let tab_json = |i: usize| {
+            let (snaps, effects) = match &self.docs[i].kind {
+                DocKind::Device { preset, .. } => (
+                    preset.snapshot_names().len(),
+                    preset.slots().iter().filter(|x| x.kind == tonestrand_core::devpreset::Kind::Block && x.model.is_some()).count(),
+                ),
+                _ => (0, 0),
+            };
+            json!({"from": format!("{} (tab {})", self.docs[i].title, i + 1), "name": self.docs[i].name,
+                "where": if self.docs[i].path.is_some() { "open tab of a file, with its unsaved changes" } else { "open tab, with its unsaved changes" },
+                "snapshots": snaps, "effects": effects})
+        };
+        let saved = if by_place.is_some() { Found::Nothing } else { self.llm_saved_find(from) };
+        match (tabs.len(), saved) {
+            (0, Found::One(s, note)) => {
+                let bytes =
+                    crate::files::read_capped(&s.path, 4 << 20).map_err(|e| format!("can't read that file: {e}. Nothing was written."))?;
+                let preset =
+                    DevicePreset::parse(&bytes).map_err(|e| format!("that file is not a pedal preset ({e}). Nothing was written."))?;
+                let kind = if s.backup { "the pedal backup" } else { "the library preset" };
+                let mut source = format!("{kind} \"{}\" ({}), as saved", s.name, s.id);
+                if let Some(n) = note {
+                    source.push_str(&format!("; {n}"));
                 }
+                Ok((preset, s.name, source))
             }
-        }
-        for b in backups::scan_backup_dirs(&self.backup_dirs()) {
-            add(b.path, b.name, "the pedal backup");
-        }
-        match found.len() {
-            0 => Err(format!(
+            (0, Found::Several(list)) => Err(self.llm_saved_choice(from, &list, Vec::new(), "nothing was written")),
+            (0, Found::Nothing) => Err(format!(
                 "no open preset, library preset or pedal backup is named '{}'. Nothing was written.",
                 want.chars().take(30).collect::<String>()
             )),
-            1 => {
-                let (path, name, source) = found.remove(0);
-                let bytes = crate::files::read_capped(&path, 4 << 20).map_err(|e| format!("can't read that file: {e}. Nothing was written."))?;
-                let preset = DevicePreset::parse(&bytes).map_err(|e| format!("that file is not a pedal preset ({e}). Nothing was written."))?;
-                Ok((preset, name, source))
+            (1, Found::Nothing) => {
+                let i = tabs[0];
+                let what = if self.docs[i].path.is_some() {
+                    "the open tab of a file"
+                } else if self.docs[i].title.contains("(assistant)") {
+                    "the assistant's draft"
+                } else {
+                    "the open tab"
+                };
+                let p = self.llm_slot_tab(i, unit)?;
+                Ok((p, self.docs[i].name.clone(), format!("{what} \"{}\" as it is now, with its unsaved changes", self.docs[i].title)))
             }
-            n => Err(format!(
-                "'{}' fits {n} saved presets, so nothing was chosen or written. Ask the player which one, then use its exact file name in 'from': {}",
-                want.chars().take(30).collect::<String>(),
-                serde_json::Value::from(found.iter().take(12).map(|f| f.2.clone()).collect::<Vec<_>>())
-            )),
+            (_, saved) => {
+                // Two tabs, or a tab and saved presets: every one of them is a choice.
+                let mut list: Vec<serde_json::Value> = tabs.iter().take(8).map(|i| tab_json(*i)).collect();
+                match saved {
+                    Found::One(s, _) => list.push(self.llm_saved_json(&s)),
+                    Found::Several(v) => list.extend(v.iter().take(8).map(|s| self.llm_saved_json(s))),
+                    Found::Nothing => {}
+                }
+                Err(format!(
+                    "'{}' fits {} different presets (open tabs and saved ones), so nothing was chosen and nothing was written. Do not pick one yourself: show the player this list (where it is, how many snapshots and effects) and ask which one they mean, then call again with that entry's \"from\" value exactly as given: {}",
+                    want.chars().take(30).collect::<String>(),
+                    list.len(),
+                    serde_json::Value::Array(list)
+                ))
+            }
         }
     }
 
