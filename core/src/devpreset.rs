@@ -9,7 +9,7 @@ mod controllers;
 mod from_hlx;
 mod snapshots;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use controllers::Ctl;
 
@@ -46,6 +46,9 @@ pub mod key {
 }
 
 /// Which top-level tone keys the offset table points at, in table order.
+/// The tone key after the snapshot section that the offset table's end leaves out when it is present.
+const KEY_AFTER_SNAPSHOTS: i64 = 12;
+
 const TABLE_ORDER: [i64; 9] = [0, 1, 3, 4, 2, 5, 6, 7, 10];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,13 +143,25 @@ impl DevicePreset {
     /// can't be rebuilt the stored one is kept (right for a document saved unchanged); use
     /// [`DevicePreset::encode_checked`] for anything that goes to the pedal.
     pub fn encode(&self) -> Vec<u8> {
+        if let Some(fixed) = self.with_consistent_table() {
+            return fixed.encode();
+        }
         let table = self.computed_table().unwrap_or_else(|| self.table.clone());
         self.encode_with(table)
+    }
+
+    /// The document as it is, with whatever is out of order in it (what a pedal could hold; tests only).
+    #[cfg(test)]
+    pub(crate) fn encode_as_is(&self) -> Vec<u8> {
+        self.encode_with(self.computed_table().unwrap_or_else(|| self.table.clone()))
     }
 
     /// Serialise for the pedal: refuses rather than send an offset table that may no
     /// longer match the document.
     pub fn encode_checked(&self) -> Result<Vec<u8>, String> {
+        if let Some(fixed) = self.with_consistent_table() {
+            return fixed.encode_checked();
+        }
         if !self.rest.is_empty() {
             return Err(format!("the document has {} unknown part(s) after the tone; it was not sent", self.rest.len()));
         }
@@ -184,7 +199,7 @@ impl DevicePreset {
         let table_hdr = Value::Bin(vec![0; table_len], self.table_fmt).encode().len() - table_len;
         let tone_at = magic_len + table_hdr + table_len;
         let tone = self.tone.encode();
-        let total = tone_at + tone.len();
+        let mut total = tone_at + tone.len();
 
         let Value::Map(pairs, _) = &self.tone else { return None };
         // Where each top-level key starts: walk the encoded map entry by entry.
@@ -204,6 +219,12 @@ impl DevicePreset {
             }
             at += k.encode().len() + v.encode().len();
         }
+        // The pedal's own copies state the end of the document as where key 12 starts (key 12 is a list of 128
+        // text entries after the snapshot section, one per user IR slot as far as is known); without key 12 the end
+        // is the end of the document. Checked on 1,920 backups read from a pedal: 782 with key 12, 1,138 without.
+        if let Some(at12) = key_at.get(&KEY_AFTER_SNAPSHOTS) {
+            total = *at12;
+        }
         let mut out = Vec::with_capacity(table_len);
         out.extend_from_slice(&(tone_at as u32).to_le_bytes());
         for k in TABLE_ORDER {
@@ -212,6 +233,91 @@ impl DevicePreset {
         out.extend_from_slice(&(total as u32).to_le_bytes());
         out.extend_from_slice(&(total as u32).to_le_bytes());
         Some(out)
+    }
+
+    /// The offset table's second last word as stored: the end of the document as the file says it (tests only).
+    #[cfg(test)]
+    pub(crate) fn layout_stored_total(&self) -> Option<u32> {
+        let n = self.table.len() / 4;
+        let at = n.checked_sub(2)? * 4;
+        self.table.get(at..at + 4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    }
+
+    /// What the stored end of the document says about key 12 (tests only): a short class for counting, and the shape of key 12.
+    #[cfg(test)]
+    pub(crate) fn layout_key12(&self) -> (String, String) {
+        let magic_len = self.magic.encode().len();
+        let table_len = self.table.len();
+        let table_hdr = Value::Bin(vec![0; table_len], self.table_fmt).encode().len() - table_len;
+        let tone_at = magic_len + table_hdr + table_len;
+        let tone = self.tone.encode();
+        let Value::Map(pairs, _) = &self.tone else { return ("tone is not a map".into(), String::new()) };
+        let body: usize = pairs.iter().map(|(k, v)| k.encode().len() + v.encode().len()).sum();
+        let mut at = tone_at + tone.len() - body;
+        let end = tone_at + tone.len();
+        let total = self.layout_stored_total().unwrap_or(0) as usize;
+        let mut k12 = None;
+        let mut order = Vec::new();
+        for (k, v) in pairs {
+            let len = k.encode().len() + v.encode().len();
+            order.push(format!("{:?}", k.as_i64()));
+            if k.as_i64() == Some(12) {
+                k12 = Some((at, v));
+            }
+            at += len;
+        }
+        let total_is = if total == end {
+            "stored end = document end"
+        } else if Some(total) == k12.map(|x| x.0) {
+            "stored end = start of key 12"
+        } else {
+            "stored end elsewhere"
+        };
+        match k12 {
+            None => (format!("no key 12; {total_is}"), format!("keys in order {}", order.join(","))),
+            Some((_, v)) => {
+                let shape = match v {
+                    Value::Array(a, _) => format!(
+                        "array of {}; first 3: {}",
+                        a.len(),
+                        a.iter().take(3).map(|x| format!("{x:?}")).collect::<Vec<_>>().join(" | ")
+                    ),
+                    other => format!("{other:?}"),
+                };
+                (format!("key 12 present; {total_is}"), format!("keys in order {}; key 12 = {shape}", order.join(",")))
+            }
+        }
+    }
+
+    /// Where everything sits, for the report on real presets (tests only): the offset table as stored and as it would
+    /// be written, and each top-level tone key's start and length in the document.
+    #[cfg(test)]
+    pub(crate) fn layout_report(&self) -> String {
+        let words =
+            |b: &[u8]| -> Vec<u32> { b.chunks(4).filter(|c| c.len() == 4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() };
+        let ours = self.computed_table().map(|t| words(&t));
+        let magic_len = self.magic.encode().len();
+        let table_len = self.table.len();
+        let table_hdr = Value::Bin(vec![0; table_len], self.table_fmt).encode().len() - table_len;
+        let tone_at = magic_len + table_hdr + table_len;
+        let tone = self.tone.encode();
+        let mut keys = Vec::new();
+        if let Value::Map(pairs, _) = &self.tone {
+            let body: usize = pairs.iter().map(|(k, v)| k.encode().len() + v.encode().len()).sum();
+            let mut at = tone_at + tone.len() - body;
+            for (k, v) in pairs {
+                let len = k.encode().len() + v.encode().len();
+                keys.push(format!("key {:?} at {at} ({len} bytes)", k.as_i64()));
+                at += len;
+            }
+        }
+        format!(
+            "    table as stored: {:?}\n    table as written: {ours:?}\n    document: magic {magic_len} + table header {table_hdr} + table {table_len} bytes, tone from {tone_at}, {} bytes, ends at {}\n    {}",
+            words(&self.table),
+            tone.len(),
+            tone_at + tone.len(),
+            keys.join("; ")
+        )
     }
 
     pub fn tempo(&self) -> Option<f64> {
@@ -880,6 +986,98 @@ impl DevicePreset {
             }
         }
         self
+    }
+
+    /// Say the preset is on snapshot `i` without touching any knob (a read of the pedal that was not settled).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn tone_for_tests_set_current_snapshot(&mut self, i: usize) {
+        if let Some(v) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, 6]) {
+            *v = Value::int(i as i64);
+        }
+    }
+
+    /// Put a wrong count of controller records in the snapshot section (to test finding and correcting it).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn tone_for_tests_set_assignment_count(&mut self, n: i64) {
+        if let Some(v) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, 8]) {
+            *v = Value::int(n);
+        }
+    }
+
+    /// A preset whose table is out of order the way one pedal copy was: records numbered 0, 1, 2, 5, 6 with two entries
+    /// nobody owns in every snapshot, and a count of 0.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn table_out_of_order_for_tests() -> DevicePreset {
+        let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+        let mut d = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true), block_slot(&cat, delay, None, true, true)])
+            .with_snapshots_for_tests(3);
+        for i in 0..5 {
+            let wire = d
+                .slots()
+                .iter()
+                .filter(|s| s.kind == Kind::Block)
+                .flat_map(|s| (0..s.values.len()).map(move |k| (s.wire_block(), k)))
+                .nth(i);
+            let (w, k) = wire.unwrap();
+            assert!(d.put_on_snapshots(w, k, Value::F32(0.0), Value::F32(1.0)));
+        }
+        d.renumber_for_tests(&[(3, 5), (4, 6)], &[3, 4]);
+        d.tone_for_tests_set_assignment_count(0);
+        d
+    }
+
+    /// The document as it is, out of order or not (what a pedal could hold).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn encode_for_tests_as_is(&self) -> Vec<u8> {
+        self.encode_with(self.computed_table().unwrap_or_else(|| self.table.clone()))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn renumber_for_tests(&mut self, moves: &[(i64, i64)], leftovers: &[i64]) {
+        for (was, t) in moves {
+            if let Some(Value::Array(table, _)) = self.tone.get_mut(4) {
+                for row in table.iter_mut() {
+                    if let Value::Array(recs, _) = row {
+                        for r in recs.iter_mut().filter(|r| r.get(0).and_then(Value::as_i64) == Some(*was)) {
+                            if let Some(x) = r.get_mut(0) {
+                                *x = Value::int(*t);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(Value::Array(snaps, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+                for snap in snaps {
+                    if let Some(Value::Array(recs, _)) = snap.get_mut(2) {
+                        for r in recs.iter_mut() {
+                            if let Value::Array(items, _) = r {
+                                if items.get(1).and_then(Value::as_i64) == Some(*was) {
+                                    items[1] = Value::int(*t);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(Value::Array(snaps, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+            for snap in snaps {
+                if let Some(Value::Array(recs, _)) = snap.get_mut(2) {
+                    let free = recs.iter().position(|r| r.as_array().and_then(|a| a.get(1)).and_then(Value::as_i64) == Some(64));
+                    for (k, l) in leftovers.iter().enumerate() {
+                        if let Some(p) = free.map(|f| f + k) {
+                            recs[p] = Value::Array(vec![Value::Bool(false), Value::int(*l), Value::F32(0.4)], crate::msgpack::AUTO);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The same with one path per entry of `paths` (keys 0, 1, ...).

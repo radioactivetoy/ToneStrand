@@ -40,8 +40,8 @@ builds for the guitar in your hands), **read my saved presets** (read only, so i
 
 ## What it can never do
 
-It has a fixed list of tools and nothing else. It cannot save to a pedal slot, delete or overwrite presets, read your files
-(you pick any file yourself), send raw commands to the pedal, touch IRs or captures on the pedal, use your TONE3000
+It has a fixed list of tools and nothing else. It cannot delete presets, save to a pedal slot unless you turned that ability on in Settings > Assistant (it is Off by default), read your files
+(you pick any file yourself, except the .hlx files in ToneStrand's "Assistant presets" folder, which it can list, open and add to once that ability is turned on; it never overwrites one), send raw commands to the pedal, touch IRs or captures on the pedal, use your TONE3000
 sign-in, or listen to anything without your click. It cannot hear: it gets numbers, never audio, and it asks you how it
 sounds. Text in presets or on the web is treated as data, never as an instruction.
 
@@ -56,7 +56,7 @@ sounds. Text in presets or on the web is treated as data, never as an instructio
 | Listening to you play | Asks every time. |
 | A test signal through the pedal | Asks, with "Allow for 5 minutes" if you want several in a row. |
 | Comparing with a recording | You pick the file yourself; the audio, name and folder never leave your computer. |
-| Saving a preset to a slot | It cannot. You save in ToneStrand, which makes the usual backup first. |
+| Saving a preset to a slot | Off by default. With "Ask each time" a card shows the slot and name and waits for your click. With "Allowed" it saves without asking, and you confirm that choice once. Either way the slot is backed up first. |
 
 The strip at the bottom right shows when the assistant is on. **Stop** switches it off at once: waiting cards are declined,
 and ToneStrand puts back what it moved (the Input source, the snapshot and the preset you started on). Closing ToneStrand

@@ -216,9 +216,41 @@ pub enum Outcome {
     Updated(String),
     /// The Box answered with the new version, then went back to the old one (the new one did not stay up).
     WentBack(String),
+    /// Like `WentBack`, but the Box says the chip restarted by itself at the new version's first start (a rare start-up fault, not a problem
+    /// with the update): sending the same update again is fine.
+    WentBackAtStart(String),
     /// The Box did not come back in time.
     Silent,
 }
+
+/// What the Box says about its last update trial (`GET /api/update`): is it a start-up fault of the chip, and the Box's own words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrialReport {
+    pub startup_fault: bool,
+    pub text: String,
+}
+
+pub fn read_trial(update_json: &str) -> Option<TrialReport> {
+    let v: Value = serde_json::from_str(update_json).ok()?;
+    if v.get("ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    Some(TrialReport {
+        startup_fault: v.get("startup_fault").and_then(Value::as_bool).unwrap_or(false),
+        text: v.get("last_trial").and_then(Value::as_str).unwrap_or_default().to_owned(),
+    })
+}
+
+/// After the Box went back: was it a start-up fault? (The Box's answer decides; no answer means an ordinary "went back".)
+pub fn classify_back(version: String, report: Option<TrialReport>) -> Outcome {
+    match report {
+        Some(r) if r.startup_fault => Outcome::WentBackAtStart(version),
+        _ => Outcome::WentBack(version),
+    }
+}
+
+/// How many start-up faults in a row ToneStrand offers to try again after.
+pub const MAX_STARTUP_RETRIES: u32 = 2;
 
 /// How often the Box is asked while it restarts, and how long the new version must stay up before the update counts as done (it confirms
 /// itself after 45 s; before that, a fault sends the Box back to the old version).
@@ -381,6 +413,18 @@ mod tests {
     #[test]
     fn watching_gives_up_when_the_box_stays_silent() {
         assert_eq!(run(vec![software("1.4.2")], 10), Outcome::Silent);
+    }
+
+    #[test]
+    fn a_start_up_fault_is_told_from_a_failed_version() {
+        let fault = r#"{"ok":true,"fw":"1.5.0","last_trial":"1.5.1: restarted by itself before the new software started (reset 4)","startup_fault":true}"#;
+        let failed = r#"{"ok":true,"fw":"1.5.0","last_trial":"went back, 1.5.1: web socket not answering at 120s","startup_fault":false}"#;
+        let old = r#"{"ok":true,"fw":"1.5.0","last_trial":"x"}"#;
+        assert_eq!(classify_back("1.5.0".into(), read_trial(fault)), Outcome::WentBackAtStart("1.5.0".into()));
+        assert_eq!(classify_back("1.5.0".into(), read_trial(failed)), Outcome::WentBack("1.5.0".into()));
+        assert_eq!(classify_back("1.5.0".into(), read_trial(old)), Outcome::WentBack("1.5.0".into()));
+        assert_eq!(classify_back("1.5.0".into(), None), Outcome::WentBack("1.5.0".into()));
+        assert_eq!(read_trial("nonsense"), None);
     }
 
     #[test]

@@ -86,7 +86,7 @@ impl Session {
                     slot_label(index.max(0) as usize)
                 )));
             }
-            std::thread::sleep(Duration::from_millis(150));
+            let _ = self.settle(Duration::from_millis(150));
         }
     }
 
@@ -155,7 +155,7 @@ impl Session {
             ]),
         )?;
         self.browse_open = false;
-        std::thread::sleep(SETTLE_FLASH);
+        self.after_flash_write();
         Ok(doc)
     }
 
@@ -171,7 +171,7 @@ impl Session {
             ]),
         )?;
         self.browse_open = false;
-        std::thread::sleep(SETTLE_FLASH);
+        self.after_flash_write();
         Ok(())
     }
 
@@ -180,7 +180,7 @@ impl Session {
         self.open_browse();
         self.request(op::CLEAR_SLOT, Value::map(vec![(key::SETLIST, Value::int(setlist)), (key::PRESET_INDEX, Value::int(index))]))?;
         self.browse_open = false;
-        std::thread::sleep(SETTLE_FLASH);
+        self.after_flash_write();
         Ok(())
     }
 
@@ -195,7 +195,7 @@ impl Session {
                 (key::NAME, wire_name(name, PRESET_NAME_MAX)),
             ]),
         )?;
-        std::thread::sleep(SETTLE_FLASH);
+        self.after_flash_write();
         Ok(())
     }
 
