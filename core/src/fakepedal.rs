@@ -413,6 +413,27 @@ fn request_keeps_a_notification_that_arrives_with_the_reply() {
     }
 }
 
+/// After a slot write the pedal is busy and keeps sending (here: a notification right behind the reply). The wait that
+/// follows the write reads and acknowledges it, so nothing is left unread or unacknowledged when the write returns,
+/// and the notification is kept for the next look at the link.
+#[test]
+fn the_wait_after_a_slot_write_keeps_answering_the_pedal() {
+    let (mut s, shared) = open(|op, args| {
+        if op == op::WRITE_SLOT_NAMED {
+            Reply::WithNotice { result: Value::int(0), event: 22, args: Value::map(vec![(key::SNAPSHOT, Value::int(2))]), behind: true }
+        } else {
+            friendly(op, args)
+        }
+    });
+    let acks = |shared: &Arc<Mutex<Shared>>| shared.lock().unwrap().frames.iter().filter(|(_, t, _)| *t == MSG_ACK).count();
+    let before = acks(&shared);
+    s.write_slot(0, 7, "Lead", big_document()).unwrap();
+    assert!(shared.lock().unwrap().inbox.is_empty(), "what the pedal sent after the reply was read before the write returned");
+    assert!(acks(&shared) > before, "and acknowledged");
+    let got = s.idle(Duration::from_millis(50)).unwrap();
+    assert_eq!(got.len(), 1, "the notification is kept, not lost: {got:?}");
+}
+
 // ------------------------------------------------- copying, moving and swapping slots ---
 
 use crate::device::{slot_op, Event, SlotOp};
