@@ -234,6 +234,11 @@ pub(super) fn listen_now(_: bool, _: u32, _: Option<f64>) -> Result<serde_json::
 }
 
 fn audit_path() -> Option<std::path::PathBuf> {
+    // The tests keep the log in memory: they would otherwise append hundreds of lines to the real log of whoever runs
+    // them, and read each other's lines back.
+    if cfg!(test) {
+        return None;
+    }
     Some(channel::config_dir()?.join("assistant-log.txt"))
 }
 
@@ -289,6 +294,8 @@ impl App {
         while i < self.llm.pending.len() {
             if now.duration_since(self.llm.pending[i].since) > channel::ANSWER_WAIT {
                 let p = self.llm.pending.remove(i);
+                let what: String = if p.summary.is_empty() { p.plan.lines.first().cloned().unwrap_or_default() } else { p.summary.clone() };
+                self.llm_event(&format!("no answer in time: {what} (nothing was changed)"));
                 let _ = p.reply.send(Reply::err("timed out: the player did not answer. Nothing was changed."));
             } else {
                 i += 1;
@@ -296,6 +303,7 @@ impl App {
         }
         if self.llm.snap_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.snap_ask.take() {
+                self.llm_event("no answer in time: switching the pedal's snapshot (nothing was changed)");
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. The pedal was not switched."));
             }
         }
@@ -312,6 +320,7 @@ impl App {
         self.llm_match_poll();
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
+                self.llm_event("no answer in time: listening to the pedal (nothing was played or recorded)");
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was played or recorded."));
             }
         }
@@ -2556,6 +2565,27 @@ mod tests {
         a.llm_slot_poll(Instant::now());
         let r = rx.try_recv().unwrap();
         assert!(!r.is_error && r.text.contains("Old lead"), "{r:?}");
+        // The log says "approved" at the click and "written" only once the pedal's list shows it.
+        let lines = a.llm_audit_lines();
+        assert!(lines.iter().any(|l| l.contains("approved writing \"New lead\" to slot 01B")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("shows \"New lead\" in slot 01B: written")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("you: wrote")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_slot_write_the_pedal_never_shows_is_logged_as_not_confirmed_and_an_unanswered_card_as_timed_out() {
+        let (mut a, _cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_write = Access::Ask;
+        let (_now, rx) = save(&mut a, "01B");
+        a.llm_slot_decide(true);
+        a.llm_slot_poll(Instant::now() + Duration::from_secs(61));
+        assert!(rx.try_recv().unwrap().is_error);
+        let (_now, rx) = save(&mut a, "01B");
+        a.llm_slot_poll(Instant::now() + channel::ANSWER_WAIT + Duration::from_secs(1));
+        assert!(rx.try_recv().unwrap().is_error);
+        let lines = a.llm_audit_lines();
+        assert!(lines.iter().any(|l| l.contains("not confirmed")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("no answer in time: writing \"New lead\"")), "{lines:?}");
     }
 
     #[test]

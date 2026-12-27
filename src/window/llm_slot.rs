@@ -218,7 +218,7 @@ impl App {
 
     fn llm_slot_go(&mut self, a: SlotAsk) {
         let slot = slot_label_for(self.unit, a.index);
-        self.llm_event(&format!("wrote \"{}\" to slot {slot} (backup of \"{}\" first)", a.new, a.old));
+        self.llm_event(&format!("approved writing \"{}\" to slot {slot} (backup of \"{}\" first)", a.new, a.old));
         self.send(a.cmd);
         self.llm.slot.wait = Some(SlotWait { index: a.index, old: a.old, new: a.new, reply: a.reply, since: Instant::now() });
     }
@@ -240,6 +240,7 @@ impl App {
     pub(super) fn llm_slot_poll(&mut self, now: Instant) {
         if self.llm.slot.ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.slot.ask.take() {
+                self.llm_event(&format!("no answer in time: writing \"{}\" to slot {} (nothing was written)", a.new, slot_label_for(self.unit, a.index)));
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was written."));
             }
         }
@@ -251,6 +252,11 @@ impl App {
         }
         let w = self.llm.slot.wait.take().expect("checked above");
         let slot = slot_label_for(self.unit, w.index);
+        self.llm_event(&if done {
+            format!("the pedal's list shows \"{}\" in slot {slot}: written", w.new)
+        } else {
+            format!("the pedal's list did not show \"{}\" in slot {slot} within {} s: not confirmed (it may have failed)", w.new, CONFIRM_WAIT.as_secs())
+        });
         let _ = w.reply.send(if done {
             Reply::ok(
                 json!({"written": {"slot": slot, "name": w.new, "replaced": w.old},
