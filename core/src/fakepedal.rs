@@ -1232,3 +1232,48 @@ fn a_save_stops_when_the_table_cannot_be_put_in_order() {
     assert!(!ops_of(&shared).contains(&op::SAVE_PRESET));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A one-block document with two snapshots, a table of assignments big enough for any unit and a knob on snapshots.
+fn doc_for_block_cc() -> crate::devpreset::DevicePreset {
+    use crate::devpreset::block_slot;
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let mut doc = crate::devpreset::DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true)]).with_snapshots_for_tests(2);
+    if let Some(t) = doc.tone.get_mut(4) {
+        *t = Value::Array((0..24).map(|_| Value::Nil).collect(), crate::msgpack::AUTO);
+    }
+    assert!(doc.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0)));
+    doc
+}
+
+/// A block's on/off on a MIDI CC goes through the edit buffer only: one write of the document, read back and checked, nothing
+/// stored in a slot, nothing saved; taking it off writes again, and the knob's snapshot values stay as they were.
+#[test]
+fn a_blocks_midi_cc_is_written_to_the_edit_buffer_only_and_read_back() {
+    use crate::device::Cmd;
+    let doc = doc_for_block_cc();
+    let snaps = doc.snapshot_controlled();
+    let (mut s, shared, pedal) = holding(doc, |_| false);
+    run_one(&mut s, Cmd::SetBlockCc { block: 0, cc: Some(102) });
+    assert_eq!(pedal.lock().unwrap().block_cc(0), Some(102));
+    assert_eq!(pedal.lock().unwrap().snapshot_controlled(), snaps);
+    let events = run_one(&mut s, Cmd::SetBlockCc { block: 0, cc: None });
+    assert_eq!(pedal.lock().unwrap().block_cc(0), None);
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.contains("taken off"))), "{:?}", events.len());
+    let reqs = shared.lock().unwrap().requests.clone();
+    assert_eq!(reqs.iter().filter(|(o, _)| *o == op::WRITE_EDIT_BUFFER).count(), 2, "one write each time");
+    assert!(!reqs.iter().any(|(o, _)| [op::WRITE_SLOT_NAMED, op::SAVE_PRESET].contains(o)), "no slot is written, nothing is saved");
+}
+
+/// A document the change can't be made in is refused before anything is written.
+#[test]
+fn a_blocks_midi_cc_is_refused_without_writing_when_the_document_has_no_room() {
+    use crate::device::Cmd;
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let doc = crate::devpreset::DevicePreset::path_for_tests(vec![crate::devpreset::block_slot(&cat, amp, None, true, true)]);
+    let (mut s, shared, _) = holding(doc, |_| false);
+    let events = run_one(&mut s, Cmd::SetBlockCc { block: 0, cc: Some(5) });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("no room"))));
+    assert!(!shared.lock().unwrap().requests.iter().any(|(o, _)| *o == op::WRITE_EDIT_BUFFER));
+}

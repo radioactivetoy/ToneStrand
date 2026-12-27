@@ -101,6 +101,12 @@ pub enum Change {
         cab: bool,
         index: usize,
     },
+    /// A block's on/off on a MIDI CC (`None`: off any CC).
+    BlockCc {
+        path: i64,
+        position: usize,
+        cc: Option<i64>,
+    },
     /// An Input block's source (route number).
     InputSource {
         path: i64,
@@ -358,6 +364,18 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
                 }
             }
             Ok(vec![Change::Footswitch { path: *path, position: *position, fs: old }])
+        }
+        Change::BlockCc { path, position, cc } => {
+            let w = wire(*path, *position);
+            slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            let old = preset.block_cc(w);
+            if !preset.set_block_cc(w, *cc) {
+                return Err("this preset has no room for another assignment (or its document has no table of them)".into());
+            }
+            if ctx.live {
+                cmds.push(Cmd::SetBlockCc { block: w, cc: *cc });
+            }
+            Ok(vec![Change::BlockCc { path: *path, position: *position, cc: old }])
         }
         Change::SnapName { index, name } => {
             let old = preset.snapshot_names().get(*index).cloned().unwrap_or_default();
@@ -777,8 +795,33 @@ impl Builder<'_, '_> {
         self.push(Change::Footswitch { path: s.path, position: s.position, fs }, line)
     }
 
+    fn on_off_cc(&mut self, global: usize, cc: Option<u8>) -> Result<(), String> {
+        let (s, model) = self.block(global)?;
+        let old = self.sim.block_cc(wire(s.path, s.position));
+        let line = match cc {
+            Some(n) => {
+                if old == Some(i64::from(n)) {
+                    return Err(format!("{} is already on and off from MIDI CC {n}", self.label(model)));
+                }
+                let (used, most) = self.sim.assignment_room();
+                if old.is_none() && used >= most {
+                    return Err(format!("the preset already holds {used} of {most} controller assignments"));
+                }
+                format!("{}: MIDI CC {n} turns it on and off", self.label(model))
+            }
+            None => {
+                if old.is_none() {
+                    return Err(format!("{} is not on and off from a MIDI CC", self.label(model)));
+                }
+                format!("{}: no MIDI CC for on and off", self.label(model))
+            }
+        };
+        self.push(Change::BlockCc { path: s.path, position: s.position, cc: cc.map(i64::from) }, line)
+    }
+
     fn op(&mut self, op: &Op) -> Result<(), String> {
         match op {
+            Op::OnOffCc { slot, cc } => self.on_off_cc(*slot, *cc)?,
             Op::Add { spec, slot } => {
                 let target = match slot {
                     Some(g) => {
@@ -2240,5 +2283,56 @@ mod tests {
         // On the pedal it is still refused: the window refuses it too.
         let swap = Op::Move { slot: 0, to: 1, shift: false, reinsert: false };
         assert!(plan("", &[swap], &[], &p, &ctx(&c, true)).is_err());
+    }
+
+    /// The toy document with a table of assignments big enough for any unit.
+    fn with_room(mut p: DevicePreset) -> DevicePreset {
+        if let Some(t) = p.tone.get_mut(4) {
+            *t = Value::Array((0..24).map(|_| Value::Nil).collect(), crate::msgpack::AUTO);
+        }
+        p
+    }
+
+    fn on_off_cc(slot: usize, cc: Option<u8>) -> Op {
+        Op::OnOffCc { slot, cc }
+    }
+
+    #[test]
+    fn a_block_goes_on_a_midi_cc_and_off_again_and_undo_puts_it_back() {
+        let c = cat();
+        let mut p = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        let pl = plan("", &[on_off_cc(0, Some(102))], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(pl.lines.iter().any(|l| l.contains("MIDI CC 102 turns it on and off")), "{:?}", pl.lines);
+        assert!(pl.approvals.is_empty(), "the access level asks, not the plan");
+        let (_, undo) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        assert_eq!(p.block_cc(0), Some(102));
+        // Another number replaces it; the same number, or none when it has none, is refused.
+        assert!(plan("", &[on_off_cc(0, Some(102))], &[], &p, &ctx(&c, false)).unwrap_err().contains("already"));
+        let pl = plan("", &[on_off_cc(0, Some(103))], &[], &p, &ctx(&c, false)).unwrap();
+        let (_, undo2) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        assert_eq!((p.block_cc(0), p.controllers().len()), (Some(103), 1));
+        for ch in &undo2 {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        assert_eq!(p.block_cc(0), Some(102));
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        assert_eq!(p.block_cc(0), None);
+        assert!(plan("", &[on_off_cc(0, None)], &[], &p, &ctx(&c, false)).unwrap_err().contains("not on and off"));
+        // An empty slot has nothing to switch.
+        assert!(plan("", &[on_off_cc(2, Some(5))], &[], &p, &ctx(&c, false)).is_err());
+    }
+
+    #[test]
+    fn a_live_midi_cc_sends_the_one_command_that_rewrites_the_edit_buffer_and_a_draft_sends_nothing() {
+        let c = cat();
+        let mut p = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        let pl = plan("", &[on_off_cc(0, Some(7))], &[], &p, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&pl, &mut p, &ctx(&c, true)).unwrap();
+        assert!(matches!(cmds.as_slice(), [Cmd::SetBlockCc { block: 0, cc: Some(7) }]), "{}", cmds.len());
+        let mut q = with_room(preset(&c, 2).with_snapshots_for_tests(2));
+        let pl = plan("", &[on_off_cc(0, Some(7))], &[], &q, &ctx(&c, false)).unwrap();
+        assert!(apply(&pl, &mut q, &ctx(&c, false)).unwrap().0.is_empty());
     }
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The assistant can put a block's on/off on a MIDI CC** (`on_off_cc` in `edit_preset`; give no number to take it off), with its own level in Settings > Assistant, "Switch blocks on and off from MIDI": **Off** until you choose, or Ask each time. On the loaded preset the pedal has no request for this, so ToneStrand changes that one assignment in the pedal's document, writes it to the edit buffer (never to a slot), reads it back, and reports an error if anything else changed. It works in a draft too and is undone like any other change. The hidden Tests page's "live edit" step now also tries it (edit buffer only). **Not tried on a pedal yet.** The assignment's record is taken from a change by Brock Henry in https://github.com/entropical/ToneStrand (commit 5b8c11a).
+
 ## 1.3.0 - 2026-12-27
 
 The assistant gets an access level per ability and more it can do. The Box can be updated over Wi-Fi, and the editor and library are tidier. Presets with snapshot values the pedal cannot recall right are found and can be put in order.

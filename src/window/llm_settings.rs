@@ -91,6 +91,17 @@ impl App {
                 l.controllers = ctl;
                 changed = true;
             }
+            let mut midi = l.midi_cc;
+            if access_row(
+                ui,
+                "Switch blocks on and off from MIDI",
+                &[Access::Off, Access::Ask, Access::Allowed],
+                &mut midi,
+                "Lets the assistant make a MIDI CC number turn a block on and off (for a MIDI foot controller or a DAW), and take it off again, on the loaded preset or in a draft. On the pedal it rewrites the preset in the edit buffer (the pedal has no request of its own for this), checks it by reading it back, and never saves to a slot. Ask each time shows the change and waits for your click. Not tried on a pedal yet.",
+            ) {
+                l.midi_cc = midi;
+                changed = true;
+            }
             let mut hlx = l.hlx_files;
             if access_row(
                 ui,

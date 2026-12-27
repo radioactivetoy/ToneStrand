@@ -20,7 +20,8 @@ pub struct Plan {
     pub folder: PathBuf,
     /// Write, rename and restore the preset slot.
     pub preset_writes: bool,
-    /// Change one knob of the loaded preset to the value it already has, and reload it.
+    /// Change one knob of the loaded preset to the value it already has, put one block's on/off on a MIDI CC and take it off
+    /// again (both in the edit buffer only), and reload the preset.
     pub live_edit: bool,
     /// Write, rename and restore the IR slot.
     pub ir_writes: bool,
@@ -427,6 +428,50 @@ impl Ctx<'_> {
             }
         })();
         self.r.step_with("Live edit (no change)", res);
+        // The assistant's "on/off from a MIDI CC" rewrites the document in the edit buffer: put one block on a CC, check what the
+        // pedal reads back, take it off, check again. Nothing is stored in a slot, and the reload below drops the edit buffer.
+        self.r.busy("MIDI CC on a block");
+        let res = (|| -> Result<String, StepErr> {
+            let before = DevicePreset::parse(&self.s.read_current()?)?;
+            let slot = before
+                .slots()
+                .into_iter()
+                .find(|x| x.kind == crate::devpreset::Kind::Block && x.model.is_some())
+                .ok_or("the loaded preset has no block")?;
+            let wire = slot.wire_block();
+            if before.block_cc(wire).is_some() {
+                return Ok(format!("skipped: block {wire} is already on a MIDI CC"));
+            }
+            let others = |p: &DevicePreset| {
+                p.controllers()
+                    .iter()
+                    .filter(|c| !(c.kind == 2 && c.wire == wire))
+                    .map(|c| (c.controller, c.kind, c.wire, c.index))
+                    .collect::<Vec<_>>()
+            };
+            let mut doc = before.clone();
+            if !doc.set_block_cc(wire, Some(127)) {
+                return Err("the preset has no room for another assignment".into());
+            }
+            self.s.write_edit_buffer(doc.encode_checked()?)?;
+            let on = DevicePreset::parse(&self.s.read_current()?)?;
+            if on.block_cc(wire) != Some(127) || others(&on) != others(&before) {
+                return Err(format!(
+                    "with CC 127 the pedal reads back {:?} for block {wire}, or other assignments changed",
+                    on.block_cc(wire)
+                )
+                .into());
+            }
+            let mut off = on.clone();
+            off.set_block_cc(wire, None);
+            self.s.write_edit_buffer(off.encode_checked()?)?;
+            let gone = DevicePreset::parse(&self.s.read_current()?)?;
+            if gone.block_cc(wire).is_some() || others(&gone) != others(&before) {
+                return Err("taking the block off its CC left a CC on it, or changed other assignments".into());
+            }
+            Ok(format!("block {wire}: MIDI CC 127 read back, taken off again, other assignments unchanged (edit buffer only)"))
+        })();
+        self.r.step_with("Block on/off on a MIDI CC", res);
         // Put the edit buffer back exactly as stored.
         self.r.busy("reloading the loaded preset");
         self.r.step_pedal("Reload the loaded preset", self.s.select_preset(start.0, start.1).map(|_| "edit buffer discarded".into()));
@@ -800,5 +845,57 @@ mod tests {
         // Words that used to match no longer decide anything.
         assert!(!SessionError::Protocol("lost the box".into()).is_link_lost());
         assert!(!StepErr::from("closed the link; power-cycle").lost);
+    }
+
+    /// The live-edit group puts one block on a MIDI CC through the edit buffer only, reads it back, and takes it off again.
+    #[test]
+    fn the_live_edit_test_puts_a_block_on_a_midi_cc_and_back_in_the_edit_buffer_only() {
+        use std::sync::Arc;
+        let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let mut doc =
+            DevicePreset::path_for_tests(vec![crate::devpreset::block_slot(&cat, amp, None, true, true)]).with_snapshots_for_tests(2);
+        if let Some(t) = doc.tone.get_mut(4) {
+            *t = Value::Array((0..24).map(|_| Value::Nil).collect(), AUTO);
+        }
+        let held = Arc::new(Mutex::new(doc));
+        let pedal_doc = held.clone();
+        let (fake, shared) = FakePedal::new(move |opcode, args| match opcode {
+            op::PRESET_INFO => Reply::Ok(Value::map(vec![
+                (key::SETLIST, Value::int(0)),
+                (key::PRESET_INDEX, Value::int(4)),
+                (key::NAME, Value::str("Clean Tone\0")),
+            ])),
+            op::READ_PRESET => Reply::Ok(Value::Bin(pedal_doc.lock().unwrap().encode_checked().unwrap(), 0xc4)),
+            op::WRITE_EDIT_BUFFER => {
+                *pedal_doc.lock().unwrap() = DevicePreset::parse(args.get(key::DOCUMENT).and_then(Value::as_bin).unwrap()).unwrap();
+                Reply::Ok(Value::Nil)
+            }
+            _ => Reply::Ok(Value::Nil),
+        });
+        let mut s = Session::open(Box::new(fake)).unwrap_or_else(|e| panic!("session didn't open: {e}"));
+        let steps = Mutex::new(Vec::new());
+        let send = |e: Event| {
+            if let Event::TestStep { name, ok, .. } = e {
+                steps.lock().unwrap().push((name, ok));
+            }
+        };
+        let plan = Plan {
+            setlist: 0,
+            preset_slot: 1,
+            ir_slot: 0,
+            folder: scratch("midi"),
+            preset_writes: false,
+            live_edit: true,
+            ir_writes: false,
+        };
+        let mut t =
+            Ctx { s: &mut s, r: Run { send: &send, failures: 0, lost: false, cut_short: false }, plan, sl: 0, ps: 1, label: "1A".into() };
+        t.live_edit(&(0, 4, "Clean Tone".into()));
+        let steps = steps.into_inner().unwrap();
+        assert!(steps.contains(&("Block on/off on a MIDI CC".to_owned(), Some(true))), "{steps:?}");
+        assert_eq!(held.lock().unwrap().block_cc(0), None, "taken off again");
+        let reqs = shared.lock().unwrap().requests.clone();
+        assert!(!reqs.iter().any(|(o, _)| [op::WRITE_SLOT_NAMED, op::SAVE_PRESET].contains(o)), "nothing is stored or saved");
     }
 }
