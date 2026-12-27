@@ -1008,6 +1008,49 @@ fn loading_a_preset_reads_the_new_document_not_the_one_before_the_switch_finishe
     assert!(docs[0] == &new, "the live tab got the previous preset's document");
 }
 
+/// A pedal that, for `lag` after a preset is loaded, still reports the snapshot it was on before (snapshot 3) in the
+/// document it hands over, while the preset itself is the new one on snapshot 1.
+fn lagging_snapshot_pedal(lag: Duration) -> Session {
+    let doc = |snapshot: usize| {
+        let mut d = crate::devpreset::DevicePreset::parse(&tagged_document("NEW")).unwrap().with_snapshots_for_tests(3);
+        d.tone_for_tests_set_current_snapshot(snapshot);
+        d.encode()
+    };
+    let (stale, right) = (doc(2), doc(0));
+    let state = Arc::new(Mutex::new((4i64, std::time::Instant::now())));
+    let (s, _) = open(move |opcode, args| match opcode {
+        op::SELECT_PRESET => {
+            *state.lock().unwrap() = (args.get(key::PRESET_INDEX).and_then(Value::as_i64).unwrap_or(0), std::time::Instant::now());
+            Reply::Ok(Value::Nil)
+        }
+        op::PRESET_INFO => Reply::Ok(Value::map(vec![
+            (key::SETLIST, Value::int(0)),
+            (key::PRESET_INDEX, Value::int(state.lock().unwrap().0)),
+            (key::NAME, Value::str("Clean Tone\0")),
+        ])),
+        op::READ_PRESET => {
+            let st = state.lock().unwrap();
+            Reply::Ok(Value::Bin(if st.1.elapsed() < lag { stale.clone() } else { right.clone() }, 0xc4))
+        }
+        _ => friendly(opcode, args),
+    });
+    s
+}
+
+#[test]
+fn a_loaded_preset_is_not_shown_on_the_snapshot_the_pedal_was_on_before_the_load() {
+    use crate::device::Cmd;
+    let mut s = lagging_snapshot_pedal(Duration::from_millis(100));
+    let events = run_one(&mut s, Cmd::Select(0, 5));
+    let docs: Vec<&Vec<u8>> = events
+        .iter()
+        .filter_map(|e| if let Event::Document { live: true, index: 5, blob: Some(b), .. } = e { Some(b) } else { None })
+        .collect();
+    assert_eq!(docs.len(), 1);
+    let shown = crate::devpreset::DevicePreset::parse(docs[0]).unwrap().current_snapshot();
+    assert_eq!(shown, 0, "the live tab was given the snapshot from before the load");
+}
+
 #[test]
 fn after_a_failed_edit_the_edits_queued_behind_it_are_not_sent() {
     use crate::device::Cmd;
