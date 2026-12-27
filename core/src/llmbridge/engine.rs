@@ -359,32 +359,15 @@ const FULL_CHAIN_OFFER: &str = "every slot on the path is full, so the effects c
 
 const FULL_CHAIN: &str = "every slot on the path is full, and ToneStrand moves an effect only through an empty place (the pedal can overwrite an effect it moves onto), so nothing was changed. Tell the player plainly that one slot has to be freed first (an effect of their choice removed, or the move done by hand on the pedal). Do not remove an effect yourself to make this work.";
 
-/// An empty place on the path's main lane that is neither `a` nor `b`.
-fn spare_slot(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Option<usize> {
-    main_lane(preset, path).into_iter().find(|s| s.kind == Kind::Empty && s.position != a && s.position != b).map(|s| s.position)
-}
-
-/// The commands that exchange two places on the pedal. The pedal's "move block" is only known to work into an EMPTY place
-/// (the editor's insert does exactly that); onto an effect it can replace what is there. So two effects trade places
-/// through a spare empty place, and an effect and an empty place are one move into the empty one.
+/// The commands that exchange two places on the pedal: the same ones the editor window sends when you drag one effect onto
+/// another (`device::swap_commands`), so the assistant can do exactly what you can.
 fn swap_commands(preset: &DevicePreset, path: i64, a: usize, b: usize) -> Result<Vec<Cmd>, String> {
-    let (sa, sb) =
-        (slot_of(preset, path, a).ok_or("that slot does not exist")?, slot_of(preset, path, b).ok_or("that slot does not exist")?);
-    if a == b {
-        return Err("pick two different slots".into());
-    }
-    if ![sa.kind, sb.kind].iter().all(|k| matches!(k, Kind::Block | Kind::Empty)) {
-        return Err("only an effect and another effect or an empty slot can trade places".into());
-    }
-    let mv = |from: usize, to: usize| Cmd::MoveBlock { from: wire(path, from), to: wire(path, to) };
-    Ok(match (sa.kind == Kind::Block, sb.kind == Kind::Block) {
-        (true, true) => {
-            let free = spare_slot(preset, path, a, b).ok_or(FULL_CHAIN)?;
-            vec![mv(a, free), mv(b, a), mv(free, b)]
+    crate::device::swap_commands(preset, path, a, b).map_err(|e| {
+        if e == crate::device::NO_SPARE_PLACE {
+            FULL_CHAIN.to_owned()
+        } else {
+            e.to_owned()
         }
-        (true, false) => vec![mv(a, b)],
-        (false, true) => vec![mv(b, a)],
-        (false, false) => Vec::new(),
     })
 }
 
@@ -724,8 +707,10 @@ impl Builder<'_, '_> {
                 if *shift && b.kind == Kind::Block && a.position != b.position {
                     return self.shift_block(&a, &b, m, *reinsert);
                 }
-                if b.kind == Kind::Block && spare_slot(&self.sim, a.path, a.position, b.position).is_none() {
-                    return Err(FULL_CHAIN.into());
+                // On the pedal two effects trade through a spare empty place. In a draft nothing is sent, so a full path
+                // swaps just as the editor window does when you drag one effect onto another in a tab that is not live.
+                if self.ctx.live {
+                    swap_commands(&self.sim, a.path, a.position, b.position)?;
                 }
                 let other = if b.kind == Kind::Block { b.model.map(|x| self.label(x)).unwrap_or_default() } else { "an empty slot".into() };
                 self.push(Change::Swap { path: a.path, a: a.position, b: b.position }, format!("Swap {} with {other}", self.label(m)))?;
@@ -825,7 +810,8 @@ impl Builder<'_, '_> {
         if lane[lo..=hi].iter().any(|s| !matches!(s.kind, Kind::Block | Kind::Empty)) {
             return Err("a split or merge sits between the two slots; the effects cannot slide past it".into());
         }
-        let full = lane.iter().all(|s| s.kind != Kind::Empty);
+        // Only the pedal needs an empty place to slide through; a draft just reorders.
+        let full = self.ctx.live && lane.iter().all(|s| s.kind != Kind::Empty);
         if full && !reinsert {
             return Err(FULL_CHAIN_OFFER.into());
         }
@@ -1896,5 +1882,27 @@ mod tests {
         let (summary, j) = routing(&p, &c, 0).unwrap();
         assert_eq!(j["split"], false);
         assert!(summary.starts_with("Path 1: Input → Test Amp"), "{summary}");
+    }
+
+    #[test]
+    fn in_a_draft_a_full_path_can_swap_and_shift_like_the_window_does() {
+        let c = cat();
+        let p = two_blocks(&c, 0);
+        assert_eq!(p.slots().iter().filter(|s| s.kind == Kind::Empty).count(), 0, "no empty place");
+        let amp = p.slot_at(0).unwrap().model;
+        let swap = Op::Move { slot: 0, to: 1, shift: false, reinsert: false };
+        let pl = plan("", &[swap], &[], &p, &ctx(&c, false)).unwrap();
+        let mut q = p.clone();
+        let (cmds, _) = apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert!(cmds.is_empty(), "a draft sends nothing");
+        assert_eq!(q.slot_at(1).unwrap().model, amp);
+        let shift = Op::Move { slot: 0, to: 1, shift: true, reinsert: false };
+        let pl = plan("", &[shift], &[], &p, &ctx(&c, false)).unwrap();
+        let mut q = p.clone();
+        apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert_eq!(q.slot_at(1).unwrap().model, amp);
+        // On the pedal it is still refused: the window refuses it too.
+        let swap = Op::Move { slot: 0, to: 1, shift: false, reinsert: false };
+        assert!(plan("", &[swap], &[], &p, &ctx(&c, true)).is_err());
     }
 }
