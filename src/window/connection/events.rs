@@ -328,7 +328,7 @@ impl App {
                         self.note(
                             LogLevel::Bad,
                             format!(
-                                "{name}: its controller table is out of order ({}). The pedal recalls some knobs' values wrongly when you switch snapshots. \"Repair table\" next to Save on pedal puts it in order on the pedal; nothing is written until you save.",
+                                "{name}: its controller table is out of order ({}). The pedal recalls some knobs' values wrongly when you switch snapshots. \"Repair table\" next to Save on pedal puts it in order on the pedal, and Save on pedal does it first too.",
                                 problems.join("; ")
                             ),
                         );

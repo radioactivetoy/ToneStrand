@@ -277,31 +277,20 @@ impl App {
                 if let Origin::Live { setlist: sl, index } = origin {
                     let btn = egui::Button::new(RichText::new("Save on pedal").strong().color(on_accent())).fill(accent_fill());
                     // How the preset's controller table and the snapshots' values refer to each other: out of order, the pedal
-                    // recalls the wrong values on a snapshot switch, and saving keeps that.
+                    // recalls the wrong values on a snapshot switch. Saving puts it in order first.
                     let table_problems = preset.controller_table_problems();
                     if ui
                         .add_enabled(connected, btn)
                         .on_hover_text("Keep the live changes in this preset slot (what the slot held is backed up first)")
                         .clicked()
                     {
-                        let save = Cmd::SaveCurrent { setlist: *sl, index: *index, name: name.clone(), backup: backup.clone() };
-                        if table_problems.is_empty() {
-                            // Marked saved now; the pedal thread says so (`Event::SaveFailed`) if it did not go through.
-                            cmds.push(save);
-                            clean = true;
-                        } else {
-                            *confirm = Some((
-                                format!(
-                                    "This preset's controller table is out of order ({}). The pedal then recalls some knobs' values wrongly when you switch snapshots, and saving keeps it that way. Use \"Repair table\" first, or save as it is?",
-                                    table_problems.join("; ")
-                                ),
-                                save,
-                            ));
-                        }
+                        // Marked saved now; the pedal thread says so (`Event::SaveFailed`) if it did not go through.
+                        cmds.push(Cmd::SaveCurrent { setlist: *sl, index: *index, name: name.clone(), backup: backup.clone() });
+                        clean = true;
                     }
                     if !table_problems.is_empty() {
                         let tip = format!(
-                            "The controller table and the snapshots' values do not match: {}.\nThe pedal recalls some knobs' values wrongly on a snapshot switch. Repair puts them in order on the pedal; nothing is saved until you press Save on pedal.",
+                            "The controller table and the snapshots' values do not match: {}.\nThe pedal recalls some knobs' values wrongly on a snapshot switch. Repair puts them in order on the pedal now; Save on pedal puts them in order first too.",
                             table_problems.join("; ")
                         );
                         if ui
