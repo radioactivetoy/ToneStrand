@@ -208,7 +208,7 @@ impl App {
                     }
                     Stage::Done(Ok(Outcome::WentBack(v))) => {
                         ui.label(
-                            RichText::new(format!("The new version did not stay up, so the Box went back to {v}. Nothing is lost; you can try again. (This also happens when the Wi-Fi router is switched off right after the update: the Box then cannot tell the new version works. Try again with the router on.)")).color(orange()),
+                            RichText::new(format!("The new version did not stay up, so the Box went back to {v}. Nothing is lost, and trying again is fine: a rare start-up fault can also send a good version back. (This also happens when the Wi-Fi router is switched off right after the update: the Box then cannot tell the new version works. Try again with the router on.)")).color(orange()),
                         );
                     }
                     Stage::Done(Ok(Outcome::Silent)) => {
