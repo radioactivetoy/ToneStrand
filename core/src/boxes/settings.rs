@@ -228,6 +228,12 @@ impl Settings {
         self.tokens.get(&box_key(b)).cloned()
     }
 
+    /// The token for a box found by its address: the pairing saved under the box's id when a saved box has that
+    /// address (the one the app keeps current), else one saved under the address itself (an older pairing).
+    pub fn token_for_address(&self, host: &str) -> Option<String> {
+        self.saved.iter().find(|b| b.host == host).and_then(|b| self.token_for(b)).or_else(|| self.tokens.get(host).cloned())
+    }
+
     /// The addresses the person agreed this box id may move to.
     pub fn trusted_for(&self, id: &str) -> &[String] {
         self.trusted_hosts.get(id).map(|v| v.as_slice()).unwrap_or(&[])
@@ -254,6 +260,19 @@ fn set_aside(p: &std::path::Path, why: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pairing_saved_under_the_boxs_id_wins_over_an_old_one_under_its_address() {
+        let mut s = Settings::default();
+        s.saved.push(BoxInfo { name: "Box".into(), host: "192.168.1.5".into(), id: "box-1".into() });
+        s.tokens.insert("192.168.1.5".into(), "old".into());
+        s.tokens.insert("box-1".into(), "current".into());
+        assert_eq!(s.token_for_address("192.168.1.5").as_deref(), Some("current"));
+        // Without a saved box with that address, the address's own pairing is used.
+        assert_eq!(s.token_for_address("10.0.0.1"), None);
+        s.tokens.insert("10.0.0.1".into(), "by address".into());
+        assert_eq!(s.token_for_address("10.0.0.1").as_deref(), Some("by address"));
+    }
 
     #[test]
     fn focus_choices_default_off_in_an_old_file_and_round_trip() {
