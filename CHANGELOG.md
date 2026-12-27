@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The assistant can rename, copy, move and swap preset slots (`change_slots`). It has its own switch in Settings > Assistant (Off by default). Every call shows a card naming each slot involved, what it holds now and what it will hold, and waits for your click. Each slot that is replaced or emptied is backed up first, the first write is read back, and the preset loaded on the pedal is never replaced or emptied.
+
 ## 1.3.0 - 2026-12-27
 
 The assistant gets an access level per ability and more it can do. The Box can be updated over Wi-Fi, and the editor and library are tidier. Presets with snapshot values the pedal cannot recall right are found and can be put in order.

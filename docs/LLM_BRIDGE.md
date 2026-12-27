@@ -216,6 +216,10 @@ Settings > Assistant > "Try its drafts on my pedal": **Off** (default), **Ask ea
 - The player's own preset is remembered; `select_preset back=true` (or switching the assistant off) loads it again from its slot.
 - Not tried on a pedal, and not covered by the fake pedal's tests.
 
+## Renaming, copying, moving and swapping slots (`change_slots`)
+
+Settings > Assistant > "Rename, copy, move and swap slots": Off or Ask each time, Off by default. There is no level that skips the card: every call shows each slot involved (what it holds now and what it will hold) and waits for the click. It uses the same commands as the Library page (`Cmd::Rename`, `Cmd::SlotOp`): each slot that is replaced or emptied is backed up to Pedal backups first, the first write is read back, and the assistant is told what the pedal's list shows afterwards. The preset loaded on the pedal is never replaced or emptied (renaming it is allowed); the assistant is told to ask the player to load another preset first. An empty source, two equal slots or a slot outside the unit are refused.
+
 ## After an update: restart the AI app
 
 The tool list comes from the `tonestrand --mcp` process the AI app started, not from the open window. An AI app that was

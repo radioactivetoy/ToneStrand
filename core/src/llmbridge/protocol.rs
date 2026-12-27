@@ -39,6 +39,19 @@ pub struct BlockSpec {
     pub snapshot_params: Vec<(usize, String, f64)>,
 }
 
+/// What `change_slots` does to the pedal's preset slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotChange {
+    /// Give the slot's preset a new name; the preset itself is not touched.
+    Rename,
+    /// The other slot gets a copy; the first stays.
+    Copy,
+    /// The other slot gets the preset; the first is emptied.
+    Move,
+    /// The two slots exchange their presets.
+    Swap,
+}
+
 /// One step of an edit. Slot numbers are those `get_loaded_preset` shows; snapshots and footswitches count from 1.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
@@ -238,6 +251,17 @@ pub enum Call {
         /// The name in the slot; `None`: the preset's own name.
         name: Option<String>,
     },
+    /// Rename, copy, move or swap preset slots of the pedal's list (only when the player allowed it; every slot that is
+    /// overwritten is backed up first, and the player's click is always needed).
+    ChangeSlots {
+        op: SlotChange,
+        /// The slot as the unit shows it ("03B"): the one renamed, copied, moved, or swapped.
+        slot: String,
+        /// The other slot of a copy, move or swap.
+        to: Option<String>,
+        /// The new name of a rename.
+        name: Option<String>,
+    },
     Edit {
         summary: String,
         ops: Vec<Op>,
@@ -287,6 +311,7 @@ impl Call {
             Call::ReadSavedPreset { .. } => "read_saved_preset",
             Call::RememberTaste { .. } => "remember_taste",
             Call::SaveToSlot { .. } => "save_to_slot",
+            Call::ChangeSlots { .. } => "change_slots",
             Call::Audition { .. } => "audition_preset",
             Call::ListHlxFiles => "list_hlx_files",
             Call::OpenHlx { .. } => "open_hlx",
@@ -305,6 +330,7 @@ impl Call {
                 | Call::CreateDraft { .. }
                 | Call::CreateVariations { .. }
                 | Call::SaveToSlot { .. }
+                | Call::ChangeSlots { .. }
                 | Call::OpenHlx { .. }
                 | Call::SaveHlx { .. }
         )
@@ -632,6 +658,29 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Call, ProtocolError> {
             from: s(args, "from").map(|f| text(&f, 60)).filter(|f| !f.trim().is_empty()),
             name: s(args, "name").map(|n| text(&n, 40)).filter(|n| !n.trim().is_empty()),
         },
+        "change_slots" => {
+            let op = match s(args, "op").as_deref() {
+                Some("rename") => SlotChange::Rename,
+                Some("copy") => SlotChange::Copy,
+                Some("move") => SlotChange::Move,
+                Some("swap") => SlotChange::Swap,
+                _ => return Err(ProtocolError::Bad("'op' is rename, copy, move or swap".into())),
+            };
+            let to = s(args, "to").map(|t| text(&t, 8)).filter(|t| !t.trim().is_empty());
+            let name = s(args, "name").map(|n| text(&n, 40)).filter(|n| !n.trim().is_empty());
+            if op == SlotChange::Rename && name.is_none() {
+                return Err(ProtocolError::Bad("rename needs 'name', the new name".into()));
+            }
+            if op != SlotChange::Rename && to.is_none() {
+                return Err(ProtocolError::Bad("copy, move and swap need 'to', the other slot (such as \"02B\")".into()));
+            }
+            Call::ChangeSlots {
+                op,
+                slot: text(&need_s(args, "slot")?, 8),
+                to: to.filter(|_| op != SlotChange::Rename),
+                name: name.filter(|_| op == SlotChange::Rename),
+            }
+        }
         "select_snapshot" => Call::SelectSnapshot {
             snapshot: if args.get("back").and_then(Value::as_bool) == Some(true) {
                 None
@@ -865,6 +914,7 @@ pub fn tool_schemas() -> Value {
         tool("open_hlx", "Open one of the player's library .hlx files (a name from list_hlx_files) as a draft tab, converted for the unit ToneStrand is set to, and read it back like get_loaded_preset. It lists what could not be carried over (effects the unit lacks, positions beyond its paths). The file itself is never changed; edit the draft with edit_preset. Works only if the player allowed .hlx files.", json!({"name": {"type": "string"}}), &["name"]),
         tool("save_hlx", "Save a draft as a NEW .hlx file in the library's 'Assistant presets' folder, for HX Edit or sharing. It never overwrites a file (a number is added to the name when it exists) and cannot write anywhere else. 'from' is the draft's name (omit for the draft you are working on). Works only if the player allowed .hlx files; they may be asked each time. The answer lists what the conversion left out or changed.", json!({"from": {"type": "string"}, "name": {"type": "string", "description": "File name without extension."}}), &[]),
         tool("save_to_slot", "Write a preset into a pedal slot, replacing what the slot holds. Works only if the player allowed it (Settings > Assistant > What the assistant may do): otherwise it is refused and you tell the player what you would have saved and where. ToneStrand backs the slot up first, shows the player what will be replaced (unless they set it to Allowed), and checks the preset fits the unit; it never writes a preset made for another unit. 'from' is the name of a draft tab you made, or of a saved preset in the player's library or Pedal backups (its preset name, or the \"from\" value list_saved_presets gives, which is unique; with a name that fits several different presets the call lists them and writes nothing: show that list to the player, ask which one, never pick one yourself, then call again with that entry's \"from\"); leave it out to save the preset loaded on the pedal as it is now. Pick the slot with the player, from select_preset list=true: never overwrite a slot the player has not named or agreed to, and say which preset it holds. Needs a connected pedal.", json!({"slot": {"type": "string", "description": "The slot as the unit shows it, such as \"01A\" or \"12C\"."}, "from": {"type": "string", "description": "A draft's name, a tab's title, or a saved preset (a name, or the unique \"from\" from list_saved_presets). Omit for the loaded preset."}, "name": {"type": "string", "description": "The name in the slot (the pedal keeps 16 plain characters). Omit to keep the preset's own name."}}), &["slot"]),
+        tool("change_slots", "Rename a preset in a pedal slot, or copy, move or swap presets between two slots of the pedal's list (op=rename, copy, move or swap). Works only if the player allowed it (Settings > Assistant > What the assistant may do): otherwise it is refused and you tell the player what you would have done. Every call shows the player a card naming each slot involved, what it holds now and what it will hold, and waits for their click (there is no setting that skips it). Each slot that is overwritten or emptied is backed up first, and ToneStrand reads the pedal's list back afterwards and says whether it shows what was asked. copy: slot is copied to 'to' (slot stays, 'to' is replaced). move: slot goes to 'to' and slot is emptied. swap: the two exchange presets. rename: the preset in slot gets 'name' (16 plain characters). It never touches the preset that is loaded on the pedal (copying FROM it is fine, but it reads the saved copy, not unsaved changes): if the loaded slot would be overwritten or emptied, ask the player to load another preset first. Pick slots with the player from select_preset list=true: never move or replace a preset they have not named or agreed to, and say which presets are involved. Needs a connected pedal.", json!({"op": {"type": "string", "enum": ["rename", "copy", "move", "swap"]}, "slot": {"type": "string", "description": "The slot as the unit shows it, such as \"01A\" or \"12C\": the one to rename, or the first of a copy, move or swap."}, "to": {"type": "string", "description": "For copy, move and swap: the other slot, such as \"02B\"."}, "name": {"type": "string", "description": "For rename: the new name (the pedal keeps 16 plain characters)."}}), &["op", "slot"]),
         tool("select_preset", "Level or compare several of the player's presets: list=true gives the presets of the pedal's current list with their slot names (01A, 01B...) and which is loaded; preset=\"01B\" loads that slot on the pedal; back=true returns to the preset the player started on. It only selects: nothing is edited or saved. Refused while the loaded preset has unsaved changes that ToneStrand can see (ask the player to save or undo them first); changes made on the pedal's own knobs and switches cannot be seen, so the player is warned when they approve (once per session). Finish a round with back=true. Needs a connected pedal.", json!({"list": {"type": "boolean"}, "preset": {"type": ["string", "integer"], "description": "The slot name as the unit shows it, such as \"01A\" or \"12C\" (most reliable), or the preset's name (refused with the matching slots when several or only part of a name match), or its number in the list from 1. Unknown slots are refused, never guessed."}, "back": {"type": "boolean"}}), &[]),
         tool("select_snapshot", "Switch the pedal to one of the loaded preset's own snapshots (1 to N) so you can compare them with listen_to_pedal, or pass back=true to return to the snapshot the player was on before you started. It only selects: nothing is edited or saved, and it needs a connected pedal. The player approves once per session. Warning to pass on: if the pedal's Snapshot Edits setting is Discard, unsaved changes in the snapshot being left are lost, so ask the player to save on the pedal first if they have unsaved edits. When you finish a round, go back with back=true.", json!({"snapshot": {"type": "integer", "description": "From 1."}, "back": {"type": "boolean", "description": "true: return to the snapshot the player started on."}}), &[]),
         tool("match_reference", "Compare the pedal's sound with a recording of a guitar the player wants to sound like, as numbers (you cannot hear either). First call listen_to_pedal with how='played' so there is a measurement of what the player plays. Then call this: the player picks the audio file themselves in a ToneStrand window (you never choose, see or name a file; the file stays on their computer and only measurements reach you). Returns the difference between the two frequency curves in third-octave bands with the overall level left out, the broad regions where the pedal has more or less than the reference (only differences of 3 dB or more over neighbouring bands count as tone), single bands that are probably just the notes played, and how far to trust it: a full mix or a guitar without a cab gives only a rough hint, and short takes follow the notes played. It cannot match the character of the distortion, dynamics, reverb or feel. new_file=true asks for another file; otherwise the last file is used again after you change the preset and the player plays again.", json!({"new_file": {"type": "boolean", "description": "Ask the player for another file even if one is already kept."}}), &[]),
@@ -943,7 +993,7 @@ mod tests {
     fn every_listed_tool_is_known_to_the_parser() {
         let list = tool_schemas();
         let names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names.len(), 30);
+        assert_eq!(names.len(), 31);
         for n in names {
             // Missing arguments are a Bad, never NotAllowed.
             assert!(!matches!(parse_call(n, &json!({})), Err(ProtocolError::NotAllowed(_))), "{n}");
@@ -978,6 +1028,24 @@ mod tests {
         assert!(edit(base(json!({}))).is_ok(), "no range at all means the knob's own range");
         for bad in [json!({"min": "3", "max": 6}), json!({"min": 3, "max": null}), json!({"from": 3, "to": 6})] {
             assert!(edit(base(bad.clone())).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn change_slots_needs_what_each_op_needs_and_is_not_read_only() {
+        let c = parse_call("change_slots", &json!({"op": "swap", "slot": "01a", "to": "02B"})).unwrap();
+        assert_eq!(c, Call::ChangeSlots { op: SlotChange::Swap, slot: "01a".into(), to: Some("02B".into()), name: None });
+        assert!(!c.is_read_only());
+        let r = parse_call("change_slots", &json!({"op": "rename", "slot": "03B", "name": "Lead", "to": "01A"})).unwrap();
+        assert_eq!(r, Call::ChangeSlots { op: SlotChange::Rename, slot: "03B".into(), to: None, name: Some("Lead".into()) });
+        for bad in [
+            json!({"op": "copy", "slot": "01A"}),
+            json!({"op": "rename", "slot": "01A"}),
+            json!({"op": "delete", "slot": "01A", "to": "01B"}),
+            json!({"slot": "01A", "to": "01B"}),
+            json!({"op": "move", "to": "01B"}),
+        ] {
+            assert!(parse_call("change_slots", &bad).is_err(), "{bad}");
         }
     }
 
