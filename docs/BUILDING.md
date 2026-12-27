@@ -125,6 +125,9 @@ page or file.
 | `TONESTRAND_GIG_DEMO` | Any value: show the Gig check window with made-up findings (for pictures) |
 | `TONESTRAND_REFUSAL` | Any value: show a made-up refusal from the pedal over the block panel (for pictures) |
 
+Test builds that another program (an assistant) can look at and click through: see [INSPECTION.md](INSPECTION.md)
+(`cargo build --features inspect`; never used by the release workflow).
+
 ## Read-only command-line tools
 
 Handy when working on formats or the protocol; none of them writes to the pedal.

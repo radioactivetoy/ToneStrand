@@ -9,6 +9,8 @@ pub mod controllers;
 pub mod editors;
 pub mod folders;
 pub mod icons;
+#[cfg(feature = "inspect")]
+pub mod inspect;
 pub mod library;
 #[cfg(any(windows, target_os = "macos", feature = "linux-audio"))]
 pub mod listen;
@@ -25,6 +27,6 @@ pub mod updates;
 pub mod window;
 
 pub use tonestrand_core::{
-    backup, boxes, catalog, cmdslots, cmdtool, compare, device, devpreset, files, hlx, hxtra, irs, msgpack, nam, proto, realnames, routes,
-    selftest, session, snapshots, support, tone3000, units, wire,
+    backup, boxes, catalog, cmdslots, cmdtool, compare, device, devpreset, files, hlx, hxtra, irs, msgpack, nam, offline, proto, realnames,
+    routes, selftest, session, snapshots, support, tone3000, units, wire,
 };

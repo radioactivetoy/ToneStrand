@@ -185,6 +185,7 @@ impl<R: Read, F: FnMut(u64)> Read for Progress<R, F> {
 pub fn send(host: &str, token: &str, image: &[u8], offer: &Offer, report: impl FnMut(u64)) -> Result<(), String> {
     let url = format!("http://{}/api/update", crate::boxes::url_host(host));
     let agent = ureq::AgentBuilder::new()
+        .resolver(crate::offline::BoxResolver)
         .redirects(0)
         .timeout_connect(Duration::from_secs(5))
         // The Box writes while it receives (about 0.5 MB/s over Wi-Fi), then checks the whole image.
