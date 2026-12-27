@@ -81,7 +81,14 @@ impl App {
         let (preset, default_name, source) = match from {
             None => match self.docs.iter().position(|d| d.is_live()) {
                 Some(i) => match self.llm_slot_tab(i, unit) {
-                    Ok(p) => (p, self.docs[i].name.clone(), format!("the preset loaded on the pedal (\"{}\")", self.docs[i].name)),
+                    Ok(p) => (
+                        p,
+                        self.docs[i].name.clone(),
+                        format!(
+                            "the preset loaded on the pedal (\"{}\") as it is now, with any changes not yet saved on the pedal",
+                            self.docs[i].name
+                        ),
+                    ),
                     Err(e) => return Some(Reply::err(e)),
                 },
                 None => return Some(Reply::err("the pedal's loaded preset is not open in ToneStrand: name a draft with 'from'")),
@@ -96,10 +103,32 @@ impl App {
                         && (d.name.to_lowercase() == want || d.title.to_lowercase() == want)
                 });
                 match tab {
-                    Some(i) => match self.llm_slot_tab(i, unit) {
-                        Ok(p) => (p, self.docs[i].name.clone(), format!("the draft \"{}\"", self.docs[i].name)),
-                        Err(e) => return Some(Reply::err(e)),
-                    },
+                    Some(i) => {
+                        // A tab and a saved copy with the same name are two different things: never pick one silently.
+                        let saved = self.llm_saved_preset(n);
+                        if saved.is_ok() || saved.as_ref().is_err_and(|e| e.contains("fits ")) {
+                            return Some(Reply::err(format!(
+                                "'{}' is both an open tab (with whatever is in it now) and a saved preset (a library file or a pedal backup), so nothing was chosen or written. Ask the player which one they mean: the tab by its exact title \"{}\", or the saved copy by its exact file name.",
+                                want.chars().take(30).collect::<String>(),
+                                self.docs[i].title
+                            )));
+                        }
+                        let what = if self.docs[i].path.is_some() {
+                            "the open tab of a file"
+                        } else if self.docs[i].title.contains("(assistant)") {
+                            "the assistant's draft"
+                        } else {
+                            "the open tab"
+                        };
+                        match self.llm_slot_tab(i, unit) {
+                            Ok(p) => (
+                                p,
+                                self.docs[i].name.clone(),
+                                format!("{what} \"{}\" as it is now, with its unsaved changes", self.docs[i].title),
+                            ),
+                            Err(e) => return Some(Reply::err(e)),
+                        }
+                    }
                     None => match self.llm_saved_preset(n) {
                         Ok(found) => found,
                         Err(e) => return Some(Reply::err(e)),

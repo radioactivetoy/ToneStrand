@@ -2485,6 +2485,54 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_name_that_fits_an_open_tab_and_a_saved_copy_is_not_picked_and_the_card_says_what_it_writes() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let dir = std::env::temp_dir().join(format!("tonestrand-llm-tab-or-file-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        a.library_dir = dir.clone();
+        a.settings.llm.slot_write = Access::Ask;
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { panic!() };
+        let bytes = preset.encode_checked().unwrap();
+        let file = dir.join("Pneuma.hxpreset");
+        std::fs::write(&file, &bytes).unwrap();
+        // The library file is also open in a tab of its own (and edited).
+        let tab = Doc {
+            id: next_doc_id(),
+            title: "Pneuma".into(),
+            name: "Pneuma".into(),
+            path: Some(file),
+            kind: DocKind::Device { preset: DevicePreset::parse(&bytes).unwrap(), origin: Origin::File },
+            dirty: false,
+            selected: None,
+            example: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+            snap: None,
+        };
+        a.docs.push(tab);
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        let r = now.unwrap();
+        assert!(r.is_error && r.text.contains("both an open tab"), "{r:?}");
+        assert!(cmds.try_recv().is_err(), "nothing was written");
+        // With no saved copy of that name, the tab is the answer and the card says it is a tab with its changes.
+        std::fs::remove_file(dir.join("Pneuma.hxpreset")).unwrap();
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        assert!(now.is_none());
+        let src = a.llm.slot.ask.as_ref().unwrap().source_text().to_owned();
+        assert!(src.contains("open tab of a file") && src.contains("unsaved changes"), "{src}");
+        // The loaded preset says what it is too.
+        a.llm.slot.ask = None;
+        let (tx, _rx2) = std::sync::mpsc::channel();
+        assert!(a.llm_save_to_slot("01C", None, None, &tx).is_none());
+        assert!(
+            a.llm.slot.ask.as_ref().unwrap().source_text().contains("not yet saved on the pedal")
+                || a.llm.slot.ask.as_ref().unwrap().source_text().contains("the preset loaded on the pedal")
+        );
+    }
+
     fn app_with_library() -> App {
         let mut a = app_with_preset();
         let dir = std::env::temp_dir().join(format!("tonestrand-llm-hlx-{}-{:?}", std::process::id(), std::thread::current().id()));
