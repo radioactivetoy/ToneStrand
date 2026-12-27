@@ -146,6 +146,9 @@ pub struct LlmSettings {
     /// `.hlx` there (`list_hlx_files`, `open_hlx`, `save_hlx`)? Ask each time asks before each file is written; reading
     /// needs only that it is not Off. It never overwrites a file and never touches files outside the library.
     pub hlx_files: Access,
+    /// May the assistant put knobs on expression pedals and take them off again (`assign_exp`, `unassign_exp` in an edit)?
+    /// Ask each time makes every such edit wait for the player's click. A pedal sweep to a level past its cap always asks.
+    pub controllers: Access,
 }
 
 impl LlmSettings {
@@ -188,6 +191,7 @@ impl Default for LlmSettings {
             levels: LevelReference::default(),
             slot_write: Access::Off,
             hlx_files: Access::Off,
+            controllers: Access::Off,
         }
     }
 }

@@ -94,6 +94,21 @@ pub enum Op {
         value: f64,
         cab: bool,
     },
+    /// Put a knob on an expression pedal (1 to the unit's count) with a low and a high end (the knob's own range by default).
+    AssignExp {
+        slot: usize,
+        param: String,
+        cab: bool,
+        exp: u8,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    /// Take a knob off its expression pedal (only expression assignments; snapshot, footswitch and MIDI ones are left).
+    UnassignExp {
+        slot: usize,
+        param: String,
+        cab: bool,
+    },
     /// A path's Input block: its source (by name) and noise gate. At least one of them.
     Input(InputEdit),
 }
@@ -521,12 +536,43 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
             value: need_number(v, "value")?,
             cab: v.get("cab").and_then(Value::as_bool).unwrap_or(false),
         },
+        "assign_exp" => Op::AssignExp {
+            slot: slot()?,
+            param: need_s(v, "param")?,
+            cab: v.get("cab").and_then(Value::as_bool).unwrap_or(false),
+            exp: u8::try_from(need_uint(v, "exp", "the expression pedal number, from 1")?).map_err(|_| ProtocolError::Bad("'exp' is 1 to 3".into()))?,
+            min: end(v, "min")?,
+            max: end(v, "max")?,
+        },
+        "unassign_exp" => Op::UnassignExp {
+            slot: slot()?,
+            param: need_s(v, "param")?,
+            cab: v.get("cab").and_then(Value::as_bool).unwrap_or(false),
+        },
         other => {
             return Err(ProtocolError::Bad(format!(
-            "unknown op '{other}'; use add, replace, remove, set, bypass, move, footswitch, rename_snapshot, tempo, snapshot_on or snapshot_set"
+            "unknown op '{other}'; use add, replace, remove, set, bypass, move, footswitch, rename_snapshot, tempo, snapshot_on, snapshot_set, assign_exp or unassign_exp"
         )))
         }
     })
+}
+
+/// One end of an expression pedal's range: absent means the knob's own end, but a value that is there and is not a
+/// finite number is refused, so a wrong range is never silently turned into the full one.
+fn end(v: &Value, key: &str) -> Result<Option<f64>, ProtocolError> {
+    for wrong in ["from", "to"] {
+        if v.get(wrong).is_some() {
+            return Err(ProtocolError::Bad(format!("assign_exp takes 'min' and 'max' for the range, not '{wrong}'")));
+        }
+    }
+    match v.get(key) {
+        None => Ok(None),
+        Some(x) => x
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .map(Some)
+            .ok_or_else(|| ProtocolError::Bad(format!("'{key}' must be a number (the knob's value at that end of the pedal)"))),
+    }
 }
 
 fn sources(v: &Value) -> Result<Vec<Source>, ProtocolError> {
@@ -759,8 +805,8 @@ pub fn tool_schemas() -> Value {
     let mut item = block_props();
     item["model"]["description"] = json!("Effect name from search_effects. In a draft, blocks go in this order.");
     let mut step = block_props();
-    step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "tempo", "snapshot_on", "snapshot_set", "input"],
-        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to[, shift]. Without shift the two slots trade places (an empty slot is fine). With shift=true the effect goes to 'to' and the effects between move one place along (put the vibe in front of the amp and the amp and cab slide back): this is what to use to reorder, never offer to remove an effect just to reorder. Both need ONE empty slot on the path to move through; if every slot is full the edit is refused and says so: then ASK the player whether you may take the effect out and put it back in its new place (same knobs, on/off and footswitch; it is silent for a moment), and if they agree repeat the move with shift=true and reinsert=true. It refuses by itself when the effect has snapshot or expression settings that could not be put back; then tell the player what would be lost. Never remove an effect to make room. To put a new effect between others, just 'add' it with the slot where it should sit: do not add elsewhere and move it. footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only)."});
+    step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "tempo", "snapshot_on", "snapshot_set", "input", "assign_exp", "unassign_exp"],
+        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to[, shift]. Without shift the two slots trade places (an empty slot is fine). With shift=true the effect goes to 'to' and the effects between move one place along (put the vibe in front of the amp and the amp and cab slide back): this is what to use to reorder, never offer to remove an effect just to reorder. Both need ONE empty slot on the path to move through; if every slot is full the edit is refused and says so: then ASK the player whether you may take the effect out and put it back in its new place (same knobs, on/off and footswitch; it is silent for a moment), and if they agree repeat the move with shift=true and reinsert=true. It refuses by itself when the effect has snapshot or expression settings that could not be put back; then tell the player what would be lost. Never remove an effect to make room. To put a new effect between others, just 'add' it with the slot where it should sit: do not add elsewhere and move it. footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled (drafts only). snapshot_set: snapshot, slot, param, value (drafts only). assign_exp: slot, param, exp (the expression pedal, from 1), optional min and max (the knob's range by default), live or in a draft: only if the player allowed controllers (Settings > Assistant), otherwise refused. unassign_exp: slot, param: takes a knob off its expression pedal (never touches snapshot, footswitch or MIDI assignments)."});
     for (k, v) in [
         ("slot", json!({"type": "integer"})),
         ("to", json!({"type": "integer"})),
@@ -775,6 +821,15 @@ pub fn tool_schemas() -> Value {
         ("enabled", json!({"type": "boolean"})),
         ("snapshot", json!({"type": "integer", "description": "From 1."})),
         ("name", json!({"type": "string"})),
+        ("exp", json!({"type": "integer", "description": "For op assign_exp: the expression pedal, from 1."})),
+        (
+            "min",
+            json!({"type": "number", "description": "For op assign_exp: the knob value at the pedal's heel (default: the knob's lowest)."}),
+        ),
+        (
+            "max",
+            json!({"type": "number", "description": "For op assign_exp: the knob value at the pedal's toe (default: the knob's highest). A level, gain, mix or feedback end past its safe cap asks the player."}),
+        ),
         ("path", json!({"type": "integer", "description": "For op input: the path, from 1."})),
         ("source", json!({"type": "string", "description": "For op input: the Input source by name."})),
         ("noise_gate", json!({"type": "boolean"})),
@@ -888,6 +943,23 @@ mod tests {
         }
         for n in ["set_access", "set_settings", "update_settings", "grant_access", "set_permission"] {
             assert!(matches!(parse_call(n, &json!({})), Err(ProtocolError::NotAllowed(_))), "{n}");
+        }
+    }
+
+    #[test]
+    fn an_expression_range_that_is_not_a_number_is_refused_not_turned_into_the_full_range() {
+        let edit = |op: serde_json::Value| parse_call("edit_preset", &json!({"ops": [op]}));
+        let base = |extra: serde_json::Value| {
+            let mut v = json!({"op": "assign_exp", "slot": 1, "param": "Drive", "exp": 1});
+            for (k, x) in extra.as_object().unwrap() {
+                v[k] = x.clone();
+            }
+            v
+        };
+        assert!(edit(base(json!({"min": 3, "max": 6}))).is_ok());
+        assert!(edit(base(json!({}))).is_ok(), "no range at all means the knob's own range");
+        for bad in [json!({"min": "3", "max": 6}), json!({"min": 3, "max": null}), json!({"from": 3, "to": 6})] {
+            assert!(edit(base(bad.clone())).is_err(), "{bad}");
         }
     }
 

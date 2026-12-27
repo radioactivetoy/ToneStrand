@@ -58,6 +58,17 @@ impl App {
             changed |= access_bool_row(ui, "Read my saved presets", &mut l.read_saved, "So you can ask for \"a lead like my Pneuma one\". It sees the effects, settings and snapshots of presets saved in your library and backups. It cannot change or delete them, and file locations are not shared.");
             changed |= access_bool_row(ui, "Remember my taste", &mut l.remember_taste, "When you tell it something clear (\"too dark\", \"I love this reverb\") it can keep a short note here, and the next sound starts closer. You can edit or remove every note.");
             changed |= access_bool_row(ui, "Look for NAM captures on TONE3000 (my pedal runs them)", &mut l.captures, "Needs the NAM capture firmware on your pedal and your TONE3000 sign-in (Settings > Libraries). The assistant can only search; it never sees your sign-in and cannot download. It can open the search for you, and you choose and download. Placing a capture in a preset stays with you.");
+            let mut ctl = l.controllers;
+            if access_row(
+                ui,
+                "Set up expression pedals",
+                &[Access::Off, Access::Ask, Access::Allowed],
+                &mut ctl,
+                "Lets the assistant put a knob on an expression pedal (with the ends you would hear at heel and toe) and take it off again, on the loaded preset or in a draft. It never touches snapshot, footswitch or MIDI assignments. Ask each time shows the change and waits for your click. A pedal that could sweep a level, gain, mix or feedback past its safe limit always asks.",
+            ) {
+                l.controllers = ctl;
+                changed = true;
+            }
             let mut hlx = l.hlx_files;
             if access_row(
                 ui,

@@ -85,6 +85,22 @@ pub enum Change {
         index: usize,
         to: f64,
     },
+    /// A knob on an expression pedal: controller number (the pedal's number from 1), range ends.
+    AssignExp {
+        path: i64,
+        position: usize,
+        cab: bool,
+        index: usize,
+        exp: i64,
+        min: f64,
+        max: f64,
+    },
+    UnassignExp {
+        path: i64,
+        position: usize,
+        cab: bool,
+        index: usize,
+    },
     /// An Input block's source (route number).
     InputSource {
         path: i64,
@@ -240,6 +256,69 @@ pub fn apply_change(preset: &mut DevicePreset, ctx: &Ctx, change: &Change, cmds:
                 .map(|v| Change::Param { path: *path, position: *position, cab: *cab, index: *index, to: v })
                 .into_iter()
                 .collect())
+        }
+        Change::AssignExp { path, position, cab, index, exp, min, max } => {
+            let s = slot_of(preset, *path, *position).ok_or("that slot does not exist")?;
+            let w = wire(*path, *position);
+            let fam = family_of_device(preset.guess_device());
+            if *exp < 1 || *exp > fam.exp_count {
+                return Err(format!("this unit has {} expression pedal inputs (1 to {})", fam.exp_count, fam.exp_count));
+            }
+            let mut list = preset.controllers();
+            if list.iter().any(|c| c.kind == 0 && c.wire == w && c.index == *index && c.cab == *cab) {
+                return Err("that knob is already controlled (an expression pedal, snapshots, a footswitch or MIDI): remove that first, or leave it".into());
+            }
+            let (used, most) = preset.assignment_room();
+            if used >= most {
+                return Err(format!("the preset already holds {used} of {most} controller assignments"));
+            }
+            let old = values_of(preset, &s, *cab).get(*index).cloned().ok_or("that knob does not exist")?;
+            let mut c = Ctl::knob(*exp, w, *index);
+            c.cab = *cab;
+            (c.min, c.max, c.cc, c.snaps) = (to_value(&old, *min), to_value(&old, *max), 4, vec![None; preset.snapshot_names().len()]);
+            // The pedal's order: by controller, then slot, then knob (an expression pedal sorts before snapshot control).
+            let at = list.iter().position(|x| (x.controller, x.wire, x.index) > (c.controller, c.wire, c.index)).unwrap_or(list.len());
+            list.insert(at, c);
+            preset.set_controllers(&list);
+            if ctx.live {
+                cmds.push(Cmd::AssignExpression {
+                    block: w,
+                    cab: *cab,
+                    index: *index as i64,
+                    controller: *exp,
+                    min: to_value(&old, *min),
+                    max: to_value(&old, *max),
+                });
+            }
+            Ok(vec![Change::UnassignExp { path: *path, position: *position, cab: *cab, index: *index }])
+        }
+        Change::UnassignExp { path, position, cab, index } => {
+            let w = wire(*path, *position);
+            let fam = family_of_device(preset.guess_device());
+            let mut list = preset.controllers();
+            let Some(at) = list.iter().position(|c| c.kind == 0 && c.wire == w && c.index == *index && c.cab == *cab) else {
+                return Err("that knob has no controller".into());
+            };
+            let old = list[at].clone();
+            if old.controller < 1 || old.controller > fam.exp_count {
+                return Err(
+                    "that knob is on snapshots, a footswitch or MIDI, not an expression pedal: the assistant leaves those alone".into()
+                );
+            }
+            list.remove(at);
+            preset.set_controllers(&list);
+            if ctx.live {
+                cmds.push(Cmd::UnassignController { block: w, cab: *cab, index: *index as i64 });
+            }
+            Ok(vec![Change::AssignExp {
+                path: *path,
+                position: *position,
+                cab: *cab,
+                index: *index,
+                exp: old.controller,
+                min: old.min.as_f64().unwrap_or(0.0),
+                max: old.max.as_f64().unwrap_or(1.0),
+            }])
         }
         Change::InputSource { path, position, to } => {
             let old = preset.io_route(*path, *position).ok_or("that Input block has no source setting")?;
@@ -731,6 +810,43 @@ impl Builder<'_, '_> {
                 self.push(Change::Swap { path: a.path, a: a.position, b: b.position }, format!("Swap {} with {other}", self.label(m)))?;
             }
             Op::Footswitch { slot, fs } => self.footswitch(*slot, *fs)?,
+            Op::AssignExp { slot, param, cab, exp, min, max } => {
+                let (s, m) = self.block(*slot)?;
+                let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
+                let (index, meta) = find_param(self.ctx.cat, target, param)?;
+                let (lo, hi) = (clean_value(&meta, min.unwrap_or(meta.min), param)?, clean_value(&meta, max.unwrap_or(meta.max), param)?);
+                let now = values_of(&self.sim, &s, *cab)
+                    .get(index)
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| format!("knob '{param}' can't be controlled"))?;
+                // The pedal can sweep the knob to either end: a level-like end past its cap asks, as a raise would.
+                for end in [lo, hi] {
+                    if let Verdict::NeedsApproval(why) = judge(&meta, now, end) {
+                        self.plan.approvals.push(format!("{} on an expression pedal: {why}", self.label(target)));
+                        break;
+                    }
+                }
+                let line = format!(
+                    "{}: {} on expression pedal {exp}, {} to {}",
+                    self.label(target),
+                    meta.name,
+                    shown(&meta, lo),
+                    shown(&meta, hi)
+                );
+                self.push(
+                    Change::AssignExp { path: s.path, position: s.position, cab: *cab, index, exp: i64::from(*exp), min: lo, max: hi },
+                    line,
+                )?;
+            }
+            Op::UnassignExp { slot, param, cab } => {
+                let (s, m) = self.block(*slot)?;
+                let target = if *cab { s.paired.ok_or_else(|| format!("slot {slot} has no cab"))? } else { m };
+                let (index, meta) = find_param(self.ctx.cat, target, param)?;
+                self.push(
+                    Change::UnassignExp { path: s.path, position: s.position, cab: *cab, index },
+                    format!("{}: {} off its expression pedal", self.label(target), meta.name),
+                )?;
+            }
             Op::Input(e) => self.input(e)?,
             Op::Tempo { bpm } => {
                 let bpm = bpm.clamp(20.0, 250.0);
@@ -1896,5 +2012,72 @@ mod tests {
         let (summary, j) = routing(&p, &c, 0).unwrap();
         assert_eq!(j["split"], false);
         assert!(summary.starts_with("Path 1: Input → Test Amp"), "{summary}");
+    }
+
+    fn assign(slot: usize, exp: u8, min: Option<f64>, max: Option<f64>) -> Op {
+        Op::AssignExp { slot, param: "Drive".into(), cab: false, exp, min, max }
+    }
+
+    #[test]
+    fn a_knob_goes_on_an_expression_pedal_and_comes_off_again_with_undo() {
+        let c = cat();
+        let mut p = preset(&c, 2).with_snapshots_for_tests(2);
+        let pl = plan("", &[assign(0, 1, Some(0.1), Some(0.8))], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(pl.lines.iter().any(|l| l.contains("expression pedal 1")), "{:?}", pl.lines);
+        let (_, undo) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let list = p.controllers();
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].controller, list[0].index, list[0].kind), (1, 0, 0));
+        // Next to a snapshot-controlled knob the pedal's order holds: the expression pedal comes first, and the
+        // snapshot knob keeps its values.
+        let mut q = preset(&c, 2).with_snapshots_for_tests(2);
+        let own = q.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0));
+        let own_before = q.snapshot_controlled();
+        assert!(own && !own_before.is_empty(), "the toy preset has a knob on snapshots to protect");
+        let pl = plan("", &[assign(0, 1, None, None)], &[], &q, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut q, &ctx(&c, false)).unwrap();
+        assert_eq!(q.snapshot_controlled(), own_before, "snapshot values survive");
+        let order: Vec<i64> = q.controllers().iter().map(|x| x.controller).collect();
+        assert!(order.windows(2).all(|w| w[0] <= w[1]), "{order:?}");
+        // The same knob cannot get a second controller.
+        assert!(plan("", &[assign(0, 2, None, None)], &[], &p, &ctx(&c, false)).is_err());
+        // Undo takes it off again.
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        assert!(p.controllers().is_empty());
+    }
+
+    #[test]
+    fn an_expression_pedal_can_be_taken_off_and_put_back_by_undo() {
+        let c = cat();
+        let mut p = preset(&c, 2).with_snapshots_for_tests(2);
+        let pl = plan("", &[assign(0, 1, Some(0.2), Some(0.7))], &[], &p, &ctx(&c, false)).unwrap();
+        apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        let off = Op::UnassignExp { slot: 0, param: "Drive".into(), cab: false };
+        let pl = plan("", &[off], &[], &p, &ctx(&c, false)).unwrap();
+        let (_, undo) = apply(&pl, &mut p, &ctx(&c, false)).unwrap();
+        assert!(p.controllers().is_empty());
+        for ch in &undo {
+            apply_change(&mut p, &ctx(&c, false), ch, &mut Vec::new()).unwrap();
+        }
+        let back = p.controllers();
+        assert_eq!((back.len(), back[0].controller), (1, 1));
+        assert!(
+            plan("", &[Op::UnassignExp { slot: 0, param: "Mode".into(), cab: false }], &[], &p, &ctx(&c, false)).is_err(),
+            "no controller there"
+        );
+    }
+
+    #[test]
+    fn a_pedal_number_the_unit_does_not_have_is_refused_and_live_sends_the_pedals_own_commands() {
+        let c = cat();
+        let mut p = preset(&c, 2).with_snapshots_for_tests(2);
+        assert!(plan("", &[assign(0, 9, None, None)], &[], &p, &ctx(&c, false)).is_err());
+        let pl = plan("", &[assign(0, 1, Some(0.1), Some(0.8))], &[], &p, &ctx(&c, true)).unwrap();
+        let (cmds, _) = apply(&pl, &mut p, &ctx(&c, true)).unwrap();
+        assert_eq!(cmds.len(), 1, "one command that assigns, sets both ends and checks them");
+        let Cmd::AssignExpression { controller, min, max, .. } = &cmds[0] else { panic!("not the expression command") };
+        assert_eq!((*controller, min.as_f64(), max.as_f64()), (1, Some(0.1f32 as f64), Some(0.8f32 as f64)));
     }
 }

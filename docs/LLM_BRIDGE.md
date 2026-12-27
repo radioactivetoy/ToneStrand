@@ -189,3 +189,12 @@ Settings > Assistant > "Use my .hlx files (library)": **Off** (default), **Ask e
 - `save_hlx` writes a draft as a NEW file in the library's `Assistant presets` folder (`DevicePreset::to_hlx`), with a plain file name, and adds a number rather than overwrite. It can write nowhere else. The reply lists what the conversion left out or changed.
 - Editing an existing `.hlx` therefore means open it, edit the draft, save a new file; the original stays.
 - Not tried with the pedal or HX Edit; the unit tests cover the file handling (names, no overwriting, Off, Ask) but the conversions need HX Edit's files and are covered by the existing conversion tests.
+
+## Expression pedals (`assign_exp`, `unassign_exp` in `edit_preset`)
+
+Settings > Assistant > "Set up expression pedals": **Off** (default: such edits are refused), **Ask each time** (the edit waits for your click even when "ask before each change" is off) or **Allowed**.
+
+- `assign_exp` puts a knob on expression pedal 1 to the unit's count (`Family::exp_count`) with a low and a high end (the knob's own range by default); `unassign_exp` takes it off. It works on the loaded preset (the pedal's own assign and range commands) or in a draft, and the edit is undone like any other.
+- A knob that already has a controller (snapshots, footswitch, MIDI or another pedal) is refused, and `unassign_exp` only removes expression assignments. An end past a level-like knob's cap asks at every level.
+- MIDI CC controllers are not included yet: the CC number field has not been checked against a pedal.
+- Not tried on a pedal.

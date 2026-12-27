@@ -168,6 +168,7 @@ fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) 
         | Cmd::SetMomentary { .. }
         | Cmd::SetCommand { .. }
         | Cmd::AssignController { .. }
+        | Cmd::AssignExpression { .. }
         | Cmd::SnapshotKnobs { .. }
         | Cmd::UnassignController { .. }
         | Cmd::ControllerBound { .. }
