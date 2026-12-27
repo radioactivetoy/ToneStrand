@@ -220,7 +220,7 @@ pairings as the box's own documentation describes, then pair again.
 A small box (a Waveshare ESP32-P4-NANO) that you plug the pedal into by USB. It puts the pedal on your Wi-Fi, so ToneStrand edits it
 with no cable to the computer. Where there is no Wi-Fi, hold BOOT on the box for a few seconds and it makes its own network
 (**direct mode**) that the computer joins instead. For editing, the box only passes the pedal's USB traffic along; it never reads or
-changes your presets. It can also be a Bluetooth MIDI device for setlist apps: that is off until you switch it on (Settings, ToneStrand Boxes; needs Box firmware newer than 1.4.2).
+changes your presets. It can also be a Bluetooth MIDI device for setlist apps: that is off until you switch it on (Settings, ToneStrand Boxes; needs Box 1.5.0 or newer).
 
 - Firmware, browser flasher (desktop Chrome or Edge), build and setup guides: **[radioactivetoy/tonestrand-box](https://github.com/radioactivetoy/tonestrand-box)**
   (flash it from https://radioactivetoy.github.io/tonestrand-box/).
@@ -231,7 +231,7 @@ changes your presets. It can also be a Bluetooth MIDI device for setlist apps: t
 - A box that appears at a **new address** is not followed by itself once it is paired: the app asks ("Box ... is now at ... Use this address?")
   before it sends that address the saved pairing token. The box talks plain HTTP, so use it on **trusted networks only** (home, studio).
   Anywhere else, use the direct connection: the box's own network (hold BOOT for 2 to 4 seconds), address 192.168.4.1.
-- **Known issue:** after a restart or update of the box that leaves the pedal powered, the pedal can stop answering ToneStrand ("did not answer the opening handshake") until the box's power is switched off and on, or the pedal's USB cable is replugged.
+- **Known issues:** now and then a new connection to the box fails (trying again usually helps), and after a restart of the box during or right after a connection (a RESET press, a crash, an update) the pedal can stop answering ToneStrand ("did not answer the opening handshake") until the box's power is switched off and on, or the pedal's USB cable is replugged. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#known-issues-with-the-box-150).
 - Tested so far on one board with an HX Stomp (Wi-Fi, direct mode and listening). See the box repository's `docs/status.md` for what is and is not verified.
 
 ## Documentation
@@ -260,7 +260,7 @@ changes your presets. It can also be a Bluetooth MIDI device for setlist apps: t
 
 ## Status
 
-**Version 1.2.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
+**Version 1.3.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
 and have not been tried on real hardware, so back up before writing to them.
 
 Used daily on an HX Stomp, over USB and through a ToneStrand Box (live editing, IR upload and
