@@ -233,6 +233,12 @@ pub(super) fn listen_now(_: bool, _: u32, _: Option<f64>) -> Result<serde_json::
     Err("this build of ToneStrand cannot listen to the pedal's audio".into())
 }
 
+/// The unit the assistant plans an edit for on a tab: the unit a draft was made for when that is not the connected one,
+/// else the one the document fits. Planning and applying must use the same, or the card and the edit can disagree.
+fn unit_of(foreign: &std::collections::HashMap<u64, i64>, doc_id: u64, preset: &DevicePreset, connected: i64, live: bool) -> i64 {
+    foreign.get(&doc_id).copied().unwrap_or_else(|| preset.unit_for(connected, live))
+}
+
 fn audit_path() -> Option<std::path::PathBuf> {
     // The tests keep the log in memory: they would otherwise append hundreds of lines to the real log of whoever runs
     // them, and read each other's lines back.
@@ -849,12 +855,7 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx {
-            cat,
-            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
-            live,
-            measured: None,
-        };
+        let ctx = Ctx { cat, unit: unit_of(&self.llm.foreign, self.docs[i].id, preset, self.unit, live), live, measured: None };
         let json = engine::preset_json(preset, &ctx, &self.docs[i].name, live).to_string();
         if live {
             self.llm.read_preset = self.llm_preset_id();
@@ -943,12 +944,7 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx {
-            cat,
-            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
-            live,
-            measured: None,
-        };
+        let ctx = Ctx { cat, unit: unit_of(&self.llm.foreign, self.docs[i].id, preset, self.unit, live), live, measured: None };
         Reply::ok(checkup::check(preset, &ctx, c).to_string())
     }
 
@@ -960,12 +956,7 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx {
-            cat,
-            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
-            live,
-            measured: None,
-        };
+        let ctx = Ctx { cat, unit: unit_of(&self.llm.foreign, self.docs[i].id, preset, self.unit, live), live, measured: None };
         match levels::plan(preset, &ctx, l) {
             Ok(j) => Reply::ok(j.to_string()),
             Err(e) => Reply::err(e),
@@ -988,12 +979,7 @@ impl App {
         }
         let measured = self.llm_measured(live);
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Some(Reply::err("the tab is not a pedal preset")) };
-        let ctx = Ctx {
-            cat: &cat,
-            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
-            live,
-            measured,
-        };
+        let ctx = Ctx { cat: &cat, unit: unit_of(&self.llm.foreign, self.docs[i].id, preset, self.unit, live), live, measured };
         let mut plan = match engine::plan(summary, ops, sources, preset, &ctx) {
             Ok(p) => p,
             Err(e) => return Some(Reply::err(e)),
@@ -1045,7 +1031,7 @@ impl App {
         let before = self.docs[i].before_edit();
         let measured = self.llm_measured(live);
         let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, live), live, measured };
+        let ctx = Ctx { cat: &cat, unit: unit_of(&self.llm.foreign, doc_id, preset, self.unit, live), live, measured };
         let plan = match engine::plan(summary, ops, sources, preset, &ctx) {
             Ok(p) => p,
             Err(e) => return Reply::err(e),
@@ -1085,6 +1071,7 @@ impl App {
         if live {
             self.llm.read_preset = live_preset;
         }
+        self.llm_prune_batches();
         self.llm.batches.push(Batch {
             doc_id,
             summary: summary.to_owned(),
@@ -1100,6 +1087,14 @@ impl App {
             after_print,
         });
         Reply::ok(result.to_string())
+    }
+
+    /// Forget the undo records of tabs that are closed: nothing can be undone there any more, and each record holds two
+    /// copies of the whole preset.
+    fn llm_prune_batches(&mut self) {
+        let open: std::collections::HashSet<u64> = self.docs.iter().map(|d| d.id).collect();
+        self.llm.batches.retain(|b| open.contains(&b.doc_id));
+        self.llm.foreign.retain(|id, _| open.contains(id));
     }
 
     /// The answer to an applied edit: sent at once, except for a knob's MIDI CC, which waits for the pedal's read-back.
@@ -1263,6 +1258,7 @@ impl App {
                 }
                 let kind = Arc::new(self.docs[i].kind.clone());
                 self.note(LogLevel::Good, format!("Assistant made the draft '{name}'"));
+                self.llm_prune_batches();
                 self.llm.batches.push(Batch {
                     doc_id,
                     summary: summary.to_owned(),
@@ -2238,6 +2234,37 @@ mod tests {
             let id = a.docs.last().unwrap().id;
             assert_eq!(a.llm.foreign.get(&id), Some(&2162689));
         }
+    }
+
+    #[test]
+    fn an_edit_of_a_draft_for_another_unit_is_planned_and_applied_for_that_unit() {
+        let mut a = app_with_preset();
+        a.settings.llm.approve_each = false;
+        let r = ask(&mut a, draft_call(Some("helix floor")));
+        assert!(!r.is_error, "{r:?}");
+        let id = a.docs.last().unwrap().id;
+        assert_eq!(a.llm.foreign.get(&id), Some(&2162689));
+        let r = ask(&mut a, add("Test Amp", &[]));
+        assert!(!r.is_error && r.text.contains("\"applied\":true"), "{r:?}");
+        let i = a.docs.iter().position(|d| d.id == id).unwrap();
+        let DocKind::Device { preset, .. } = &a.docs[i].kind else { panic!("a device tab") };
+        let unit = unit_of(&a.llm.foreign, id, preset, a.unit, false);
+        assert_eq!(unit, 2162689, "the same unit is used to plan and to apply");
+    }
+
+    #[test]
+    fn the_undo_records_of_a_closed_tab_are_dropped_with_the_next_edit() {
+        let mut a = app_with_preset();
+        a.settings.llm.approve_each = false;
+        assert!(!ask(&mut a, add("Test Amp", &[])).is_error);
+        assert_eq!(a.llm.batches.len(), 1);
+        let draft = a.docs.last().unwrap().id;
+        a.docs.retain(|d| d.id != draft);
+        a.llm.work_doc = None;
+        a.active = 0;
+        assert!(!ask(&mut a, add("Test Amp", &[])).is_error);
+        assert_eq!(a.llm.batches.len(), 1, "only the open draft keeps a record");
+        assert!(a.llm.batches.iter().all(|b| a.docs.iter().any(|d| d.id == b.doc_id)));
     }
 
     #[test]
