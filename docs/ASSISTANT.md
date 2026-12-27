@@ -13,7 +13,7 @@ slow shimmer reverb"), the AI looks up the effects, builds or edits a preset, an
 2. Choose how it works:
    - **Make drafts** (the default): its changes go to a copy in a new tab. Your own preset and the pedal are not touched.
    - **Edit live**: its changes go to the preset loaded on the pedal (the pedal's edit buffer), so you hear them at once.
-     It still never saves to a slot.
+     It saves to a slot only if you turned on that ability (Settings > Assistant, Off by default).
 3. Connect your AI app: press **Add to Claude Desktop**, **Add to Google Antigravity** or **Add to OpenAI Codex / ChatGPT
    desktop** (each writes one entry into that app's own settings file, only when you click, after copying the old file
    aside), or copy the snippet into any other MCP-capable app. Restart the AI app afterwards.
@@ -32,6 +32,11 @@ builds for the guitar in your hands), **read my saved presets** (read only, so i
 - Edit the open preset in one step: add, replace, remove or move effects, set knobs, bypass, assign footswitches, rename
   snapshots, change the Input source and noise gate. A change is checked as a whole first; if one part is wrong, nothing
   is applied. Every change can be flipped between before and after, undone, or all undone at once.
+- Put a knob on an expression pedal (`assign_exp`, `unassign_exp`), put a knob or a block's on/off on a MIDI CC
+  (`assign_cc`, `unassign_cc`, `on_off_cc`), and see in `get_loaded_preset` what each expression pedal, footswitch and MIDI CC
+  moves, with its range. Each of these has its own level in Settings > Assistant, starting Off.
+- Rename, copy, move and swap preset slots (`change_slots`, Off by default, always asks with a card that names every slot; each
+  replaced slot is backed up first and the loaded preset is never replaced or emptied).
 - Give knobs different values per snapshot (in drafts) and plan the knob moves that make your snapshots equally loud.
 - Switch the pedal to one of the preset's snapshots, or to another preset, to compare or level them, and go back.
 - With ears on: listen to you playing, or to a test signal through the pedal, and get loudness and a frequency curve as

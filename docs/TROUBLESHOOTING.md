@@ -15,6 +15,7 @@ version, the unit and what has been checked on it. Nothing is sent anywhere; att
 | The pedal is not in the connection menu | Check the cable (a data cable), switch the pedal on, try another USB port. Close HX Edit or any other editor that uses the pedal. |
 | "could not open the pedal (...); is another editor running?" | Another program holds the pedal. Close HX Edit, a second ToneStrand window, or a leftover `tonestrand.exe` (Task Manager), then connect again. On Linux this is usually the missing udev rule: see below. |
 | "the pedal did not answer the opening handshake - try unplugging it for a moment" | The pedal's editing channel is stuck, often because a program left without closing its session. Unplug the pedal's USB cable and plug it in again (or switch the pedal off and on), then connect. |
+| "the pedal did not confirm the channel" while connecting | It is the rare failure of the opening steps seen in long tests with a Box. ToneStrand already tries once more on a new link; if the message still comes, connect again. Nothing was written. |
 | "the pedal did not answer in time" | The pedal stopped replying mid-job. Nothing is written half way on purpose; connect again and check the preset before saving. |
 | The menu names the wrong unit (Helix LT shown as "Helix Floor") | ToneStrand names the unit from the USB product name. Pick the right one in the Unit menu. |
 
@@ -79,12 +80,17 @@ The reason a Box restarted needs Box 1.5.0 or newer; older firmware tells that i
 | The Box refuses an update | It checks the pairing, that the file is genuine and not older than what it runs, and that it fits. Pair again if needed, and disconnect from the pedal first. If a new version does not start, the Box goes back to the old one by itself. |
 | A setlist app no longer sees the Box over Bluetooth | Bluetooth MIDI is off by default in newer firmware, also after an update. Switch it on in Settings > Pedal, ToneStrand Boxes, in your Box's line. |
 
+### A slot that cannot be read ("not a preset document")
+
+A write that broke off half way (for example the connection dropped) can leave a cut-short preset in a slot, which cannot be read as a preset. ToneStrand still lets you write over it: it keeps the bytes as a `.damaged` file in `Pedal backups` (there is no ordinary backup of that slot, and it says so) and then writes. Copy and move may land on such a slot; a swap with it is refused. If the `.damaged` file cannot be saved, nothing is written.
+
 ## Listening and the AI assistant
 
 | You see | What to do |
 |---|---|
 | The assistant does not appear in your AI app | Settings > Assistant must be on, ToneStrand must be **open** (the AI app talks to the open window), and the AI app must be restarted after pressing its "Add to ..." button. |
 | Something the assistant did and you want to see again | Settings > Assistant > Assistant log keeps what it asked and what you answered, between sessions; "Show log file" opens its folder. |
+| The assistant says it cannot do something (rename or move a slot, put a knob on a MIDI CC, write a slot) | Each ability beyond reading has its own level in Settings > Assistant and starts **Off**: switch it to Ask each time (or Allowed). |
 | A change card never goes away | Cards are declined after 2.5 minutes without an answer; ask again. |
 | Listening says the pedal's audio is missing or has too few channels (USB, Windows) | Install Line 6's **HX Stomp driver**. Without it Windows offers one channel and the test signal is refused. See [ASSISTANT.md](ASSISTANT.md#ears-listening-to-the-pedal). |
 | "the driver did not start" or "another program may be using it" | Close your DAW or other audio program that holds the pedal's driver, and make sure the pedal is connected and on. |
