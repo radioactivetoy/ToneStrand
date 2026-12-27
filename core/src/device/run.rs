@@ -162,12 +162,14 @@ fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) 
         | Cmd::Snapshot(_)
         | Cmd::RenameSnapshot { .. }
         | Cmd::RestoreBlock { .. }
+        | Cmd::Audition { .. }
         | Cmd::SetSetting { .. }
         | Cmd::CopySnapshot { .. }) => live_ops(s, send, c),
         c @ (Cmd::SetCommandValues { .. }
         | Cmd::SetMomentary { .. }
         | Cmd::SetCommand { .. }
         | Cmd::AssignController { .. }
+        | Cmd::AssignExpression { .. }
         | Cmd::SnapshotKnobs { .. }
         | Cmd::UnassignController { .. }
         | Cmd::ControllerBound { .. }
