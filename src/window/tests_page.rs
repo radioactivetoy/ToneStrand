@@ -6,10 +6,13 @@ impl App {
     /// The hidden Tests page: a careful, self-restoring run of every pedal operation.
     pub(super) fn tests_page(&mut self, ui: &mut egui::Ui) {
         let connected = self.connected.is_some() && self.link.is_some();
-        // Sensible defaults: the last preset slot that isn't loaded, and the highest empty IR slot.
+        // Sensible defaults: the last EMPTY preset slot that isn't loaded (never one that holds a preset: that one is
+        // written to, and the person has to choose it on purpose), and the highest empty IR slot.
         let loaded = self.current.as_ref().filter(|c| c.0 == self.setlist).map(|c| c.1);
         if self.tests.preset_slot.is_none() && !self.presets.is_empty() {
-            self.tests.preset_slot = (0..self.presets.len() as i64).rev().find(|i| Some(*i) != loaded);
+            self.tests.preset_slot = (0..self.presets.len() as i64)
+                .rev()
+                .find(|i| Some(*i) != loaded && self.presets.get(*i as usize).is_some_and(|n| n.trim().is_empty()));
         }
         if self.tests.ir_slot.is_none() {
             if let Some(l) = &self.irs {

@@ -548,11 +548,27 @@ impl App {
             }
             if !self.settings.tokens.is_empty() {
                 ui.add_space(4.0);
-                if ui.button(RichText::new("Forget all pairings").color(bad())).clicked() {
-                    self.settings.tokens.clear();
-                    self.settings.saved.clear();
-                    changed = true;
-                    self.note(LogLevel::Info, "All box pairings forgotten.");
+                // Two steps: it cannot be undone, and every Box has to be paired again with its button.
+                let ask_id = egui::Id::unique("forget-all-pairings-asked");
+                let asked = ui.ctx().data(|d| d.get_temp::<bool>(ask_id)).unwrap_or(false);
+                if !asked {
+                    if ui.button(RichText::new("Forget all pairings").color(bad())).clicked() {
+                        ui.ctx().data_mut(|d| d.insert_temp(ask_id, true));
+                    }
+                } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Forget every pairing? Each Box has to be paired again with its button.").color(orange()));
+                        if ui.button(RichText::new("Yes, forget all").color(bad())).clicked() {
+                            self.settings.tokens.clear();
+                            self.settings.saved.clear();
+                            changed = true;
+                            self.note(LogLevel::Info, "All box pairings forgotten.");
+                            ui.ctx().data_mut(|d| d.insert_temp(ask_id, false));
+                        }
+                        if ui.button("Cancel").clicked() {
+                            ui.ctx().data_mut(|d| d.insert_temp(ask_id, false));
+                        }
+                    });
                 }
             }
         });
