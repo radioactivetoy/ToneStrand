@@ -30,7 +30,7 @@ pub enum SlotOp {
 }
 
 /// Copy, move or swap two preset slots of a setlist. Every slot that is about to change is kept
-/// in `backup` first, the first write is read back and compared before anything else is
+/// in `backup` first, every written slot is read back and compared before anything else is
 /// touched, and a failure stops there (the backups say where the old presets are).
 pub fn slot_op(s: &mut Session, send: &dyn Fn(Event), sl: i64, from: i64, to: i64, op: SlotOp, backup: &Path) -> Result<(), String> {
     if from == to {
@@ -61,29 +61,46 @@ pub fn slot_op(s: &mut Session, send: &dyn Fn(Event), sl: i64, from: i64, to: i6
             backup.display()
         ));
     }
+    let kept = backup.display();
     match (op, b) {
         (SlotOp::Copy, _) => {}
         (SlotOp::Move, _) | (SlotOp::Swap, None) => {
             send(Event::Busy(format!("Emptying {}...", label(from))));
-            s.clear_slot(sl, from).map_err(|e| format!("{} was copied but {} could not be emptied ({e})", label(to), label(from)))?;
+            s.clear_slot(sl, from).map_err(|e| {
+                format!(
+                    "{to_l} now holds \"{n}\" (written and read back) and {from_l} still holds the original \"{n}\", because it could not be emptied ({e}). Nothing is lost. The preset {to_l} held before is kept in {kept}",
+                    to_l = label(to),
+                    from_l = label(from),
+                    n = name_of(from),
+                )
+            })?;
+            let left = s.fetch_slot(sl, from).map_err(|e| {
+                format!("{} was emptied but could not be read back to check ({e}): check it on the pedal. {} holds \"{}\". Backups are in {kept}", label(from), label(to), name_of(from))
+            })?;
+            if left.is_some() {
+                return Err(format!(
+                    "{from_l} still holds a preset after it was emptied. {to_l} holds \"{n}\", so the preset is in both. The preset {to_l} held before is kept in {kept}",
+                    to_l = label(to),
+                    from_l = label(from),
+                    n = name_of(from),
+                ));
+            }
         }
         (SlotOp::Swap, Some(b)) => {
             send(Event::Busy(format!("Writing {}...", label(from))));
-            let sent = s.write_slot(sl, from, &name_of(to), b).map_err(|e| {
+            let second = |why: String| {
                 format!(
-                    "{} now holds the other preset but {} could not be written ({e}); the old presets are kept in {}",
-                    label(to),
-                    label(from),
-                    backup.display()
+                    "{to_l} now holds \"{a}\" (written and read back), but {from_l} {why}. So \"{a}\" may be in both slots and \"{b}\" may be only in the backup. Both old presets are kept in {kept}; restore \"{b}\" from there",
+                    to_l = label(to),
+                    from_l = label(from),
+                    a = name_of(from),
+                    b = name_of(to),
                 )
-            })?;
+            };
+            let sent = s.write_slot(sl, from, &name_of(to), b).map_err(|e| second(format!("could not be written ({e})")))?;
             note_name(send, &name_of(to), PRESET_NAME_MAX);
-            if !reads_back_same(s, sl, from, &sent)? {
-                return Err(format!(
-                    "{} reads back different from what was written; the old presets are kept in {}",
-                    label(from),
-                    backup.display()
-                ));
+            if !reads_back_same(s, sl, from, &sent).map_err(&second)? {
+                return Err(second("reads back different from what was written".into()));
             }
         }
     }

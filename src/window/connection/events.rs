@@ -24,6 +24,7 @@ impl App {
                 self.long_op = false;
                 self.busy = None;
                 self.show_loaded = None;
+                self.llm_slotops_failed(&m);
                 self.note(LogLevel::Bad, m);
             }
             Event::Done(m) => {

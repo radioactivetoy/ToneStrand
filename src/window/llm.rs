@@ -1717,6 +1717,20 @@ mod tests {
         assert!(rx.try_recv().unwrap().is_error && cmds.try_recv().is_err());
     }
 
+    #[test]
+    fn a_failure_the_pedal_reports_is_passed_to_the_assistant_at_once() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        let (_, rx) = change(&mut a, SlotChange::Swap, "01B", Some("01C"), None);
+        a.llm_slotops_decide(true);
+        cmds.try_recv().unwrap();
+        a.on_event(Event::Error("01C now holds \"Old lead\" but 01B could not be written".into()));
+        a.llm_slotops_poll(Instant::now());
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("01C now holds") && r.text.contains("Pedal backups"), "{r:?}");
+        assert!(a.llm.slotops.wait.is_none());
+    }
+
     fn app_with_preset() -> App {
         let mut a = app();
         let cat = Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();

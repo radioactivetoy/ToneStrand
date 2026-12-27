@@ -456,6 +456,11 @@ fn tagged_document(tag: &str) -> Vec<u8> {
 /// A pedal that really stores presets in eight slots (slot index -> name and document).
 /// Writes to `corrupt` come back changed, as a failing flash would.
 fn pedal_with(slots: &[(i64, &str, Vec<u8>)], corrupt: Option<i64>) -> (Session, Slots) {
+    pedal_with_faults(slots, corrupt, false)
+}
+
+/// As `pedal_with`; with `ignore_clear` emptying a slot does nothing.
+fn pedal_with_faults(slots: &[(i64, &str, Vec<u8>)], corrupt: Option<i64>, ignore_clear: bool) -> (Session, Slots) {
     let store: Slots = Arc::new(Mutex::new(slots.iter().map(|(i, n, d)| (*i, (n.to_string(), d.clone()))).collect::<HashMap<_, _>>()));
     let st = store.clone();
     let (s, _) = open(move |opcode, args| {
@@ -482,7 +487,9 @@ fn pedal_with(slots: &[(i64, &str, Vec<u8>)], corrupt: Option<i64>) -> (Session,
                 Reply::Ok(Value::Nil)
             }
             op::CLEAR_SLOT => {
-                st.lock().unwrap().remove(&index);
+                if !ignore_clear {
+                    st.lock().unwrap().remove(&index);
+                }
                 Reply::Ok(Value::Nil)
             }
             _ => friendly(opcode, args),
@@ -1230,5 +1237,35 @@ fn a_save_stops_when_the_table_cannot_be_put_in_order() {
     let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
     assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was saved"))), "{}", events.len());
     assert!(!ops_of(&shared).contains(&op::SAVE_PRESET));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_swap_that_fails_on_the_second_write_says_what_each_slot_holds() {
+    let (a, b) = (tagged_document("A"), tagged_document("B"));
+    // The first write (slot 2) is fine; the second (slot 1) comes back changed.
+    let (mut s, slots) = pedal_with(&[(1, "Alpha", a.clone()), (2, "Beta", b.clone())], Some(1));
+    let dir = scratch_dir("swap-second");
+    let e = slot_op(&mut s, &quiet, 0, 1, 2, SlotOp::Swap, &dir).unwrap_err();
+    assert!(e.contains("\"Alpha\" (written and read back)") && e.contains("reads back different") && e.contains("restore \"Beta\""), "{e}");
+    assert_eq!(slots.lock().unwrap()[&2], ("Alpha".to_owned(), a.clone()), "the first slot holds the copy");
+    let mut got = kept(&dir);
+    got.sort();
+    let mut want = vec![a, b];
+    want.sort();
+    assert_eq!(got, want, "both old presets are in the backup folder");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_move_whose_source_is_not_really_emptied_is_reported_and_loses_nothing() {
+    let a = tagged_document("A");
+    let (mut s, slots) = pedal_with_faults(&[(1, "Alpha", a.clone())], None, true);
+    let dir = scratch_dir("move-clear");
+    let e = slot_op(&mut s, &quiet, 0, 1, 3, SlotOp::Move, &dir).unwrap_err();
+    assert!(e.contains("still holds a preset after it was emptied") && e.contains("in both"), "{e}");
+    let st = slots.lock().unwrap();
+    assert_eq!(st[&1].1, a);
+    assert_eq!(st[&3].1, a);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,7 +1,7 @@
 //! The assistant renaming, copying, moving or swapping preset slots (`change_slots`). Off until the player allows it in
 //! Settings > Assistant. Every call shows a card naming each slot involved, what it holds now and what it will hold, and
 //! waits for the click (there is no level that skips it). It uses the app's own commands (`Cmd::Rename`, `Cmd::SlotOp`):
-//! each slot that is overwritten or emptied is backed up first, and `slot_op` reads the first write back before it touches
+//! each slot that is overwritten or emptied is backed up first, and `slot_op` reads each written slot back, and says which slot holds what if a step fails. It reads the first write back before it touches
 //! anything else. Afterwards the pedal's list is compared with what was asked, and the answer says what it shows.
 
 use std::sync::mpsc::Sender;
@@ -36,6 +36,8 @@ pub(super) struct SlotOpsAsk {
 }
 
 pub(super) struct SlotOpsWait {
+    /// The pedal's own error message, when the operation failed.
+    failed: Option<String>,
     expect: Vec<(usize, String)>,
     before: Vec<String>,
     what: String,
@@ -209,7 +211,7 @@ impl App {
         self.llm_event(&format!("{} (slots backed up first)", a.what));
         self.send(a.cmd);
         self.llm.slotops.wait =
-            Some(SlotOpsWait { expect: a.expect, before: a.before, what: a.what, reply: a.reply, since: Instant::now() });
+            Some(SlotOpsWait { failed: None, expect: a.expect, before: a.before, what: a.what, reply: a.reply, since: Instant::now() });
     }
 
     pub(super) fn llm_slotops_poll(&mut self, now: Instant) {
@@ -219,6 +221,15 @@ impl App {
             }
         }
         let Some(w) = &self.llm.slotops.wait else { return };
+        if let Some(why) = &w.failed {
+            let msg = format!(
+                "the pedal reported: {why} Read it to the player as it is. It says which slot holds what; the old presets are in Pedal backups. Check the pedal's list with select_preset list=true before doing anything else."
+            );
+            if let Some(w) = self.llm.slotops.wait.take() {
+                let _ = w.reply.send(Reply::err(msg));
+            }
+            return;
+        }
         let now_names: Vec<String> = w.expect.iter().map(|(i, _)| self.presets.get(*i).cloned().unwrap_or_default()).collect();
         let wanted: Vec<&String> = w.expect.iter().map(|(_, n)| n).collect();
         let matches = now_names.iter().zip(&wanted).all(|(a, b)| a == *b);
@@ -239,7 +250,7 @@ impl App {
         let _ = w.reply.send(if done {
             Reply::ok(
                 json!({"done": w.what, "the_pedals_list_now_shows": slots,
-                    "next": "The pedal's list shows what was asked. Each slot that was overwritten or emptied was backed up first (Pedal backups in the player's library; the player can restore it from there). Tell the player what changed."})
+                    "next": "The pedal's list shows what was asked. Every slot that was written was read back and each one that was overwritten or emptied was backed up first (Pedal backups in the player's library; the player can restore it from there). Tell the player what changed."})
                 .to_string(),
             )
         } else {
@@ -249,6 +260,13 @@ impl App {
                 json!(slots)
             ))
         });
+    }
+
+    /// The pedal reported an error while a slot change was running.
+    pub(super) fn llm_slotops_failed(&mut self, why: &str) {
+        if let Some(w) = &mut self.llm.slotops.wait {
+            w.failed = Some(why.to_owned());
+        }
     }
 
     /// The assistant is switched off or the pedal went away: a waiting ask is declined.
