@@ -6,4 +6,10 @@ ignore = [
     # memory and run-time problems are not reachable by anything outside the machine. Remove when eframe moves on.
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
+    # zbus 5.19 (needs 6.9 or newer) comes only through eframe -> accesskit_unix -> atspi (Linux screen-reader support);
+    # accesskit_unix and atspi still require zbus 5, so no published combination avoids it. A peer on the person's own
+    # session bus can cut this program off from D-Bus (the screen reader link) with a header the specification says to
+    # ignore; nothing outside the machine can send it, and the pedal and the editor do not use D-Bus. Remove when
+    # accesskit_unix moves to zbus 6.9 or newer (the file dialog no longer uses zbus: rfd 0.18 reaches the portal through libdbus, loaded when the program runs).
+    "RUSTSEC-2026-0724",
 ]

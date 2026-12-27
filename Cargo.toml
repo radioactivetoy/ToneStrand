@@ -34,7 +34,7 @@ dirs = "5"
 libc = "0.2"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-rfd = "0.15"
+rfd = "0.18"
 
 # Linux and the BSDs: eframe (winit) needs a window system chosen at build time; both are loaded when the program runs,
 # so one binary works on X11 and on Wayland and needs no development packages to build.
