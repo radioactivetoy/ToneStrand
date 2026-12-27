@@ -34,6 +34,9 @@ pub(super) struct BoxUpdateState {
     connected_here: bool,
     stage: Stage,
     rx: Option<Receiver<Msg>>,
+    /// The update that was last sent, to offer it again after a start-up fault, and how many start-up faults came in a row.
+    last_offer: Option<Offer>,
+    startup_faults: u32,
 }
 
 fn software_of(http: &mut UreqBox) -> Option<BoxSoftware> {
@@ -73,7 +76,7 @@ fn install(host: String, token: String, offer: Offer, tx: &std::sync::mpsc::Send
     })?;
     say("The Box has it and is restarting...", 1.0);
     let mut http = UreqBox::new(host.clone(), token);
-    let outcome = boxupdate::watch(
+    let mut outcome = boxupdate::watch(
         &offer.version,
         || software_of(&mut http),
         |t| say(t, 1.0),
@@ -81,6 +84,11 @@ fn install(host: String, token: String, offer: Offer, tx: &std::sync::mpsc::Send
         boxupdate::STAY_UP,
         boxupdate::PATIENCE,
     );
+    if let Outcome::WentBack(v) = outcome {
+        // The Box says whether the chip simply restarted by itself at the first start (then trying again is fine).
+        let report = http.call("GET", "/api/update").ok().and_then(|r| boxupdate::read_trial(&String::from_utf8_lossy(&r.body)));
+        outcome = boxupdate::classify_back(v, report);
+    }
     Ok(outcome)
 }
 
@@ -94,7 +102,16 @@ impl App {
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Checked(check(h, t)));
         });
-        self.box_update = Some(BoxUpdateState { name, host, token, connected_here, stage: Stage::Checking, rx: Some(rx) });
+        self.box_update = Some(BoxUpdateState {
+            name,
+            host,
+            token,
+            connected_here,
+            stage: Stage::Checking,
+            rx: Some(rx),
+            last_offer: None,
+            startup_faults: 0,
+        });
     }
 
     pub(super) fn box_update_window(&mut self, ctx: &egui::Context) {
@@ -110,6 +127,7 @@ impl App {
                     Ok(Msg::Checked(Err(e))) => s.stage = Stage::Failed(e),
                     Ok(Msg::Working(text, fraction)) => s.stage = Stage::Working { text, fraction },
                     Ok(Msg::Finished(r)) => {
+                        s.startup_faults = if matches!(r, Ok(Outcome::WentBackAtStart(_))) { s.startup_faults + 1 } else { 0 };
                         s.stage = Stage::Done(r);
                         s.rx = None;
                         break;
@@ -208,8 +226,20 @@ impl App {
                     }
                     Stage::Done(Ok(Outcome::WentBack(v))) => {
                         ui.label(
-                            RichText::new(format!("The new version did not stay up, so the Box went back to {v}. Nothing is lost; you can try again. (This also happens when the Wi-Fi router is switched off right after the update: the Box then cannot tell the new version works. Try again with the router on.)")).color(orange()),
+                            RichText::new(format!("The new version did not stay up, so the Box went back to {v}. Nothing is lost, and trying again is fine: a rare start-up fault can also send a good version back. (This also happens when the Wi-Fi router is switched off right after the update: the Box then cannot tell the new version works. Try again with the router on.)")).color(orange()),
                         );
+                    }
+                    Stage::Done(Ok(Outcome::WentBackAtStart(v))) => {
+                        ui.label(
+                            RichText::new(format!("The Box restarted by itself while it was starting the new version, and went back to {v}. This is a rare fault when the Box's chip starts, not a problem with the update. Nothing is lost.")).color(orange()),
+                        );
+                        if s.startup_faults >= boxupdate::MAX_STARTUP_RETRIES {
+                            ui.label(RichText::new("It has happened twice in a row, so ToneStrand stops here. Switch the Box off and on, wait a minute, and try again later. If it keeps happening, tell the maintainer.").color(muted()));
+                        } else if let Some(o) = &s.last_offer {
+                            if ui.button("Send the update again").clicked() {
+                                start = Some(o.clone());
+                            }
+                        }
                     }
                     Stage::Done(Ok(Outcome::Silent)) => {
                         ui.label(
@@ -223,6 +253,7 @@ impl App {
                 }
             });
         if let Some(offer) = start {
+            s.last_offer = Some(offer.clone());
             let (tx, rx) = channel();
             let (host, token, ctx2) = (s.host.clone(), s.token.clone(), ctx.clone());
             std::thread::spawn(move || {
