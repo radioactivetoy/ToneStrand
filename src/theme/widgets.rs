@@ -220,3 +220,44 @@ pub fn radio_value<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, alternative
     let on = *current == alternative;
     with_toggle_look(ui, on, false, |ui| ui.radio_value(current, alternative, text))
 }
+
+/// A small button with a chevron, pointing left (`left`) or right: hides or brings back a side panel.
+pub fn chevron_button(ui: &mut egui::Ui, left: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), egui::Sense::click());
+    paint_chevron(ui, rect, left, resp.hovered());
+    resp.on_hover_text(tip)
+}
+
+fn paint_chevron(ui: &egui::Ui, rect: egui::Rect, left: bool, hot: bool) {
+    let p = ui.painter();
+    if hot {
+        p.rect_filled(rect, 5.0, accent().linear_multiply(0.2));
+    }
+    let c = rect.center();
+    let d = if left { -1.0 } else { 1.0 };
+    let col = if hot { accent() } else { muted() };
+    let st = Stroke::new(1.8_f32, col);
+    p.line_segment([c + egui::vec2(-3.0 * d, -5.0), c + egui::vec2(3.0 * d, 0.0)], st);
+    p.line_segment([c + egui::vec2(3.0 * d, 0.0), c + egui::vec2(-3.0 * d, 5.0)], st);
+}
+
+/// The slim strip at the left edge of the window that brings a hidden preset list back (the whole strip is the
+/// button, so it is easy to hit; a finger gets a wider one).
+pub fn list_tab(ui: &mut egui::Ui, touch: bool) -> egui::Response {
+    let w = if touch { 36.0 } else { 24.0 };
+    egui::Panel::left("list-rail")
+        .resizable(false)
+        .exact_size(w)
+        .frame(egui::Frame::new().fill(panel()).stroke(Stroke::new(1.0_f32, line())))
+        .show(ui, |ui| {
+            let rect = ui.available_rect_before_wrap();
+            let resp = ui.interact(rect, ui.scope_id().with("rail"), egui::Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(rect, 0.0, accent().linear_multiply(0.12));
+            }
+            let chev = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 24.0), egui::vec2(24.0, 22.0));
+            paint_chevron(ui, chev, false, resp.hovered());
+            resp.on_hover_text("Show the preset list")
+        })
+        .inner
+}

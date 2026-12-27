@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// The preset list's usual width and its narrowest before dragging closes it.
+const LIST_W: f32 = 330.0;
+const LIST_MIN_W: f32 = 280.0;
+
 impl App {
     /// Have something picked so Connect is one click away: a pedal on USB first, else the
     /// first paired ToneStrand Box, else the first box found. A pick the person made stays.
@@ -638,18 +642,52 @@ impl App {
             self.left_rect = egui::Rect::NOTHING;
             return;
         }
+        // Dragging the edge in past the minimum closes the list; dragging the edge (or the tab) brings it back.
+        // A finger needs a wider edge to catch.
+        let touch = ui.ctx().input(|i| i.has_touch_screen()) || cfg!(target_os = "android");
+        let old_grab = ui.style().interaction.resize_grab_radius_side;
+        if touch {
+            ui.style_mut().interaction.resize_grab_radius_side = 22.0;
+        }
+        let mut open = self.settings.list_open;
+        let mut hide = false;
+        let width = if self.settings.list_width >= LIST_MIN_W { self.settings.list_width } else { LIST_W };
         let shown = egui::Panel::left("left")
             .resizable(true)
-            .default_size(330.0)
-            .min_size(280.0)
+            .default_size(width)
+            .min_size(LIST_MIN_W)
             .frame(egui::Frame::new().fill(panel()).inner_margin(egui::Margin::symmetric(10, 10)).stroke(Stroke::new(1.0_f32, line())))
-            .show(ui, |ui| {
+            .show_collapsible(ui, &mut open, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if theme::chevron_button(ui, true, "Hide the preset list").clicked() {
+                            hide = true;
+                        }
+                    });
+                });
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     // Connecting lives in the top bar; this side is for presets.
-                    ui.add_space(8.0);
                     self.pedal_card(ui);
                 });
             });
-        self.left_rect = shown.response.rect;
+        ui.style_mut().interaction.resize_grab_radius_side = old_grab;
+        if hide {
+            open = false;
+        }
+        // The tab that brings a closed list back.
+        if shown.is_none() && theme::list_tab(ui, touch).clicked() {
+            open = true;
+        }
+        if open != self.settings.list_open {
+            self.settings.list_open = open;
+            self.settings.save();
+        }
+        self.left_rect = shown.as_ref().map_or(egui::Rect::NOTHING, |s| s.response.rect);
+        // Keep the width the person left it at, once the drag is over.
+        let seen_w = shown.as_ref().map_or(0.0, |s| s.response.rect.width());
+        if open && seen_w >= LIST_MIN_W && !ui.input(|i| i.pointer.any_down()) && (seen_w - self.settings.list_width).abs() > 1.0 {
+            self.settings.list_width = seen_w;
+            self.settings.save();
+        }
     }
 }

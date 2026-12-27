@@ -33,6 +33,10 @@ impl App {
         if let Some(h) = std::env::var("TONESTRAND_CHAIN_H").ok().and_then(|v| v.parse::<f32>().ok()) {
             app.settings.chain_height = h;
         }
+        // TONESTRAND_LIST=closed starts with the preset list dragged shut (for pictures).
+        if std::env::var("TONESTRAND_LIST").is_ok_and(|v| v == "closed") {
+            app.settings.list_open = false;
+        }
         app.pin_override = std::env::var("TONESTRAND_PIN").is_ok_and(|v| v == "1");
         if let Some(v) = std::env::var("TONESTRAND_T3K").ok().filter(|v| v == "demo" || v == "demo-detail") {
             app.t3k = t3k::T3k::demo(v == "demo-detail");

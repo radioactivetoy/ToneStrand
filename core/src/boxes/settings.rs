@@ -82,6 +82,10 @@ pub struct Settings {
     pub chain_height: f32,
     /// The effects list is pinned beside the editor, to try one effect after another.
     pub pin_effects: bool,
+    /// The preset list on the left of the editor is open (it can be dragged shut and brought back).
+    pub list_open: bool,
+    /// Width in points of the preset list where the person left it (0: the usual width).
+    pub list_width: f32,
     /// Write the messages the pedal sends on its own (a footswitch pressed, a knob turned on it) to the
     /// activity list, to find out what a pedal says.
     pub record_pedal_messages: bool,
@@ -136,6 +140,8 @@ impl Default for Settings {
             auto_reconnect: true,
             units_seen: Vec::new(),
             pin_effects: false,
+            list_open: true,
+            list_width: 0.0,
             record_pedal_messages: false,
             editor_layout: 0,
             chain_height: 0.0,
@@ -323,6 +329,20 @@ mod tests {
         let s = Settings { editor_layout: 2, ..Settings::default() };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.editor_layout, 2);
+    }
+
+    #[test]
+    fn preset_list_starts_open_and_remembers_its_state() {
+        let s = Settings::default();
+        assert!(s.list_open);
+        assert_eq!(s.list_width, 0.0);
+        let s = Settings { list_open: false, list_width: 400.0, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!back.list_open);
+        assert_eq!(back.list_width, 400.0);
+        // A file from an older version has neither: the list is open at its usual width.
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.list_open);
     }
 
     #[test]
