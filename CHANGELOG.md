@@ -9,7 +9,11 @@ The assistant gets an access level per ability and more it can do. The Box can b
 These are covered by tests (against a fake pedal) but were not seen on a real pedal:
 
 - The assistant's `.hlx` conversions with real HX Edit files, a snapshot's own settings on the loaded preset, and trying a draft on the pedal.
-- The Box features (Wi-Fi update, level meter, faster listening, Bluetooth MIDI switch) need a Box firmware that supports them.
+- The Box features (the Wi-Fi update window, level meter, faster listening, Bluetooth MIDI switch) need ToneStrand Box firmware 1.5.0 or newer; the Wi-Fi update window works only with it.
+
+### Known issue
+
+- Linux only: the file dialog and the accessibility support use `zbus` 4.4.0 and 5.19.0, which a security notice from 2026-12-26 (RUSTSEC-2026-0724) covers; the fix is in `zbus` 6.9 and newer and comes with a later library upgrade. The Windows and Android builds do not contain it, and 1.2.1 has the same versions.
 
 ### Changed
 
