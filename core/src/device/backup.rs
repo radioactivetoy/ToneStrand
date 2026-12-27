@@ -91,15 +91,46 @@ fn still_recent(made: Option<u64>, now: u64, policy: Retention) -> bool {
     !matches!(policy, Retention::Days(_)) || made.is_some_and(|t| now.saturating_sub(t) < 86_400)
 }
 
+/// Whether bytes that don't parse still start the way a preset document does (the pedal's own header), so they are a preset
+/// that was cut short or spoiled, and not some other answer: only then may the slot be written over.
+pub(super) fn is_damaged_preset(bytes: &[u8]) -> bool {
+    let head = crate::msgpack::Value::str("l6-helix\0").encode();
+    bytes.starts_with(&head) && crate::devpreset::DevicePreset::parse(bytes).is_err()
+}
+
+/// What a slot holds that is not a preset document (usually one cut short by a write that broke off): its bytes go in a
+/// file of their own, with an extension no other part of the app reads or removes, and the person is told that this slot
+/// has no ordinary backup. Without the file, nothing is written.
+fn keep_damaged(dir: &Path, slot: usize, sl: u32, name: &str, old: &[u8], why: &str) -> Result<Option<String>, String> {
+    let in_setlist = if sl > 0 { format!(" sl{sl}") } else { String::new() };
+    let file = crate::files::unique_path(
+        dir,
+        &format!("{} {} - damaged slot before overwrite {}{in_setlist}.damaged", crate::proto::slot_label(slot), sanitize(name), stamp()),
+    );
+    crate::files::write_atomic(&file, old).map_err(|e| format!("can't keep a copy of the damaged slot ({e}); nothing was written"))?;
+    Ok(Some(format!(
+        "{} can't be read as a preset ({why}), so it has no ordinary backup. Its raw bytes were kept in {} before it was written over.",
+        crate::proto::slot_label(slot),
+        file.display()
+    )))
+}
+
 /// Keep a copy of what a slot holds before writing over it. Returns a note for the person. When the slot's newest
 /// copy already holds the same preset, no second one is made. Older copies are then cleared out as the person's
 /// setting says (see `retention`).
 pub(super) fn backup_slot(s: &mut Session, backup: &Path, setlist: i64, index: i64) -> Result<Option<String>, String> {
     let dir = ready_backup_dir(backup)?;
-    let Some(old) = s.fetch_slot(setlist, index).map_err(|e| e.to_string())? else { return Ok(None) };
+    // The stored bytes are read without checking them as a preset: a slot a write broke off in the middle holds a truncated
+    // document, and the person must still be able to write over it. A failed link or a reply that is not binary still stops.
+    let Some(old) = s.fetch_slot_raw(setlist, index).map_err(|e| e.to_string())? else { return Ok(None) };
     let name = s.presets(setlist).ok().and_then(|p| p.get(index.max(0) as usize).cloned()).unwrap_or_default();
     let slot = index.max(0) as usize;
     let sl = u32::try_from(setlist.max(0)).unwrap_or(0);
+    match crate::devpreset::DevicePreset::parse(&old) {
+        Ok(_) => {}
+        Err(why) if is_damaged_preset(&old) => return keep_damaged(&dir, slot, sl, &name, &old, &why),
+        Err(why) => return Err(format!("the pedal's answer for {} was not a preset document: {why}", crate::proto::slot_label(slot))),
+    }
     if let Some(file) = same_as_newest(&dir, Kind::Preset, slot, sl, &name, &old).filter(|f| reusable(f, Kind::Preset)) {
         return Ok(Some(format!("The old \"{name}\" is already kept in {}", file.display())));
     }

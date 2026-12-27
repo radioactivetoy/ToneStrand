@@ -1332,3 +1332,128 @@ fn a_move_whose_source_is_not_really_emptied_is_reported_and_loses_nothing() {
     assert_eq!(st[&3].1, a);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What a write that broke off leaves in a slot: the start of a preset document, cut short.
+fn cut_short_document() -> Vec<u8> {
+    let whole = tagged_document("CUT");
+    let cut = whole[..whole.len() / 2].to_vec();
+    assert!(crate::devpreset::DevicePreset::parse(&cut).is_err(), "the test document must not parse");
+    cut
+}
+
+fn damaged_files(dir: &std::path::Path) -> Vec<Vec<u8>> {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "damaged"))
+                .filter_map(|e| std::fs::read(e.path()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A slot a write cut short can still be cleared, saved over and restored into: its raw bytes are kept, and the person is told.
+#[test]
+fn a_damaged_slot_can_be_written_over_after_its_bytes_are_kept() {
+    use crate::device::Cmd;
+    use crate::devpreset::{key as dkey, DevicePreset};
+    let cut = cut_short_document();
+    let note = |events: &[Event]| events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("no ordinary backup")));
+
+    // Clear
+    let dir = scratch_dir("damaged-clear");
+    let (mut s, shared) = holding_slot(cut.clone());
+    let events = run_one(&mut s, Cmd::Clear { setlist: 0, index: 2, backup: dir.clone() });
+    assert!(note(&events), "the person is told");
+    assert!(ops_of(&shared).contains(&op::CLEAR_SLOT), "cleared");
+    assert_eq!(damaged_files(&dir), vec![cut.clone()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Save on pedal
+    let dir = scratch_dir("damaged-save");
+    let (mut s, shared) = holding_slot(cut.clone());
+    let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+    assert!(note(&events));
+    assert!(ops_of(&shared).contains(&op::SAVE_PRESET));
+    assert_eq!(damaged_files(&dir), vec![cut.clone()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Restore / the assistant's save to a slot (both are a slot write)
+    let empty = || Value::map(vec![(dkey::KIND, Value::int(8)), (dkey::BODY, Value::Nil)]);
+    let loaded = DevicePreset::path_for_tests(vec![empty(), empty()]).encode_checked().unwrap();
+    let doc = loaded.clone();
+    let dir = scratch_dir("damaged-write");
+    let stored = cut.clone();
+    let (mut s, shared) = open(move |opcode, args| match opcode {
+        op::READ_PRESET => Reply::Ok(Value::Bin(loaded.clone(), 0xc4)),
+        op::FETCH_PRESET => Reply::Ok(Value::Bin(stored.clone(), 0xc4)),
+        _ => friendly(opcode, args),
+    });
+    let events = run_one(&mut s, Cmd::WriteSlot { setlist: 0, index: 2, name: "A".into(), doc, backup: dir.clone() });
+    assert!(note(&events));
+    assert_eq!(writes_made(&shared), 2, "BEGIN and the write went out");
+    assert_eq!(damaged_files(&dir), vec![cut.clone()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Only a preset cut short may be written over. A dead link, or an answer that is not a preset at all, still stops the write.
+#[test]
+fn a_failed_read_still_stops_the_write_but_a_damaged_slot_does_not() {
+    use crate::device::Cmd;
+    // The pedal does not answer the read: the link is bad, not the slot.
+    let dir = scratch_dir("silent-fetch");
+    let (mut s, shared) = open(|opcode, args| if opcode == op::FETCH_PRESET { Reply::Silent } else { friendly(opcode, args) });
+    let events = run_one(&mut s, Cmd::Clear { setlist: 0, index: 2, backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(_))));
+    assert!(!ops_of(&shared).contains(&op::CLEAR_SLOT), "not cleared");
+    assert!(damaged_files(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // An answer that is not a preset (no header): not a damaged preset, so the slot is left alone.
+    for reply in [Value::int(1), Value::Bin(b"junk junk junk".to_vec(), 0xc4)] {
+        let dir = scratch_dir("odd-answer");
+        let (mut s, shared) =
+            open(move |opcode, args| if opcode == op::FETCH_PRESET { Reply::Ok(reply.clone()) } else { friendly(opcode, args) });
+        let events = run_one(&mut s, Cmd::Clear { setlist: 0, index: 2, backup: dir.clone() });
+        assert!(events.iter().any(|e| matches!(e, Event::Error(_))));
+        assert!(!ops_of(&shared).contains(&op::CLEAR_SLOT));
+        assert!(damaged_files(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Copy and move may land on a damaged slot (its bytes are kept); a swap with it is refused before anything is written.
+#[test]
+fn a_damaged_slot_can_be_copied_onto_but_not_swapped() {
+    use crate::device::{Cmd, SlotOp};
+    let cut = cut_short_document();
+    let good = tagged_document("GOOD");
+    let run = |op_kind: SlotOp| {
+        let dir = scratch_dir("damaged-slotop");
+        let (cut, good) = (cut.clone(), good.clone());
+        let (mut s, shared) = open(move |opcode, args| match opcode {
+            op::FETCH_PRESET => {
+                let i = args.get(key::PRESET_INDEX).and_then(Value::as_i64).unwrap_or(-1);
+                Reply::Ok(Value::Bin(if i == 3 { cut.clone() } else { good.clone() }, 0xc4))
+            }
+            op::LIST_PRESETS => {
+                let name = |n: &str| Value::Map(vec![(Value::int(0), Value::map(vec![(key::NAME, Value::str(n))]))], AUTO);
+                Reply::Ok(Value::Array(vec![name("\0"), name("\0"), name("Good\0"), name("Cut\0")], AUTO))
+            }
+            _ => friendly(opcode, args),
+        });
+        let events = run_one(&mut s, Cmd::SlotOp { setlist: 0, from: 2, to: 3, op: op_kind, backup: dir.clone() });
+        let wrote = writes_made(&shared) > 0;
+        let kept_cut = damaged_files(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        (events, wrote, kept_cut)
+    };
+    let (events, wrote, kept_cut) = run(SlotOp::Copy);
+    assert!(wrote, "{:?}", events.iter().filter_map(|e| if let Event::Error(m) = e { Some(m.clone()) } else { None }).collect::<Vec<_>>());
+    assert_eq!(kept_cut, vec![cut.clone()]);
+    let (_, wrote, _) = run(SlotOp::Move);
+    assert!(wrote);
+    let (events, wrote, kept_cut) = run(SlotOp::Swap);
+    assert!(!wrote && kept_cut.is_empty());
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("damaged"))));
+}
