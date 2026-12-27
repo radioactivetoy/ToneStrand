@@ -521,31 +521,6 @@ impl App {
         }
     }
 
-    /// The saved pedal presets the assistant may read: (name, file). Backups first (newest first), then the library.
-    fn llm_saved_files(&self) -> Vec<(String, PathBuf)> {
-        let mut out: Vec<(String, PathBuf)> = Vec::new();
-        let mut add = |name: String, path: PathBuf| {
-            if !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
-                out.push((name, path));
-            }
-        };
-        for d in self.backup_dirs() {
-            for b in backups::scan_backups(&d) {
-                add(b.name.clone(), b.path);
-            }
-        }
-        if let Ok(rd) = std::fs::read_dir(&self.library_dir) {
-            for p in rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset"))) {
-                let name = crate::files::read_name_sidecar(&p).or_else(|| p.file_stem().map(|s| s.to_string_lossy().into_owned()));
-                if let Some(n) = name {
-                    add(n, p);
-                }
-            }
-        }
-        out.truncate(200);
-        out
-    }
-
     /// The live preset's tab and its snapshot count and current snapshot (0-based), when the pedal is connected.
     fn llm_live_snapshots(&self) -> Result<(usize, usize, usize), String> {
         let live = self.docs.iter().position(|d| d.is_live());
@@ -793,8 +768,22 @@ impl App {
         if let Err(r) = self.llm_saved_allowed() {
             return r;
         }
-        let names: Vec<String> = self.llm_saved_files().into_iter().map(|(n, _)| n).collect();
-        Reply::ok(json!({"saved_presets": names, "next": "Read one with read_saved_preset. They are read only."}).to_string())
+        let list: Vec<serde_json::Value> = self
+            .llm_saved_all()
+            .iter()
+            .take(200)
+            .map(|s| {
+                let mut e = json!({"name": s.name, "from": s.id, "where": if s.backup { "pedal backup" } else if s.folder.is_empty() { "library" } else { "library folder" }});
+                if !s.backup && !s.folder.is_empty() {
+                    e["folder"] = json!(s.folder);
+                }
+                e
+            })
+            .collect();
+        Reply::ok(
+            json!({"saved_presets": list, "next": "Read one with read_saved_preset, or write one with save_to_slot, passing its \"from\" value. Several can share a name: \"from\" is always unique. They are read only."})
+                .to_string(),
+        )
     }
 
     fn llm_read_saved(&self, name: &str) -> Reply {
@@ -802,21 +791,22 @@ impl App {
             return r;
         }
         let Some(cat) = self.catalog.as_deref() else { return Reply::err("the effects list is not loaded yet in ToneStrand") };
-        let files = self.llm_saved_files();
-        let want = name.to_ascii_lowercase();
-        let found = files.iter().find(|(n, _)| n.to_ascii_lowercase() == want).or_else(|| {
-            let hits: Vec<_> = files.iter().filter(|(n, _)| n.to_ascii_lowercase().contains(&want)).collect();
-            (hits.len() == 1).then(|| hits[0])
-        });
-        let Some((n, path)) = found else {
-            return Reply::err("no saved preset by that name (or several match): use a name from list_saved_presets");
+        let saved = match self.llm_saved_find(name) {
+            super::llm_saved::Found::One(s, _) => s,
+            super::llm_saved::Found::Several(list) => {
+                return Reply::err(self.llm_saved_choice(name, &list, Vec::new(), "nothing was read"))
+            }
+            super::llm_saved::Found::Nothing => {
+                return Reply::err("no saved preset by that name: use a \"from\" value or a name from list_saved_presets")
+            }
         };
-        let preset = match crate::files::read_capped(path, 4 << 20).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b)) {
+        let preset = match crate::files::read_capped(&saved.path, 4 << 20).map_err(|e| e.to_string()).and_then(|b| DevicePreset::parse(&b))
+        {
             Ok(p) => p,
             Err(_) => return Reply::err("that saved preset could not be read"),
         };
         let ctx = Ctx { cat, unit: preset.unit_for(self.unit, false), live: false, measured: None };
-        Reply::ok(engine::preset_json(&preset, &ctx, n, false).to_string())
+        Reply::ok(engine::preset_json(&preset, &ctx, &saved.name, false).to_string())
     }
 
     fn llm_read_preset(&mut self) -> Reply {
@@ -2440,15 +2430,227 @@ mod tests {
         // A backup with the same name too: two matches are listed, none is chosen.
         let backups = a.backup_dir();
         std::fs::create_dir_all(&backups).unwrap();
-        std::fs::write(backups.join("42B Pneuma - before overwrite 20261226-2200.hxpreset"), &bytes).unwrap();
+        let DocKind::Device { preset: other, .. } = &a.docs[0].kind else { panic!() };
+        let mut other = other.clone();
+        other.set_value(0, 0, 0, tonestrand_core::msgpack::Value::F32(0.9));
+        std::fs::write(backups.join("42B Pneuma - before overwrite 20261226-2200.hxpreset"), other.encode_checked().unwrap()).unwrap();
         std::fs::write(backups.join("42B Pneuma - before overwrite 20261226-2200.hxpreset.name"), b"Pneuma").ok();
         let (now, _rx) = save_from(&mut a, "Pneuma");
         let r = now.unwrap();
-        assert!(r.is_error && r.text.contains("fits 2") && r.text.contains("before overwrite"), "{r:?}");
+        assert!(
+            r.is_error
+                && r.text.contains("fits 2 different presets")
+                && r.text.contains("before overwrite")
+                && r.text.contains("Do not pick one yourself"),
+            "{r:?}"
+        );
         assert!(cmds.try_recv().is_err());
         // Its exact file name picks one.
         let (now, _rx) = save_from(&mut a, "42B Pneuma - before overwrite 20261226-2200");
         assert!(now.is_none() && a.llm.slot.ask.as_ref().is_some_and(|k| k.source_text().contains("pedal backup")));
+    }
+
+    #[test]
+    fn a_name_that_is_also_the_loaded_presets_name_writes_the_saved_copy_not_the_edited_loaded_one() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let dir = std::env::temp_dir().join(format!("tonestrand-llm-same-name-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        a.library_dir = dir.clone();
+        a.settings.llm.slot_write = Access::Allowed;
+        // The saved copy, then the loaded preset with the same name and an edit the saved copy does not have.
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { panic!() };
+        let saved = preset.encode_checked().unwrap();
+        std::fs::write(dir.join("Pneuma.hxpreset"), &saved).unwrap();
+        a.docs[0].name = "Pneuma".into();
+        a.docs[0].title = "Pneuma".into();
+        let DocKind::Device { preset, .. } = &mut a.docs[0].kind else { panic!() };
+        preset.set_value(0, 0, 0, tonestrand_core::msgpack::Value::F32(0.9));
+        let edited = preset.encode_checked().unwrap();
+        assert_ne!(saved, edited);
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        assert!(now.is_none(), "{now:?}");
+        match cmds.try_recv().unwrap() {
+            Cmd::WriteSlot { doc, .. } => assert_eq!(doc, saved, "the saved copy was written, not the loaded preset's edits"),
+            _ => panic!("expected a WriteSlot"),
+        }
+        // 'from' left out still means the loaded preset as it is now.
+        a.llm.slot.wait = None;
+        let (tx, _rx2) = std::sync::mpsc::channel();
+        assert!(a.llm_save_to_slot("01C", None, None, &tx).is_none());
+        match cmds.try_recv().unwrap() {
+            Cmd::WriteSlot { doc, .. } => assert_eq!(doc, edited),
+            _ => panic!("expected a WriteSlot"),
+        }
+    }
+
+    #[test]
+    fn a_name_that_fits_an_open_tab_and_a_saved_copy_is_not_picked_and_the_card_says_what_it_writes() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let dir = std::env::temp_dir().join(format!("tonestrand-llm-tab-or-file-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        a.library_dir = dir.clone();
+        a.settings.llm.slot_write = Access::Ask;
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { panic!() };
+        let bytes = preset.encode_checked().unwrap();
+        let file = dir.join("Pneuma.hxpreset");
+        std::fs::write(&file, &bytes).unwrap();
+        // The library file is also open in a tab of its own (and edited).
+        let tab = Doc {
+            id: next_doc_id(),
+            title: "Pneuma".into(),
+            name: "Pneuma".into(),
+            path: Some(file),
+            kind: DocKind::Device { preset: DevicePreset::parse(&bytes).unwrap(), origin: Origin::File },
+            dirty: false,
+            selected: None,
+            example: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+            snap: None,
+        };
+        a.docs.push(tab);
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        let r = now.unwrap();
+        assert!(
+            r.is_error
+                && r.text.contains("different presets (open tabs and saved ones)")
+                && r.text.contains("Pneuma (tab 2)")
+                && r.text.contains("Library/Pneuma"),
+            "{r:?}"
+        );
+        assert!(cmds.try_recv().is_err(), "nothing was written");
+        // With no saved copy of that name, the tab is the answer and the card says it is a tab with its changes.
+        std::fs::remove_file(dir.join("Pneuma.hxpreset")).unwrap();
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        assert!(now.is_none());
+        let src = a.llm.slot.ask.as_ref().unwrap().source_text().to_owned();
+        assert!(src.contains("open tab of a file") && src.contains("unsaved changes"), "{src}");
+        // The loaded preset says what it is too.
+        a.llm.slot.ask = None;
+        let (tx, _rx2) = std::sync::mpsc::channel();
+        assert!(a.llm_save_to_slot("01C", None, None, &tx).is_none());
+        assert!(
+            a.llm.slot.ask.as_ref().unwrap().source_text().contains("not yet saved on the pedal")
+                || a.llm.slot.ask.as_ref().unwrap().source_text().contains("the preset loaded on the pedal")
+        );
+    }
+
+    fn two_presets_that_differ() -> (Vec<u8>, Vec<u8>) {
+        let a = app_with_preset();
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { panic!() };
+        let one = preset.encode_checked().unwrap();
+        let mut p = preset.clone();
+        p.set_value(0, 0, 0, tonestrand_core::msgpack::Value::F32(0.9));
+        (one, p.encode_checked().unwrap())
+    }
+
+    fn lib_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tonestrand-llm-{tag}-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn two_saved_presets_with_one_name_in_different_folders_or_one_folder_are_listed_with_ids_and_the_id_picks() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let dir = lib_dir("same-name");
+        a.library_dir = dir.clone();
+        a.settings.llm.slot_write = Access::Ask;
+        a.settings.llm.read_saved = true;
+        let (one, two) = two_presets_that_differ();
+        std::fs::create_dir_all(dir.join("Old")).unwrap();
+        std::fs::create_dir_all(dir.join("New")).unwrap();
+        std::fs::write(dir.join("Old/42B Pneuma.hxpreset"), &one).unwrap();
+        std::fs::write(dir.join("New/42B Pneuma.hxpreset"), &two).unwrap();
+        // The same name from two files in the same folder (the name kept next to each file is the same).
+        std::fs::write(dir.join("x1.hxpreset"), &one).unwrap();
+        std::fs::write(dir.join("x2.hxpreset"), &two).unwrap();
+        std::fs::write(dir.join("x1.hxpreset.name"), b"Twin").unwrap();
+        std::fs::write(dir.join("x2.hxpreset.name"), b"Twin").unwrap();
+        // The list gives every one its own "from".
+        let list = ask(&mut a, Call::ListSavedPresets).text;
+        for id in ["Library/Old/42B Pneuma", "Library/New/42B Pneuma", "Library/x1", "Library/x2"] {
+            assert!(list.contains(id), "{id} in {list}");
+        }
+        // A name that fits two different presets is not picked: both come back, nothing is sent.
+        for name in ["42B Pneuma", "Twin"] {
+            let (now, _rx) = save_from(&mut a, name);
+            let r = now.unwrap();
+            assert!(r.is_error && r.text.contains("Do not pick one yourself") && r.text.contains("Library/"), "{r:?}");
+            assert!(cmds.try_recv().is_err());
+            let r = ask(&mut a, Call::ReadSavedPreset { name: name.into() });
+            assert!(r.is_error && r.text.contains("Do not pick one yourself"), "{r:?}");
+        }
+        // The id picks exactly one, in the read tool and in the slot tool, and the card says which.
+        assert!(!ask(&mut a, Call::ReadSavedPreset { name: "Library/New/42B Pneuma".into() }).is_error);
+        let (now, _rx) = save_from(&mut a, "Library/New/42B Pneuma");
+        assert!(now.is_none(), "{now:?}");
+        assert!(a.llm.slot.ask.as_ref().unwrap().source_text().contains("Library/New/42B Pneuma"));
+        a.llm_slot_decide(true);
+        match cmds.try_recv().unwrap() {
+            Cmd::WriteSlot { doc, .. } => assert_eq!(doc, two),
+            _ => panic!("expected a WriteSlot"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_of_one_name_that_are_the_same_preset_need_no_choice() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let dir = lib_dir("identical");
+        a.library_dir = dir.clone();
+        a.settings.llm.slot_write = Access::Ask;
+        let (one, _) = two_presets_that_differ();
+        std::fs::create_dir_all(dir.join("Copy")).unwrap();
+        std::fs::write(dir.join("Pneuma.hxpreset"), &one).unwrap();
+        std::fs::write(dir.join("Copy/Pneuma.hxpreset"), &one).unwrap();
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        assert!(now.is_none(), "{now:?}");
+        let src = a.llm.slot.ask.as_ref().unwrap().source_text().to_owned();
+        assert!(src.contains("are the same preset"), "{src}");
+        a.llm_slot_decide(true);
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::WriteSlot { .. }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_tabs_with_one_title_are_told_apart_by_their_place_in_the_tab_bar() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.library_dir = lib_dir("tabs");
+        a.settings.llm.slot_write = Access::Ask;
+        let (one, two) = two_presets_that_differ();
+        for bytes in [&one, &two] {
+            let tab = Doc {
+                id: next_doc_id(),
+                title: "Pneuma".into(),
+                name: "Pneuma".into(),
+                path: None,
+                kind: DocKind::Device { preset: DevicePreset::parse(bytes).unwrap(), origin: Origin::File },
+                dirty: false,
+                selected: None,
+                example: false,
+                undo: Vec::new(),
+                redo: Vec::new(),
+                last_edit: None,
+                snap: None,
+            };
+            a.docs.push(tab);
+        }
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        let r = now.unwrap();
+        assert!(r.is_error && r.text.contains("Pneuma (tab 2)") && r.text.contains("Pneuma (tab 3)"), "{r:?}");
+        assert!(cmds.try_recv().is_err());
+        let (now, _rx) = save_from(&mut a, "Pneuma (tab 3)");
+        assert!(now.is_none(), "{now:?}");
+        a.llm_slot_decide(true);
+        match cmds.try_recv().unwrap() {
+            Cmd::WriteSlot { doc, .. } => assert_eq!(doc, two),
+            _ => panic!("expected a WriteSlot"),
+        }
     }
 
     fn app_with_library() -> App {
