@@ -50,6 +50,8 @@ pub struct ToneLib {
     pub folders: Vec<String>,
     pub current: Option<String>,
     pub search: String,
+    /// The names the search box suggests (collected when the box is clicked into).
+    vocab: crate::suggest::Vocab,
     pub selected: BTreeSet<PathBuf>,
     /// Which kind of file is shown: 0 both, 1 IRs, 2 NAM captures.
     pub view: usize,
@@ -360,7 +362,17 @@ impl ToneLib {
                 });
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    theme::search_box(ui, &mut self.search, "Search IRs and captures", 220.0);
+                    let (_, clicked_in) =
+                        theme::search_box_suggest(ui, "tonelib_search", &mut self.search, "Search IRs and captures", 220.0, &self.vocab);
+                    if clicked_in {
+                        let mut v = crate::suggest::Vocab::default();
+                        for e in &self.entries {
+                            v.add(if e.kind == Kind::Ir { "IR" } else { "Capture" }, &e.name);
+                            v.add("Folder", &e.folder);
+                        }
+                        v.finish();
+                        self.vocab = v;
+                    }
                     if ui.button("Import files...").on_hover_text("Copy .wav IRs and .nam captures into the selected folder").clicked() {
                         actions.push(Action::Import);
                     }

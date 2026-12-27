@@ -53,6 +53,8 @@ pub struct Library {
     pub cache: PresetCache,
     /// An import is copying files in the background. Set by the window.
     pub importing: bool,
+    /// The names the search box suggests (collected when the box is clicked into).
+    pub vocab: crate::suggest::Vocab,
 }
 
 /// What a scan reads from a preset file, kept by path with the size and date it had, so a file that has not changed
@@ -368,6 +370,27 @@ impl Library {
         self.setlists = setlists;
     }
 
+    /// The names a search can find, for the suggestions under the search box: preset names, folders, effects,
+    /// snapshots and tags (as "#tag", which shows the presets with exactly that tag).
+    pub fn suggestions(&self) -> crate::suggest::Vocab {
+        let mut v = crate::suggest::Vocab::default();
+        for e in &self.entries {
+            v.add("Preset", &e.name);
+            v.add("Folder", &e.setlist);
+            for (b, _) in &e.blocks {
+                v.add("Effect", b);
+            }
+            for s in &e.snapshots {
+                v.add("Snapshot", s);
+            }
+            for t in &e.tags {
+                v.add("Tag", &format!("#{t}"));
+            }
+        }
+        v.finish();
+        v
+    }
+
     /// Searching looks in every folder, whichever one is picked.
     fn searching(&self) -> bool {
         !self.search.trim().is_empty()
@@ -417,7 +440,26 @@ impl Library {
         // Wraps onto a second line in a narrow window instead of pushing controls out of sight.
         ui.horizontal_wrapped(|ui| {
             let w = ui.available_width() - 580.0;
-            theme::search_box(ui, &mut self.search, "Search names, folders, effects, snapshots or #tags...", w.max(200.0));
+            let (resp, clicked_in) = theme::search_box_suggest(
+                ui,
+                "library_search",
+                &mut self.search,
+                "Search names, folders, effects, snapshots or #tags...",
+                w.max(200.0),
+                &self.vocab,
+            );
+            if clicked_in {
+                self.vocab = self.suggestions();
+            }
+            // For a picture (TONESTRAND_SEARCH): type this into the box and click into it, once.
+            if let Ok(typed) = std::env::var("TONESTRAND_SEARCH") {
+                let done = ui.make_persistent_id("picture-search-typed");
+                if !ui.data(|d| d.get_temp::<bool>(done).unwrap_or(false)) && !self.entries.is_empty() {
+                    ui.data_mut(|d| d.insert_temp(done, true));
+                    self.search = typed;
+                    resp.request_focus();
+                }
+            }
             ui.label(RichText::new("Sort").small().color(muted()));
             if let Some(s) = theme::segmented(ui, &["Name", "Newest"], self.sort) {
                 self.sort = s;
@@ -880,5 +922,38 @@ mod tests {
         let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_766_750_000);
         assert_eq!(changed_text(Some(t)).as_deref(), Some("Changed 26 Dec 2025"));
         assert_eq!(changed_text(None), None);
+    }
+}
+
+#[cfg(test)]
+mod suggestion_tests {
+    use super::*;
+
+    #[test]
+    fn suggestions_for_thousands_of_presets_are_quick_and_capped() {
+        let mut lib = Library::default();
+        for i in 0..8000 {
+            lib.entries.push(Entry {
+                path: PathBuf::from(format!("p{i}.hlx")),
+                name: format!("Preset {i} {}", ["Plexi", "Clean", "Fuzz", "Brit"][i % 4]),
+                setlist: format!("Folder {}", i % 40),
+                pedal_file: false,
+                blocks: (0..8).map(|b| (format!("Effect {}", (i + b) % 300), Color32::WHITE)).collect(),
+                modified: None,
+                snapshots: vec![format!("Snap {}", i % 6)],
+                tags: vec![format!("tag{}", i % 20)],
+                hxtra: false,
+            });
+        }
+        let t = std::time::Instant::now();
+        let v = lib.suggestions();
+        let built = t.elapsed();
+        let t = std::time::Instant::now();
+        let found = v.find("pl");
+        let looked = t.elapsed();
+        eprintln!("build {built:?} ({} names), lookup {looked:?}", v.len());
+        assert_eq!(found.len(), crate::suggest::LIMIT);
+        assert!(v.find("#tag1").iter().any(|i| i.kind == "Tag"));
+        assert!(built.as_millis() < 2000, "{built:?}");
     }
 }

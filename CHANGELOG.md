@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Suggestions while typing in the Library and IRs searches.** Under the box a short list offers preset, folder, effect, snapshot and tag names (and IR and capture names) that match what is typed; the arrow keys move through it, Enter or Tab picks one, Escape closes it. The list is built when the box is clicked into, so large libraries stay quick.
+
 ## 1.3.0 - 2026-12-27
 
 The assistant gets an access level per ability and more it can do. The Box can be updated over Wi-Fi, and the editor and library are tidier. Presets with snapshot values the pedal cannot recall right are found and can be put in order.
