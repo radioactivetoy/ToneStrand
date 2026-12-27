@@ -33,6 +33,12 @@ pub(super) fn read_loaded(s: &mut Session, send: &dyn Fn(Event)) -> Result<Loade
     read_live_with(s, send, Purpose::Edit, true)
 }
 
+/// A preset that came to be the loaded one without this app asking (picked on the pedal, or found at connect): followed
+/// the same way, with the snapshot settled.
+pub(super) fn read_followed_loaded(s: &mut Session, send: &dyn Fn(Event)) -> Result<Loaded, String> {
+    read_live_with(s, send, Purpose::Follow, true)
+}
+
 /// The same for a copy that no edit of this app asked for.
 pub(super) fn read_followed(s: &mut Session, send: &dyn Fn(Event)) -> Result<Loaded, String> {
     read_live_as(s, send, Purpose::Follow)
