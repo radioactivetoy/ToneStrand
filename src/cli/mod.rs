@@ -129,9 +129,7 @@ fn open_session(host: Option<&str>) -> Option<session::Session> {
         let bare = host.rsplit_once(':').filter(|(h, _)| !h.contains(':')).map_or(host, |(h, _)| h);
         // TONESTRAND_BOX_PAIRING=<address> names the pairing to use when the address is a forwarder's.
         let named = std::env::var("TONESTRAND_BOX_PAIRING").unwrap_or_default();
-        let token = [host, bare, named.as_str()].iter().filter(|h| !h.is_empty()).find_map(|h| {
-            settings.tokens.get(*h).cloned().or_else(|| settings.saved.iter().find(|b| b.host == *h).and_then(|b| settings.token_for(b)))
-        });
+        let token = [host, bare, named.as_str()].iter().filter(|h| !h.is_empty()).find_map(|h| settings.token_for_address(h));
         let Some(token) = token else {
             bad!("no saved pairing for {host}");
             return None;

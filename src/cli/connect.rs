@@ -60,12 +60,7 @@ pub(super) fn probe(host: Option<String>) {
     let w: Box<dyn wire::Wire> = if let Some(host) = host {
         // The pairing ToneStrand saved for that box (pair it in the app first).
         let settings = boxes::Settings::load();
-        let Some(token) = settings
-            .tokens
-            .get(&host)
-            .cloned()
-            .or_else(|| settings.saved.iter().find(|b| b.host == host).and_then(|b| settings.token_for(b)))
-        else {
+        let Some(token) = settings.token_for_address(&host) else {
             return bad_println!("no saved pairing for {host}");
         };
         match wire::BoxWire::open(&host, &token, "box") {
