@@ -139,6 +139,7 @@ pub(super) struct Llm {
     pub(super) preset: super::llm_preset::PresetState,
     pub(super) slot: super::llm_slot::SlotState,
     pub(super) hlx: super::llm_hlx::HlxState,
+    pub(super) audition: super::llm_audition::AuditionState,
     snap_ask: Option<SnapAsk>,
     snap_wait: Option<SnapWait>,
     /// The person allowed the assistant to switch snapshots for this session.
@@ -286,6 +287,7 @@ impl App {
         self.llm_preset_poll(now);
         self.llm_slot_poll(now);
         self.llm_hlx_poll(now);
+        self.llm_audition_poll(now);
         self.llm_sweep_poll();
         self.llm_restore_poll();
         self.llm_listen_poll();
@@ -311,6 +313,7 @@ impl App {
         self.llm.snap_forget();
         self.llm.preset.forget_pedal();
         self.llm_slot_stop("the pedal was disconnected.");
+        self.llm_audition_stop("the pedal was disconnected.");
     }
 
     /// Switch the assistant off now: pending asks are declined, the listener closes. Applied changes stay (and can be undone).
@@ -340,6 +343,7 @@ impl App {
         self.llm_preset_stop();
         self.llm_slot_stop("declined: the player switched the assistant off.");
         self.llm_hlx_stop();
+        self.llm_audition_stop("declined: the player switched the assistant off.");
         self.llm.server = None;
         self.llm.live_ok = false;
         self.llm.error = None;
@@ -425,6 +429,7 @@ impl App {
                 }
                 Err(e) => Reply::err(e),
             }),
+            Call::Audition { from } => self.llm_audition(from, &reply),
             Call::ListHlxFiles => Some(self.llm_list_hlx()),
             Call::OpenHlx { name } => Some(self.llm_open_hlx(name)),
             Call::SaveHlx { from, name } => self.llm_save_hlx(from.as_deref(), name.as_deref(), &reply),
@@ -1353,6 +1358,7 @@ impl App {
         self.llm_preset_card(ctx);
         self.llm_slot_card(ctx);
         self.llm_hlx_card(ctx);
+        self.llm_audition_card(ctx);
         if let Some(a) = &self.llm.snap_ask {
             let mut choice = None;
             let what = match a.target {
@@ -2520,5 +2526,61 @@ mod tests {
         a.settings.llm.snapshot_edits = Access::Off;
         let r = ask(&mut a, snap());
         assert!(!r.text.contains("not allowed"), "{r:?}");
+    }
+
+    fn live_with_draft() -> (App, std::sync::mpsc::Receiver<Cmd>) {
+        let mut a = app_with_preset();
+        let (link, cmds) = Link::for_tests();
+        a.link = Some(link);
+        if let DocKind::Device { origin, .. } = &mut a.docs[0].kind {
+            *origin = Origin::Live { setlist: 0, index: 0 };
+        }
+        a.docs[0].dirty = false;
+        a.current = Some((0, 0, "One".into()));
+        // A draft tab, as the assistant makes them.
+        let preset = match &a.docs[0].kind {
+            DocKind::Device { preset, .. } => preset.clone(),
+            _ => unreachable!(),
+        };
+        a.push_llm_draft(preset, "Lead idea");
+        a.docs.last_mut().unwrap().dirty = false;
+        cmds.try_iter().for_each(drop);
+        (a, cmds)
+    }
+
+    #[test]
+    fn trying_a_draft_on_the_pedal_is_off_by_default_waits_for_the_click_and_never_loses_unsaved_changes() {
+        let (mut a, cmds) = live_with_draft();
+        let r = ask(&mut a, Call::Audition { from: "Lead idea".into() });
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        a.settings.llm.audition = Access::Ask;
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(a.llm_audition("Lead idea", &tx).is_none());
+        assert!(a.llm.audition.ask.is_some() && cmds.try_recv().is_err(), "nothing is sent before the click");
+        a.llm_audition_decide(false);
+        assert!(rx.try_recv().unwrap().is_error && cmds.try_recv().is_err());
+        assert!(a.llm_audition("Lead idea", &tx).is_none());
+        a.llm_audition_decide(true);
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::Audition { .. }));
+        assert!(!rx.try_recv().unwrap().is_error);
+        assert_eq!(a.llm.preset.home_slot(), Some(0), "the player's own preset can be brought back");
+        // Unsaved changes in the loaded preset: refused, nothing sent.
+        a.docs[0].dirty = true;
+        let r = a.llm_audition("Lead idea", &tx).unwrap();
+        assert!(r.is_error && r.text.contains("not saved"), "{r:?}");
+        assert!(cmds.try_recv().is_err());
+        // An unknown draft is refused.
+        a.docs[0].dirty = false;
+        assert!(a.llm_audition("nothing", &tx).unwrap().is_error);
+    }
+
+    #[test]
+    fn with_allowed_a_draft_is_loaded_at_once() {
+        let (mut a, cmds) = live_with_draft();
+        a.settings.llm.audition = Access::Allowed;
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(a.llm_audition("Lead idea", &tx).is_none());
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::Audition { .. }));
+        assert!(!rx.try_recv().unwrap().is_error);
     }
 }
