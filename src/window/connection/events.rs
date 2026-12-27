@@ -24,9 +24,14 @@ impl App {
                 self.long_op = false;
                 self.busy = None;
                 self.show_loaded = None;
+                self.llm_slotops_failed(&m);
+                self.llm_knob_cc_failed(&m);
                 self.note(LogLevel::Bad, m);
             }
             Event::Done(m) => {
+                if m.starts_with("Knob on MIDI CC") || m.starts_with("Expression pedal assigned") {
+                    self.llm_knob_cc_done();
+                }
                 self.long_op = false;
                 self.busy = None;
                 self.note(LogLevel::Good, m);

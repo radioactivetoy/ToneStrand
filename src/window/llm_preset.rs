@@ -285,7 +285,7 @@ impl App {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_max_width(520.0);
-                ui.label(format!("It wants to {what}, to compare the loudness of your presets."));
+                ui.label(format!("It wants to {what}."));
                 ui.label("It only loads presets: nothing is edited or saved to a slot.");
                 ui.label(
                     RichText::new("Loading another preset loses changes that are not saved. ToneStrand checks its own, but cannot see knobs or switches you changed on the pedal itself: save those on the pedal first.")

@@ -171,6 +171,8 @@ fn execute(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkState, cmd: Cmd) 
         | Cmd::SetCommand { .. }
         | Cmd::AssignController { .. }
         | Cmd::AssignExpression { .. }
+        | Cmd::AssignKnobCc { .. }
+        | Cmd::SetBlockCc { .. }
         | Cmd::SnapshotKnobs { .. }
         | Cmd::UnassignController { .. }
         | Cmd::ControllerBound { .. }

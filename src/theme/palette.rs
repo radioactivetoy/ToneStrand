@@ -204,6 +204,8 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, line());
     v.widgets.noninteractive.corner_radius = r;
     v.widgets.inactive.bg_fill = card_hi();
+    // Hint text in fields (egui 0.38 draws it with the weak text colour, fainter than 0.31 did).
+    v.weak_text_alpha = 0.95;
     v.widgets.inactive.weak_bg_fill = card_hi();
     v.widgets.inactive.corner_radius = r;
     v.widgets.hovered.bg_fill = hover_fill();
@@ -221,7 +223,7 @@ pub fn apply(ctx: &egui::Context) {
         egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if is_light() { 60 } else { 120 }) };
     ctx.set_visuals(v);
 
-    ctx.style_mut(|s| {
+    ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(10.0, 5.0);
         s.spacing.interact_size.y = 26.0;

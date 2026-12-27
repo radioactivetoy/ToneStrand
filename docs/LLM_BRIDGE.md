@@ -135,6 +135,8 @@ For comparing the snapshots of a preset with `listen_to_pedal`, the assistant ca
 
 `get_loaded_preset` marks every knob when the preset has more than one snapshot: `per_snapshot` (its own value in each snapshot, listed) or `shared` (one value for all snapshots). `controller_assignments` shows how many of the preset's controller assignments are used (snapshot control, footswitches and expression pedals all count; the limit is 64, the same one the editor keeps).
 
+`get_loaded_preset` (and `read_saved_preset`) also has `controllers`: what each expression pedal, footswitch and MIDI CC moves, as the pedal holds it: `source` ("EXP 1", "FS 3", "MIDI CC 11"), the `slot`, `effect` and `knob`, and the range as `from` / `to` (as HX Edit shows them) and `from_value` / `to_value` (as stored, so a range that is not what was asked for can be seen). Knobs on snapshots are not in this list; their own entry says `per_snapshot`. Read only; changes still go through `edit_preset`.
+
 - An edit of a shared knob says in its result that it changes every snapshot. An edit of a knob that already has snapshot control says only the current snapshot changes.
 - To make a value differ between snapshots, the instructions tell the assistant to work in a draft and use `snapshot_set` (or `snapshot_params` in `create_draft`): that gives the knob snapshot control and sets its value per snapshot. It is the same step the editor takes when you change a knob "for this snapshot only". Knobs that stay the same are left shared.
 - When no assignment is left, or another controller already drives the knob, the edit is refused with the reason (and nothing is changed). A cab's knob cannot be snapshot controlled (it used to attach the amp's knob of the same number by mistake; now it is refused).
@@ -216,6 +218,10 @@ Settings > Assistant > "Try its drafts on my pedal": **Off** (default), **Ask ea
 - The player's own preset is remembered; `select_preset back=true` (or switching the assistant off) loads it again from its slot.
 - Not tried on a pedal, and not covered by the fake pedal's tests.
 
+## Renaming, copying, moving and swapping slots (`change_slots`)
+
+Settings > Assistant > "Rename, copy, move and swap slots": Off or Ask each time, Off by default. There is no level that skips the card: every call shows each slot involved (what it holds now and what it will hold) and waits for the click. It uses the same commands as the Library page (`Cmd::Rename`, `Cmd::SlotOp`): each slot that is replaced or emptied is backed up to Pedal backups first, every written slot is read back, and the assistant is told what the pedal's list shows afterwards. The preset loaded on the pedal is never replaced or emptied (renaming it is allowed); the assistant is told to have the player load another preset themselves (not to load one itself: no slot needs loading to be read). An empty source, two equal slots or a slot outside the unit are refused.
+
 ## After an update: restart the AI app
 
 The tool list comes from the `tonestrand --mcp` process the AI app started, not from the open window. An AI app that was
@@ -224,3 +230,16 @@ something that exists. The bridge sends a short fingerprint of its tool list and
 with every call, and the window answers "close the AI app completely and start a new chat" when it differs. A bridge too
 old to send the fingerprint cannot be detected this way; for that case only a restart helps. A running AI app does not
 pick up new tools by itself (the bridge does not send `tools/list_changed`, since its list never changes while it runs).
+
+## A block's on/off on a MIDI CC (`on_off_cc` in `edit_preset`)
+
+Settings > Assistant > "Switch blocks on and off from MIDI": **Off** (default: such edits are refused), **Ask each time** (the edit waits for your click even when "ask before each change" is off) or **Allowed**. It is separate from the expression pedal setting.
+
+- `on_off_cc` takes a slot and a MIDI CC number (0 to 127); leaving the number out takes the block off its CC. A block has one CC: a new number replaces the old one, and the same number again is refused. It works in a draft (the pedal document is changed in the copy) and on the loaded preset, and the edit is undone like any other.
+- The pedal has no request of its own for this assignment, so on the loaded preset ToneStrand reads the pedal's document, changes that one assignment, writes it to the edit buffer (never to a slot) and reads it back. It reports an error, and says not to save, if the pedal holds anything else than what was asked, or if any other assignment or any knob's snapshot values changed.
+- The record is the pedal's own, copied from presets it saved (fields 9 to 12 are written as the pedal writes them; what they mean is not known). The preset needs room for another assignment (limit 64).
+- `unassign_cc` (slot, param) takes a knob off the MIDI CC that moves it, with the same level (Settings > Assistant > "Switch blocks on and off from MIDI"). It removes only MIDI assignments of knobs: snapshot, footswitch and expression ones are left, and undo puts the knob back with its number and both ends. Live it uses the same command as taking a knob off an expression pedal. `assign_cc` (slot, param, cc 0 to 127, optional min and max: the knob's own range by default) puts a knob on a MIDI CC, or changes the number and range of a knob already on one. A knob on an expression pedal, a footswitch or snapshots is refused with that reason, never replaced. Live it is one command (`AssignKnobCc`): the pedal is asked to assign the knob, ToneStrand waits until the pedal's own copy shows it, sends the two ends and the number, reads the pedal back and compares (with a short wait and a second try if it still shows other values), and then the window shows the pedal's own copy. The assistant gets its answer only then; if the pedal holds something else the answer is an error that says what it holds. Undo puts back exactly the old number and ends, or takes the knob off again. A level-like end past its cap asks.
+- Not in `.hlx` files: this form of assignment in HX Edit's files is not known here.
+- Code taken from Brock Henry's `set_block_cc` (https://github.com/entropical/ToneStrand, commit 5b8c11a, GPL-3.0); the access level, the plan step, the card and the undo are ours.
+- **Not tried on a pedal.** `docs/HARDWARE-TEST.md` section 11 and the "live edit" step of the hidden Tests page (Ctrl+Shift+T) check it using only the edit buffer.
+

@@ -71,8 +71,19 @@ fn is_snapshot_op(op: &Op) -> bool {
     matches!(op, Op::SnapshotOn { .. } | Op::SnapshotSet { .. })
 }
 
+fn is_midi_cc_op(op: &Op) -> bool {
+    matches!(op, Op::OnOffCc { .. } | Op::AssignCc { .. } | Op::UnassignCc { .. })
+}
+
 fn is_controller_op(op: &Op) -> bool {
     matches!(op, Op::AssignExp { .. } | Op::UnassignExp { .. })
+}
+
+/// The answer to a live edit, held until the pedal has confirmed it (or said what it holds instead).
+pub(super) struct KnobCcWait {
+    reply: Sender<Reply>,
+    ok: Reply,
+    since: Instant,
 }
 
 /// An edit waiting for the person's click.
@@ -138,6 +149,11 @@ const VIA_BOX: &str = "cannot listen now: the pedal is connected through a ToneS
 pub(super) struct Llm {
     pub(super) preset: super::llm_preset::PresetState,
     pub(super) slot: super::llm_slot::SlotState,
+    pub(super) slotops: super::llm_slotops::SlotOpsState,
+    /// A live edit with a knob's MIDI CC waits here for the pedal's read-back before the assistant is answered.
+    pub(super) knob_cc: Option<KnobCcWait>,
+    /// Set by `llm_apply` when it sent such a command: the caller then holds the answer back instead of sending it.
+    knob_cc_sent: bool,
     pub(super) hlx: super::llm_hlx::HlxState,
     pub(super) audition: super::llm_audition::AuditionState,
     snap_ask: Option<SnapAsk>,
@@ -245,7 +261,7 @@ impl App {
                 }
             }
         }
-        let on = self.settings.llm.enabled;
+        let on = self.settings.llm.enabled && !crate::offline::is_offline();
         if on && self.llm.server.is_none() && self.llm.error.is_none() {
             match channel::config_dir().ok_or_else(|| "no settings folder".to_owned()).and_then(|d| Server::start(&d)) {
                 Ok(s) => {
@@ -286,6 +302,8 @@ impl App {
         self.llm_snapshot_confirm(now);
         self.llm_preset_poll(now);
         self.llm_slot_poll(now);
+        self.llm_slotops_poll(now);
+        self.llm_knob_cc_poll(now);
         self.llm_hlx_poll(now);
         self.llm_audition_poll(now);
         self.llm_sweep_poll();
@@ -313,6 +331,7 @@ impl App {
         self.llm.snap_forget();
         self.llm.preset.forget_pedal();
         self.llm_slot_stop("the pedal was disconnected.");
+        self.llm_slotops_stop("the pedal was disconnected.");
         self.llm_audition_stop("the pedal was disconnected.");
     }
 
@@ -342,6 +361,7 @@ impl App {
         self.llm.snap_ok = false;
         self.llm_preset_stop();
         self.llm_slot_stop("declined: the player switched the assistant off.");
+        self.llm_slotops_stop("declined: the player switched the assistant off.");
         self.llm_hlx_stop();
         self.llm_audition_stop("declined: the player switched the assistant off.");
         self.llm.server = None;
@@ -391,6 +411,9 @@ impl App {
         if self.settings.llm.controllers == Access::Off && ops.iter().any(is_controller_op) {
             return Err("not allowed: the player has not let the assistant assign expression pedals (Settings > Assistant > What the assistant may do). Nothing was changed. Tell them which knob and pedal you would have set up.".into());
         }
+        if self.settings.llm.midi_cc == Access::Off && ops.iter().any(is_midi_cc_op) {
+            return Err("not allowed: the player has not let the assistant put a block's on and off on a MIDI CC (Settings > Assistant > What the assistant may do). Nothing was changed. Tell them which block and CC number you would have used.".into());
+        }
         if live && self.settings.llm.snapshot_edits == Access::Off && ops.iter().any(is_snapshot_op) {
             return Err("not allowed: the player has not let the assistant change a snapshot's own settings on the pedal's loaded preset (Settings > Assistant > What the assistant may do). Nothing was changed. Make a draft instead (drafts can change any snapshot), or tell the player what you would have set.".into());
         }
@@ -433,6 +456,7 @@ impl App {
             Call::ListHlxFiles => Some(self.llm_list_hlx()),
             Call::OpenHlx { name } => Some(self.llm_open_hlx(name)),
             Call::SaveHlx { from, name } => self.llm_save_hlx(from.as_deref(), name.as_deref(), &reply),
+            Call::ChangeSlots { op, slot, to, name } => self.llm_change_slots(*op, slot, to.as_deref(), name.as_deref(), &reply),
             Call::SaveToSlot { slot, from, name } => self.llm_save_to_slot(slot, from.as_deref(), name.as_deref(), &reply),
             Call::SelectPreset { target } => self.llm_select_preset(target.clone(), &reply),
             Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
@@ -968,6 +992,9 @@ impl App {
         if self.settings.llm.controllers == Access::Ask && ops.iter().any(is_controller_op) {
             plan.approvals.push("expression pedal assignments are set to ask each time".into());
         }
+        if self.settings.llm.midi_cc == Access::Ask && ops.iter().any(is_midi_cc_op) {
+            plan.approvals.push("a block's on and off from a MIDI CC is set to ask each time".into());
+        }
         if live && self.settings.llm.snapshot_edits == Access::Ask && ops.iter().any(is_snapshot_op) {
             plan.approvals.push("changes to a snapshot's own settings on the pedal are set to ask each time".into());
         }
@@ -985,7 +1012,8 @@ impl App {
             });
             return None;
         }
-        Some(self.llm_apply(summary, ops, sources, &plan.lines))
+        let r = self.llm_apply(summary, ops, sources, &plan.lines);
+        self.llm_answer_or_wait(r, reply)
     }
 
     /// Apply an edit that is allowed to go ahead: planned again on the preset as it is now, and only if it reads the same as what was shown.
@@ -1027,6 +1055,7 @@ impl App {
         self.track_history(i, before.clone(), None);
         let after = Arc::new(self.docs[i].kind.clone());
         let after_print = fingerprint(&after);
+        self.llm.knob_cc_sent = live && cmds.iter().any(|c| matches!(c, Cmd::AssignKnobCc { .. } | Cmd::AssignExpression { .. }));
         for c in cmds {
             self.send(c);
         }
@@ -1062,6 +1091,41 @@ impl App {
             after_print,
         });
         Reply::ok(result.to_string())
+    }
+
+    /// The answer to an applied edit: sent at once, except for a knob's MIDI CC, which waits for the pedal's read-back.
+    fn llm_answer_or_wait(&mut self, r: Reply, reply: &Sender<Reply>) -> Option<Reply> {
+        let sent = std::mem::take(&mut self.llm.knob_cc_sent);
+        if !sent || r.is_error {
+            return Some(r);
+        }
+        if let Some(old) = self.llm.knob_cc.take() {
+            let _ = old.reply.send(Reply::err("another MIDI CC change came before the pedal answered this one: read the preset again"));
+        }
+        self.llm.knob_cc = Some(KnobCcWait { reply: reply.clone(), ok: r, since: Instant::now() });
+        None
+    }
+
+    /// The pedal confirmed a knob's MIDI CC (read back and compared): now the assistant hears it.
+    pub(super) fn llm_knob_cc_done(&mut self) {
+        if let Some(w) = self.llm.knob_cc.take() {
+            let _ = w.reply.send(w.ok);
+        }
+    }
+
+    /// The pedal said it does not hold what was asked (or the command failed): the assistant is told what it says.
+    pub(super) fn llm_knob_cc_failed(&mut self, why: &str) {
+        if let Some(w) = self.llm.knob_cc.take() {
+            let _ = w.reply.send(Reply::err(format!(
+                "NOT confirmed: the pedal reported: {why} The change may be only partly on the pedal. ToneStrand now shows the pedal's own copy: call get_loaded_preset, say plainly to the player what the pedal holds, and do not repeat the edit blindly."
+            )));
+        }
+    }
+
+    pub(super) fn llm_knob_cc_poll(&mut self, now: Instant) {
+        if self.llm.knob_cc.as_ref().is_some_and(|w| now.duration_since(w.since) > Duration::from_secs(30)) {
+            self.llm_knob_cc_failed("it did not answer in 30 seconds.");
+        }
     }
 
     /// A copy of the preset in tab `src` as a new tab for the assistant to work in.
@@ -1247,7 +1311,9 @@ impl App {
             self.llm.live_ok = true;
         }
         let r = self.llm_apply(&p.summary, &p.ops, &p.sources, &p.plan.lines);
-        let _ = p.reply.send(r);
+        if let Some(r) = self.llm_answer_or_wait(r, &p.reply) {
+            let _ = p.reply.send(r);
+        }
     }
 
     /// Flip the newest edit between before and after (the assistant cannot hear; the person can).
@@ -1351,6 +1417,7 @@ impl App {
         }
         self.llm_preset_card(ctx);
         self.llm_slot_card(ctx);
+        self.llm_slotops_card(ctx);
         self.llm_hlx_card(ctx);
         self.llm_audition_card(ctx);
         if let Some(a) = &self.llm.snap_ask {
@@ -1608,6 +1675,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tonestrand_core::device::SlotOp;
+    use tonestrand_core::llmbridge::protocol::SlotChange;
     use tonestrand_core::llmbridge::settings::Access;
 
     fn app() -> App {
@@ -1626,6 +1695,103 @@ mod tests {
     const MINI_UNIT: i64 = 2162944;
 
     /// An app with a pedal preset open (an amp, then three empty slots) and the mini effects list.
+    fn change(
+        a: &mut App,
+        op: SlotChange,
+        slot: &str,
+        to: Option<&str>,
+        name: Option<&str>,
+    ) -> (Option<Reply>, std::sync::mpsc::Receiver<Reply>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (a.llm_change_slots(op, slot, to, name, &tx), rx)
+    }
+
+    #[test]
+    fn changing_slots_is_off_by_default_and_sends_nothing() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let r = ask(&mut a, Call::ChangeSlots { op: SlotChange::Copy, slot: "01B".into(), to: Some("01C".into()), name: None });
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert!(cmds.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_slot_change_always_waits_for_the_click_even_when_allowed_is_stored() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Allowed;
+        let (now, rx) = change(&mut a, SlotChange::Copy, "01B", Some("01C"), None);
+        assert!(now.is_none() && a.llm.slotops.ask.is_some());
+        assert!(cmds.try_recv().is_err(), "nothing is sent before the click");
+        a.llm_slotops_decide(false);
+        assert!(rx.try_recv().unwrap().is_error && cmds.try_recv().is_err());
+        let (_, rx) = change(&mut a, SlotChange::Copy, "01B", Some("01C"), None);
+        a.llm_slotops_decide(true);
+        match cmds.try_recv().unwrap() {
+            Cmd::SlotOp { from, to, op, backup, .. } => {
+                assert_eq!((from, to), (1, 2));
+                assert!(matches!(op, SlotOp::Copy));
+                assert!(backup.ends_with("Pedal backups"), "{backup:?}");
+            }
+            _ => panic!("expected a SlotOp"),
+        }
+        a.presets[2] = "Old lead".into();
+        a.llm_slotops_poll(Instant::now());
+        let r = rx.try_recv().unwrap();
+        assert!(!r.is_error && r.text.contains("backed up"), "{r:?}");
+    }
+
+    #[test]
+    fn move_and_swap_name_both_slots_and_rename_sends_the_rename() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        change(&mut a, SlotChange::Move, "01B", Some("01C"), None);
+        let lines = a.llm.slotops.ask.as_ref().unwrap().lines.join(" ");
+        assert!(lines.contains("01B") && lines.contains("01C") && lines.contains("emptied"), "{lines}");
+        a.llm_slotops_decide(true);
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::SlotOp { op: SlotOp::Move, .. }));
+        a.llm.slotops.wait = None;
+        change(&mut a, SlotChange::Rename, "01B", None, Some("Clean"));
+        a.llm_slotops_decide(true);
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::Rename { index: 1, .. }));
+    }
+
+    #[test]
+    fn the_loaded_slot_is_never_overwritten_or_emptied_and_an_empty_source_is_refused() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        for (op, from, to) in [(SlotChange::Copy, "01B", "01A"), (SlotChange::Move, "01A", "01B"), (SlotChange::Swap, "01B", "01A")] {
+            let (now, _) = change(&mut a, op, from, Some(to), None);
+            assert!(now.unwrap().is_error, "{op:?}");
+        }
+        let (now, _) = change(&mut a, SlotChange::Copy, "01C", Some("01B"), None);
+        assert!(now.unwrap().text.contains("empty"));
+        assert!(a.llm.slotops.ask.is_none() && cmds.try_recv().is_err());
+        let (now, _) = change(&mut a, SlotChange::Rename, "01A", None, Some("Renamed"));
+        assert!(now.is_none(), "renaming the loaded slot only changes its name");
+    }
+
+    #[test]
+    fn switching_the_assistant_off_declines_a_waiting_slot_change() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        let (_, rx) = change(&mut a, SlotChange::Copy, "01B", Some("01C"), None);
+        a.llm_slotops_stop("declined: the player switched the assistant off.");
+        assert!(rx.try_recv().unwrap().is_error && cmds.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_failure_the_pedal_reports_is_passed_to_the_assistant_at_once() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        let (_, rx) = change(&mut a, SlotChange::Swap, "01B", Some("01C"), None);
+        a.llm_slotops_decide(true);
+        cmds.try_recv().unwrap();
+        a.on_event(Event::Error("01C now holds \"Old lead\" but 01B could not be written".into()));
+        a.llm_slotops_poll(Instant::now());
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("01C now holds") && r.text.contains("Pedal backups"), "{r:?}");
+        assert!(a.llm.slotops.wait.is_none());
+    }
+
     fn app_with_preset() -> App {
         let mut a = app();
         let cat = Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
@@ -2733,6 +2899,48 @@ mod tests {
         }
     }
 
+    /// The test preset with a table of assignments (a made-up document has none) big enough for any unit.
+    fn app_with_assignment_table() -> App {
+        let mut a = app_with_preset();
+        if let DocKind::Device { preset, .. } = &mut a.docs[0].kind {
+            if let Some(t) = preset.tone.get_mut(4) {
+                *t = tonestrand_core::msgpack::Value::Array(
+                    (0..24).map(|_| tonestrand_core::msgpack::Value::Nil).collect(),
+                    tonestrand_core::msgpack::AUTO,
+                );
+            }
+        }
+        a
+    }
+
+    fn midi_cc_edit() -> Call {
+        Call::Edit { summary: "midi".into(), ops: vec![Op::OnOffCc { slot: 0, cc: Some(102) }], sources: Vec::new() }
+    }
+
+    #[test]
+    fn a_blocks_midi_cc_is_off_by_default_and_ask_waits_for_the_click_even_without_ask_before_each_change() {
+        let mut a = app_with_assignment_table();
+        a.settings.llm.approve_each = false;
+        assert_eq!(a.settings.llm.midi_cc, Access::Off, "off until the player chooses");
+        let r = ask(&mut a, midi_cc_edit());
+        assert!(r.is_error && r.text.contains("not allowed") && r.text.contains("MIDI CC"), "{r:?}");
+        assert!(a.llm.pending.is_empty() && a.docs.len() == 1, "nothing planned, no draft made");
+        // The expression pedal setting is a different ability: allowing it does not allow this.
+        a.settings.llm.controllers = Access::Allowed;
+        assert!(ask(&mut a, midi_cc_edit()).is_error);
+        a.settings.llm.midi_cc = Access::Ask;
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: midi_cc_edit(), reply: tx });
+        assert!(rx.try_recv().is_err(), "no answer yet");
+        assert_eq!(a.llm.pending.len(), 1, "the card waits for the click");
+        // The setting goes back to Off while the card is open: the click applies nothing.
+        a.settings.llm.midi_cc = Access::Off;
+        a.llm_decide(true);
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert_eq!(a.docs.len(), 1);
+    }
+
     #[test]
     fn expression_pedals_are_off_by_default_and_ask_waits_for_the_click_even_without_ask_before_each_change() {
         let mut a = app_with_preset();
@@ -2841,5 +3049,37 @@ mod tests {
         assert!(a.llm_audition("Lead idea", &tx).is_none());
         assert!(matches!(cmds.try_recv().unwrap(), Cmd::Audition { .. }));
         assert!(!rx.try_recv().unwrap().is_error);
+    }
+
+    #[test]
+    fn taking_a_knob_off_a_midi_cc_follows_the_midi_setting() {
+        assert!(is_midi_cc_op(&Op::AssignCc { slot: 0, param: "Drive".into(), cab: false, cc: 11, min: None, max: None }));
+        assert!(is_midi_cc_op(&Op::UnassignCc { slot: 0, param: "Drive".into(), cab: false }));
+        assert!(!is_controller_op(&Op::UnassignCc { slot: 0, param: "Drive".into(), cab: false }));
+    }
+
+    #[test]
+    fn a_live_knob_cc_is_answered_only_when_the_pedal_confirms_or_says_what_it_holds() {
+        let mut a = app_with_assignment_table();
+        let (tx, rx) = std::sync::mpsc::channel();
+        // Confirmed: the assistant hears the answer when the pedal's read-back says so.
+        a.llm.knob_cc_sent = true;
+        assert!(a.llm_answer_or_wait(Reply::ok("applied"), &tx).is_none());
+        assert!(rx.try_recv().is_err(), "nothing is said before the pedal has answered");
+        a.on_event(Event::Done("Knob on MIDI CC, number and range checked on the pedal".into()));
+        assert_eq!(rx.try_recv().unwrap().text, "applied");
+        // Not kept: the assistant is told what the pedal holds, as an error.
+        a.llm.knob_cc_sent = true;
+        assert!(a.llm_answer_or_wait(Reply::ok("applied"), &tx).is_none());
+        a.on_event(Event::Error("The pedal did not keep the MIDI assignment as asked: it holds CC 1 from -15.0 to 15.0.".into()));
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("NOT confirmed") && r.text.contains("holds CC 1"), "{r:?}");
+        // No answer from the pedal at all: the assistant is not left waiting.
+        a.llm.knob_cc_sent = true;
+        assert!(a.llm_answer_or_wait(Reply::ok("applied"), &tx).is_none());
+        a.llm_knob_cc_poll(Instant::now() + Duration::from_secs(31));
+        assert!(rx.try_recv().unwrap().is_error);
+        // Any other edit is answered at once.
+        assert!(a.llm_answer_or_wait(Reply::ok("applied"), &tx).is_some());
     }
 }

@@ -67,6 +67,102 @@ pub(super) fn control_ops(s: &mut Session, send: &dyn Fn(Event), cmd: Cmd) -> Re
                 }
             }
         }
+        Cmd::AssignKnobCc { block, cab, index, controller, cc, min, max } => {
+            let find = |p: &crate::devpreset::DevicePreset| {
+                p.controllers().into_iter().find(|c| c.kind == 0 && c.wire == block && c.cab == cab && c.index as i64 == index)
+            };
+            let read = |s: &mut Session| -> Result<Option<crate::devpreset::Ctl>, String> {
+                Ok(find(&crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?))
+            };
+            let settle = std::time::Duration::from_millis(250);
+            match read(s)? {
+                Some(c) if c.controller != controller => {
+                    return Err("That knob is already on another controller on the pedal (an expression pedal, a footswitch or snapshots): nothing was changed.".into());
+                }
+                Some(_) => {}
+                None => {
+                    s.assign_controller(block, cab, index, controller, 1).map_err(|e| e.to_string())?;
+                    // Confirm that the pedal shows the new assignment before its number and ends are sent.
+                    let mut seen = false;
+                    for _ in 0..6 {
+                        if read(s)?.is_some_and(|c| c.controller == controller) {
+                            seen = true;
+                            break;
+                        }
+                        std::thread::sleep(settle);
+                    }
+                    if !seen {
+                        return Err("The pedal does not show the MIDI assignment after it was made. Check the preset in ToneStrand.".into());
+                    }
+                }
+            }
+            let matches = |c: &Option<crate::devpreset::Ctl>| {
+                c.as_ref().is_some_and(|c| c.controller == controller && c.cc == cc && same_bound(&c.min, &min) && same_bound(&c.max, &max))
+            };
+            let mut held = None;
+            // Send the ends and the number, read the pedal back; if it still shows other values, wait and look again, then send once more.
+            for attempt in 0..3 {
+                s.controller_bound(false, block, cab, index, min.clone()).map_err(|e| e.to_string())?;
+                s.controller_bound(true, block, cab, index, max.clone()).map_err(|e| e.to_string())?;
+                s.controller_cc(block, cab, index, cc).map_err(|e| e.to_string())?;
+                held = read(s)?;
+                if matches(&held) {
+                    break;
+                }
+                if attempt < 2 {
+                    std::thread::sleep(settle);
+                    held = read(s)?;
+                    if matches(&held) {
+                        break;
+                    }
+                }
+            }
+            read_live(s, send)?;
+            if !matches(&held) {
+                return Err(match held {
+                    Some(c) => format!(
+                        "The pedal did not keep the MIDI assignment as asked: it holds CC {} from {} to {} (asked CC {cc} from {} to {}). Check the assignment in ToneStrand.",
+                        c.cc,
+                        shown_bound(&c.min),
+                        shown_bound(&c.max),
+                        shown_bound(&min),
+                        shown_bound(&max)
+                    ),
+                    None => "The pedal does not show the MIDI assignment any more after the values were sent. Check the preset in ToneStrand.".into(),
+                });
+            }
+            send(Event::Done("Knob on MIDI CC, number and range checked on the pedal".into()));
+        }
+        Cmd::SetBlockCc { block, cc } => {
+            let before = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;
+            let mut doc = before.clone();
+            if !doc.set_block_cc(block, cc) {
+                return Err("this preset has no room for another assignment (or its document has no table of them)".into());
+            }
+            // Only the edit buffer is written: nothing is stored in a slot, and switching presets drops it.
+            s.write_edit_buffer(doc.encode_checked()?).map_err(|e| e.to_string())?;
+            let back = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;
+            read_live(s, send)?;
+            // The block's assignment is what was asked, and every other assignment reads the same as before.
+            let others = |p: &crate::devpreset::DevicePreset| {
+                p.controllers()
+                    .iter()
+                    .filter(|c| !(c.kind == 2 && c.wire == block))
+                    .map(|c| (c.controller, c.kind, c.wire, c.index))
+                    .collect::<Vec<_>>()
+            };
+            if back.block_cc(block) != cc || others(&back) != others(&before) || back.snapshot_controlled() != before.snapshot_controlled()
+            {
+                return Err(format!(
+                    "The pedal did not keep the on/off assignment as asked (it holds {:?} for this block, asked {cc:?}), or other assignments changed. Do not save: reload the preset on the pedal without saving.",
+                    back.block_cc(block)
+                ));
+            }
+            send(Event::Done(match cc {
+                Some(cc) => format!("On/off on MIDI CC {cc} (Save on pedal keeps it)"),
+                None => "On/off taken off its MIDI CC (Save on pedal keeps it)".into(),
+            }));
+        }
         Cmd::SnapshotKnobs { block, controller, indices } => {
             for index in indices {
                 s.assign_controller(block, false, index, controller, 4).map_err(|e| e.to_string())?;

@@ -50,6 +50,8 @@ pub struct ToneLib {
     pub folders: Vec<String>,
     pub current: Option<String>,
     pub search: String,
+    /// The names the search box suggests (collected when the box is clicked into).
+    vocab: crate::suggest::Vocab,
     pub selected: BTreeSet<PathBuf>,
     /// Which kind of file is shown: 0 both, 1 IRs, 2 NAM captures.
     pub view: usize,
@@ -360,7 +362,17 @@ impl ToneLib {
                 });
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    theme::search_box(ui, &mut self.search, "Search IRs and captures", 220.0);
+                    let (_, clicked_in) =
+                        theme::search_box_suggest(ui, "tonelib_search", &mut self.search, "Search IRs and captures", 220.0, &self.vocab);
+                    if clicked_in {
+                        let mut v = crate::suggest::Vocab::default();
+                        for e in &self.entries {
+                            v.add(if e.kind == Kind::Ir { "IR" } else { "Capture" }, &e.name);
+                            v.add("Folder", &e.folder);
+                        }
+                        v.finish();
+                        self.vocab = v;
+                    }
                     if ui.button("Import files...").on_hover_text("Copy .wav IRs and .nam captures into the selected folder").clicked() {
                         actions.push(Action::Import);
                     }
@@ -403,7 +415,7 @@ impl ToneLib {
                     return;
                 }
                 let multi = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
-                egui::ScrollArea::vertical().id_salt("tonelib").auto_shrink([false, false]).drag_to_scroll(!theme::carrying(ui.ctx())).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("tonelib").auto_shrink([false, false]).scroll_source(theme::drag_scroll_source(ui.ctx())).show(ui, |ui| {
                     for &i in &shown {
                         let e = &self.entries[i];
                         let on = self.selected.contains(&e.path);
@@ -464,17 +476,17 @@ impl ToneLib {
                         theme::row_menu(&r, |ui| {
                             if !cfg!(target_os = "android") && ui.button("Show in Explorer").clicked() {
                                 folders::open_in_explorer(e.path.parent().unwrap_or(&self.root));
-                                ui.close_menu();
+                                ui.close();
                             }
                             if let Some(src) = e.source.as_ref().filter(|s| !s.tone_url.is_empty()) {
                                 if ui.button("Open on TONE3000").clicked() {
                                     ui.ctx().open_url(egui::OpenUrl::new_tab(&src.tone_url));
-                                    ui.close_menu();
+                                    ui.close();
                                 }
                             }
                             if e.kind == Kind::Nam && e.problem.is_none() && ui.button(if e.converted.is_some() { "Convert again" } else { "Convert" }).clicked() {
                                 convert_this = true;
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                         if convert_this {

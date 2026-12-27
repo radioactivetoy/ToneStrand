@@ -54,6 +54,12 @@ pub fn summarize(call: &Call) -> String {
         Call::SaveToSlot { slot, from, .. } => {
             format!("save_to_slot {} from {}", short(slot), from.as_deref().map(short).unwrap_or_else(|| "the loaded preset".into()))
         }
+        Call::ChangeSlots { op, slot, to, name } => format!(
+            "change_slots {op:?} {}{}{}",
+            short(slot),
+            to.as_deref().map(|t| format!(" and {}", short(t))).unwrap_or_default(),
+            name.as_deref().map(|n| format!(" as \"{}\"", short(n))).unwrap_or_default()
+        ),
         Call::Edit { summary, ops, sources } => {
             format!("edit_preset {} steps, {} sources \"{}\"", ops.len(), sources.len(), short(summary))
         }

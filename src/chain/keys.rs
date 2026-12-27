@@ -15,7 +15,7 @@ impl Chain<'_> {
                 let cs = if l == 0 { Some(&self.main) } else { self.lower.as_ref() };
                 cs.and_then(|cs| cs.get(c)).is_some_and(|x| matches!(x, Cell::Block { .. }))
             };
-            if cells.and_then(|c| c.get(col)).is_some_and(|c| matches!(c, Cell::Block { .. })) && !ui.ctx().wants_keyboard_input() {
+            if cells.and_then(|c| c.get(col)).is_some_and(|c| matches!(c, Cell::Block { .. })) && !ui.ctx().egui_wants_keyboard_input() {
                 let (space, del, enter, left, right, up, down) = ui.input(|i| {
                     (
                         i.key_pressed(egui::Key::Space),

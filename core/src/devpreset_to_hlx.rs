@@ -203,22 +203,26 @@ impl DevicePreset {
                     notes.push(format!("{} has no .hlx name; left out.", cat.model_name(model)));
                     continue;
                 };
-                let params: Vec<ParamValue> = cat
-                    .default_values(model)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (id, vt, def))| (id, vt, s.values.get(i).and_then(number).unwrap_or(def)))
-                    .collect();
+                // The listed knobs, and the value after them when the pedal has one (a delay's Trails as `@trails`).
+                let with_hidden = |m: i64, values: &[Value]| -> Vec<ParamValue> {
+                    let mut out: Vec<ParamValue> = cat
+                        .default_values(m)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (id, vt, def))| (id, vt, values.get(i).and_then(number).unwrap_or(def)))
+                        .collect();
+                    if let Some((i, id, vt, _)) = cat.hidden_value(m) {
+                        if let Some(v) = values.get(i).and_then(number) {
+                            out.push((id, vt, v));
+                        }
+                    }
+                    out
+                };
+                let params = with_hidden(model, &s.values);
                 let cab = s.paired.and_then(|c| {
                     let (cs, _) = cat.hlx_model(c)?;
                     let paired = self.paired_values(s.path, s.position);
-                    let ps: Vec<ParamValue> = cat
-                        .default_values(c)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (id, vt, def))| (id, vt, paired.get(i).and_then(number).unwrap_or(def)))
-                        .collect();
-                    Some((cs, ps))
+                    Some((cs, with_hidden(c, &paired)))
                 });
                 let (lane, position) = if s.position >= row_b { (1, s.position - row_b) } else { (0, s.position - row_a) };
                 lower_used |= lane == 1;
@@ -494,8 +498,12 @@ mod tests {
     /// folder of pedal documents from an HX Stomp.
     #[test]
     fn real_presets_survive_a_trip_through_hlx() {
-        let (Ok(dir), Some(cat_dir)) = (std::env::var("HX_PRESETS_DIR"), crate::catalog::find_dir(None)) else { return };
-        let cat = Catalog::load(&cat_dir).unwrap();
+        let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+        // HX Edit's effects list when it is installed, else the built-in one.
+        let cat = crate::catalog::find_dir(None)
+            .and_then(|d| Catalog::load(&d).ok())
+            .or_else(|| crate::catalog::builtin().and_then(|(_, pack)| Catalog::from_pack(pack).ok()))
+            .expect("an effects list");
         let mut checked = 0;
         let mut problems: Vec<String> = Vec::new();
         for e in std::fs::read_dir(dir).unwrap().flatten() {
@@ -534,8 +542,10 @@ mod tests {
                     ));
                     continue;
                 }
-                if a.kind == Kind::Block && !a.values.iter().zip(&b.values).all(|(x, y)| close(x, y)) {
-                    problems.push(format!("{tag}: values changed"));
+                // As many values too: a delay's Trails (the value after its knobs) must not be dropped.
+                if a.kind == Kind::Block && (a.values.len() != b.values.len() || !a.values.iter().zip(&b.values).all(|(x, y)| close(x, y)))
+                {
+                    problems.push(format!("{tag}: values changed ({} values, then {})", a.values.len(), b.values.len()));
                 }
                 if a.kind == Kind::Block {
                     for n in 0..original.snapshot_names().len() {

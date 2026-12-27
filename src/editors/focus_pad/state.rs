@@ -38,12 +38,12 @@ pub(in crate::editors) fn knob_order(n: usize, focus: &[usize], originals: &[(us
 /// A pad's memory (puck, Revert, Undo) belongs to one snapshot, so it never writes one snapshot's values into another.
 /// It belongs to one document too (`doc`), so two tabs with the same effect in the same place never share it.
 pub(in crate::editors) fn pad_id(doc: u64, s: &SlotView, symbol: &str, snapshot: usize) -> egui::Id {
-    egui::Id::new(("focus-pad", doc, s.path, s.position, symbol, snapshot))
+    egui::Id::unique(("focus-pad", doc, s.path, s.position, symbol, snapshot))
 }
 
 /// The same for a .hlx file's block.
 pub(in crate::editors) fn hlx_pad_id(doc: u64, file_name: &str, dsp: &str, key: &str, symbol: &str, snapshot: usize) -> egui::Id {
-    egui::Id::new(("focus-pad-hlx", doc, file_name, dsp, key, symbol, snapshot))
+    egui::Id::unique(("focus-pad-hlx", doc, file_name, dsp, key, symbol, snapshot))
 }
 
 /// What the knob grid beside the pad needs: the knobs the pad moves and the values before its first gesture.

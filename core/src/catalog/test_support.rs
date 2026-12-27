@@ -31,12 +31,16 @@ pub fn mini_hx_edit_dir() -> PathBuf {
      {"symbolicID": "TS_Out", "name": "Output", "valueType": 1, "displayType": "ts_db", "min": -20, "max": 20, "default": 0}
    ]},
   {"symbolicID": "TS_TestCab", "name": "Test Cab", "load": 7,
-   "params": [{"symbolicID": "TS_Size", "name": "Size", "valueType": 1, "displayType": "ts_percent", "min": 0, "max": 1, "default": 0.25}]},
+   "params": [
+     {"symbolicID": "TS_Size", "name": "Size", "valueType": 1, "displayType": "ts_percent", "min": 0, "max": 1, "default": 0.25},
+     {"symbolicID": "@mic", "name": "Mic", "valueType": 0, "min": 0, "max": 15, "default": 0}
+   ]},
   {"symbolicID": "TS_TestDelay", "name": "Test Delay", "mono": false, "stereo": true, "load": 20, "load_stereo": 30,
    "devices": [{"id": 2162944}],
    "params": [
      {"symbolicID": "TS_Time", "name": "Time", "valueType": 1, "displayType": "ts_time", "min": 0, "max": 2, "default": 0.5, "max_stereo": 4},
-     {"symbolicID": "TS_Mix", "name": "Mix", "valueType": 1, "displayType": "ts_percent", "min": 0, "max": 1, "default": 0.3}
+     {"symbolicID": "TS_Mix", "name": "Mix", "valueType": 1, "displayType": "ts_percent", "min": 0, "max": 1, "default": 0.3},
+     {"symbolicID": "@trails", "name": "Trails", "valueType": 2, "min": 0, "max": 1, "default": 0}
    ]},
   {"symbolicID": "TS_OldDelay", "name": "Old Delay", "load": 5,
    "params": [{"symbolicID": "TS_Time", "name": "Time", "valueType": 1, "displayType": "ts_time", "min": 0, "max": 2, "default": 0.5}]},

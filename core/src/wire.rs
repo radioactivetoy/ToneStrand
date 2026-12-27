@@ -45,6 +45,9 @@ pub struct UsbPedal {
 }
 
 pub fn list_usb_pedals() -> Vec<UsbPedal> {
+    if crate::offline::is_offline() {
+        return Vec::new();
+    }
     let Ok(devices) = nusb::list_devices() else {
         return Vec::new();
     };
@@ -68,6 +71,9 @@ pub struct UsbWire {
 
 impl UsbWire {
     pub fn open(pid: u16) -> Result<UsbWire, String> {
+        if crate::offline::is_offline() {
+            return Err(crate::offline::REFUSAL.into());
+        }
         let info = nusb::list_devices()
             .map_err(|e| e.to_string())?
             .find(|d| d.vendor_id() == LINE6_VID && d.product_id() == pid)
@@ -159,7 +165,7 @@ pub struct BoxWire {
     name: String,
     /// As the box's hello gives it.
     pid: Option<u16>,
-    ws: tungstenite::WebSocket<TcpStream>,
+    ws: tungstenite::WebSocket<BoxStream>,
     last_sent: Instant,
 }
 
@@ -167,6 +173,9 @@ impl BoxWire {
     /// Open `ws://<host>/raw` with the box's token and read its hello.
     pub fn open(host: &str, token: &str, label: &str) -> Result<BoxWire, String> {
         use tungstenite::client::IntoClientRequest;
+        if crate::offline::is_offline() {
+            return Err(crate::offline::REFUSAL.into());
+        }
         // "192.168.1.5" or, for a box behind a forwarder, "192.168.1.5:8080".
         let (host, port) = split_port(host);
         let url_host = crate::boxes::url_host(host);
@@ -178,11 +187,14 @@ impl BoxWire {
         let stream =
             TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|e| format!("the box at {host} did not answer: {e}"))?;
         let _ = stream.set_nodelay(true);
-        stream.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
-        stream.set_write_timeout(Some(BOX_WRITE_TIMEOUT)).map_err(|e| e.to_string())?;
+        // No socket timeouts at all: after one, Windows leaves the socket's state undefined and a reply that arrives at
+        // that moment can be lost. `BoxStream` reads on a thread of its own and does the timing itself.
+        let stream = BoxStream::new(stream, BOX_WRITE_TIMEOUT).map_err(|e| e.to_string())?;
         let at = if port == 80 { url_host.clone() } else { format!("{url_host}:{port}") };
         let mut req = format!("ws://{at}/raw").into_client_request().map_err(|e| e.to_string())?;
         req.headers_mut().insert("Authorization", format!("Bearer {token}").parse().map_err(|_| "bad token")?);
+        let mut stream = stream;
+        stream.wait_for_reads = Some(Duration::from_secs(5));
         let (mut ws, _) = tungstenite::client(req, stream).map_err(|e| format!("the box refused the link: {e}"))?;
 
         // The hello comes first, before any transfer.
@@ -194,6 +206,7 @@ impl BoxWire {
                 Err(e) => return Err(format!("the box did not say hello: {e}")),
             }
         };
+        ws.get_mut().wait_for_reads = None;
         let v: serde_json::Value = serde_json::from_str(&hello).map_err(|e| e.to_string())?;
         match v.get("t").and_then(|t| t.as_str()) {
             Some("hello") => {}
@@ -241,12 +254,163 @@ pub fn explain_box_error(code: &str) -> String {
     }
 }
 
-/// A read that found nothing within its time. Windows can report that as "overlapped I/O is in progress" (997) or
-/// as its own timeout codes (10060, 10035) that Rust does not always map to `WouldBlock`/`TimedOut`; none of them
-/// means the link is gone, and the next read goes on where this one stopped.
-fn is_read_timeout(e: &std::io::Error) -> bool {
-    matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
-        || (cfg!(windows) || cfg!(test)) && matches!(e.raw_os_error(), Some(997 | 10060 | 10035))
+/// The socket to a box, as tungstenite sees it, with no timeout set on the socket itself.
+///
+/// A receive timeout on a Windows socket (SO_RCVTIMEO) leaves the socket in an undefined state: the read may be
+/// cancelled just as data arrives, and that data is lost (Rust then reports error 997 or 10060). Reading on after it
+/// breaks the WebSocket framing. So reads happen on a thread that blocks without any timeout and hands over what it
+/// got; "nothing yet" is `WouldBlock` for tungstenite, which keeps a half-read frame and carries on. Writes go through
+/// a thread too, so a stalled box ends a write by closing the socket instead of by a send timeout.
+struct BoxStream {
+    sock: TcpStream,
+    chunks: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    /// What came in and has not been read yet; `pos` is how much of `ready` is used.
+    ready: Vec<u8>,
+    pos: usize,
+    /// An error (or end of stream) that came in while waiting; handed out once the data before it is read.
+    failed: Option<std::io::Result<()>>,
+    out: Option<std::sync::mpsc::Sender<Vec<u8>>>,
+    out_done: std::sync::mpsc::Receiver<std::io::Result<()>>,
+    write_timeout: Duration,
+    /// While set, a read waits this long for data instead of returning `WouldBlock` (the handshake and the hello).
+    wait_for_reads: Option<Duration>,
+}
+
+impl BoxStream {
+    fn new(sock: TcpStream, write_timeout: Duration) -> std::io::Result<Self> {
+        use std::io::Read as _;
+        use std::io::Write as _;
+        let (tx, chunks) = std::sync::mpsc::channel();
+        let mut reader = sock.try_clone()?;
+        std::thread::Builder::new().name("box-read".into()).spawn(move || {
+            let mut buf = vec![0u8; 16 * 1024];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break, // the sender is dropped: end of stream
+                    Ok(n) => {
+                        if tx.send(Ok(buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        break;
+                    }
+                }
+            }
+        })?;
+        let (out, out_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let (done_tx, out_done) = std::sync::mpsc::channel();
+        let mut writer = sock.try_clone()?;
+        std::thread::Builder::new().name("box-write".into()).spawn(move || {
+            while let Ok(bytes) = out_rx.recv() {
+                let r = writer.write_all(&bytes).and_then(|_| writer.flush());
+                if done_tx.send(r).is_err() {
+                    break;
+                }
+            }
+        })?;
+        Ok(BoxStream {
+            sock,
+            chunks,
+            ready: Vec::new(),
+            pos: 0,
+            failed: None,
+            out: Some(out),
+            out_done,
+            write_timeout,
+            wait_for_reads: None,
+        })
+    }
+
+    fn take_incoming(&mut self, got: Result<std::io::Result<Vec<u8>>, ()>) {
+        match got {
+            Ok(Ok(v)) => {
+                self.ready = v;
+                self.pos = 0;
+            }
+            Ok(Err(e)) => self.failed = Some(Err(e)),
+            Err(()) => self.failed = Some(Ok(())),
+        }
+    }
+
+    /// Wait up to `t` for something to read; true when there is (data, or the end of the stream, or an error).
+    fn wait_readable(&mut self, t: Duration) -> bool {
+        use std::sync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
+        if self.pos < self.ready.len() || self.failed.is_some() {
+            return true;
+        }
+        match self.chunks.recv_timeout(t) {
+            Ok(c) => self.take_incoming(Ok(c)),
+            Err(Timeout) => return false,
+            Err(Disconnected) => self.take_incoming(Err(())),
+        }
+        true
+    }
+}
+
+impl std::io::Read for BoxStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.ready.len() && self.failed.is_none() {
+            let got = match self.wait_for_reads {
+                Some(t) => self.chunks.recv_timeout(t).map_err(|e| match e {
+                    std::sync::mpsc::RecvTimeoutError::Timeout => Some(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+                    std::sync::mpsc::RecvTimeoutError::Disconnected => None,
+                }),
+                None => self.chunks.try_recv().map_err(|e| match e {
+                    std::sync::mpsc::TryRecvError::Empty => Some(std::io::Error::from(std::io::ErrorKind::WouldBlock)),
+                    std::sync::mpsc::TryRecvError::Disconnected => None,
+                }),
+            };
+            match got {
+                Ok(c) => self.take_incoming(Ok(c)),
+                Err(Some(e)) => return Err(e),
+                Err(None) => self.take_incoming(Err(())),
+            }
+        }
+        if self.pos < self.ready.len() {
+            let n = buf.len().min(self.ready.len() - self.pos);
+            buf[..n].copy_from_slice(&self.ready[self.pos..self.pos + n]);
+            self.pos += n;
+            return Ok(n);
+        }
+        match self.failed.take() {
+            Some(Err(e)) => Err(e),
+            _ => {
+                self.failed = Some(Ok(()));
+                Ok(0)
+            }
+        }
+    }
+}
+
+impl std::io::Write for BoxStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let gone = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        self.out.as_ref().ok_or_else(gone)?.send(buf.to_vec()).map_err(|_| gone())?;
+        match self.out_done.recv_timeout(self.write_timeout) {
+            Ok(Ok(())) => Ok(buf.len()),
+            Ok(Err(e)) => Err(e),
+            Err(_) => {
+                // The box does not take data. Closing the socket frees the writer thread; the link is over.
+                let _ = self.sock.shutdown(std::net::Shutdown::Both);
+                self.out = None;
+                Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the box stopped taking data"))
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for BoxStream {
+    fn drop(&mut self) {
+        // Frees the reader and writer threads.
+        let _ = self.sock.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 impl Wire for BoxWire {
@@ -260,8 +424,7 @@ impl Wire for BoxWire {
     }
 
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>, String> {
-        let t = timeout.max(Duration::from_millis(1));
-        let _ = self.ws.get_ref().set_read_timeout(Some(t));
+        let deadline = Instant::now() + timeout.max(Duration::from_millis(1));
         loop {
             match self.ws.read() {
                 Ok(tungstenite::Message::Binary(b)) => return Ok(b.to_vec()),
@@ -280,7 +443,13 @@ impl Wire for BoxWire {
                 }
                 Ok(tungstenite::Message::Close(_)) => return Err("the box closed the link".into()),
                 Ok(_) => continue,
-                Err(tungstenite::Error::Io(e)) if is_read_timeout(&e) => return Err(TIMEOUT.into()),
+                // Nothing more yet. A half-read frame stays in tungstenite; the next call goes on with it.
+                Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if !self.ws.get_mut().wait_readable(left) {
+                        return Err(TIMEOUT.into());
+                    }
+                }
                 Err(e) => return Err(format!("lost the box: {e}")),
             }
         }
@@ -309,22 +478,6 @@ impl Drop for BoxWire {
     fn drop(&mut self) {
         let _ = self.ws.close(None);
         let _ = self.ws.flush();
-    }
-}
-
-#[cfg(test)]
-mod read_timeout_tests {
-    use super::is_read_timeout;
-    use std::io::{Error, ErrorKind};
-
-    #[test]
-    fn windows_codes_for_nothing_arrived_are_timeouts_and_a_reset_is_not() {
-        assert!(is_read_timeout(&Error::from_raw_os_error(997)), "overlapped I/O in progress");
-        assert!(is_read_timeout(&Error::from_raw_os_error(10060)));
-        assert!(is_read_timeout(&Error::from_raw_os_error(10035)));
-        assert!(is_read_timeout(&Error::from(ErrorKind::TimedOut)));
-        assert!(!is_read_timeout(&Error::from(ErrorKind::ConnectionReset)));
-        assert!(!is_read_timeout(&Error::from_raw_os_error(10054)), "connection reset by peer");
     }
 }
 
@@ -430,6 +583,104 @@ mod box_tests {
         assert!(started.elapsed() < Duration::from_secs(20), "it gave up by itself ({:?})", started.elapsed());
         let _ = done_tx.send(());
         drop(wire);
+        server.join().unwrap();
+    }
+
+    /// One server frame by hand: FIN and opcode, then the length and the payload (unmasked, as a server sends them).
+    fn frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let mut f = vec![(if fin { 0x80 } else { 0 }) | opcode];
+        match payload.len() {
+            n if n < 126 => f.push(n as u8),
+            n => {
+                f.push(126);
+                f.extend_from_slice(&(n as u16).to_be_bytes());
+            }
+        }
+        f.extend_from_slice(payload);
+        f
+    }
+
+    /// A box whose frames arrive in small pieces with pauses about as long as the reader's wait: every message must
+    /// still come out whole and in order, however often a wait runs out in the middle of a frame.
+    #[test]
+    fn frames_that_arrive_in_pieces_around_the_wait_come_out_whole() {
+        use std::io::Write as _;
+        const MESSAGES: usize = 300;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            ws.send(tungstenite::Message::Text(r#"{"t":"hello","proto":0,"pid":1,"product":"Test"}"#.into())).unwrap();
+            let raw = ws.get_mut();
+            raw.set_nodelay(true).unwrap();
+            let mut seed = 12345u32;
+            let mut next = move || {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 16) as usize
+            };
+            for i in 0..MESSAGES {
+                let payload: Vec<u8> = (0..(40 + i % 90)).map(|k| (i + k) as u8).collect();
+                // Every third message is split in two WebSocket frames, with a pong in between (as the box's keepalive).
+                let mut bytes = if i % 3 == 0 {
+                    let (a, b) = payload.split_at(payload.len() / 2);
+                    let mut v = frame(false, 2, a);
+                    v.extend(frame(true, 10, b""));
+                    v.extend(frame(true, 0, b));
+                    v
+                } else {
+                    frame(true, 2, &payload)
+                };
+                // Cut it into pieces of 1 to 12 bytes, pausing 0 to 7 ms between them.
+                while !bytes.is_empty() {
+                    let n = (1 + next() % 12).min(bytes.len());
+                    raw.write_all(&bytes[..n]).unwrap();
+                    bytes.drain(..n);
+                    let pause = next() % 8;
+                    if pause > 0 {
+                        std::thread::sleep(Duration::from_millis(pause as u64));
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let mut wire = BoxWire::open(&format!("127.0.0.1:{port}"), "token", "test box").unwrap();
+        let mut timeouts = 0;
+        let mut got = 0;
+        while got < MESSAGES {
+            // A wait of 1 to 6 ms, so that many of them end in the middle of a frame.
+            match wire.recv(Duration::from_millis(1 + (got % 6) as u64)) {
+                Ok(b) => {
+                    let want: Vec<u8> = (0..(40 + got % 90)).map(|k| (got + k) as u8).collect();
+                    assert_eq!(b, want, "message {got}");
+                    got += 1;
+                }
+                Err(e) if e == TIMEOUT => timeouts += 1,
+                Err(e) => panic!("after {got} messages: {e}"),
+            }
+        }
+        assert!(timeouts > 50, "the waits should often run out ({timeouts})");
+        drop(wire);
+        server.join().unwrap();
+    }
+
+    /// A box that closes the link ends the read with an error, not with a wait that never finishes.
+    #[test]
+    fn a_closed_link_is_an_error_not_a_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            ws.send(tungstenite::Message::Text(r#"{"t":"hello","proto":0,"pid":1,"product":"Test"}"#.into())).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            // Dropped: the socket closes.
+        });
+        let mut wire = BoxWire::open(&format!("127.0.0.1:{port}"), "token", "test box").unwrap();
+        let started = Instant::now();
+        let e = wire.recv(Duration::from_secs(5)).unwrap_err();
+        assert!(e.contains("lost the box") || e.contains("closed"), "{e}");
+        assert!(started.elapsed() < Duration::from_secs(3));
         server.join().unwrap();
     }
 }

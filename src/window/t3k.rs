@@ -449,7 +449,7 @@ impl App {
     pub(super) fn poll_t3k(&mut self, ctx: &egui::Context) {
         self.t3k.thumbs.poll(ctx);
         // The editor's NAM capture list can ask for this page.
-        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new(OPEN_REQUEST))).unwrap_or(false) {
+        if ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::unique(OPEN_REQUEST))).unwrap_or(false) {
             self.open_t3k_page();
         }
         let mut msgs = Vec::new();
@@ -700,7 +700,8 @@ impl App {
     }
 
     /// The page for finding and downloading captures.
-    pub(super) fn t3k_page(&mut self, ctx: &egui::Context) {
+    pub(super) fn t3k_page(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         self.t3k_load();
         if self.t3k.signed_in() && self.t3k.results.is_none() && !self.t3k.searching && self.t3k.message.is_none() {
             self.t3k_search(ctx, 1);
@@ -719,13 +720,13 @@ impl App {
         let t = &mut self.t3k;
         // The details of the picked capture, beside the grid.
         if t.signed_in() && t.selected.is_some() {
-            egui::SidePanel::right("t3k_detail")
-                .exact_width(420.0)
+            egui::Panel::right("t3k_detail")
+                .exact_size(420.0)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 6, right: 18, top: 18, bottom: 12 }))
-                .show(ctx, |ui| detail(ui, t, &have_models, &mut act));
+                .show(ui, |ui| detail(ui, t, &have_models, &mut act));
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(i) = theme::segmented(ui, &["On the pedal", "On this computer", "TONE3000"], 2) {
                     act = Some(Act::Back(i));
@@ -950,7 +951,7 @@ impl App {
         if sort_changed {
             act = Some(Act::Search(1));
         }
-        if let Some(name) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::new(CREATOR_CLICK))) {
+        if let Some(name) = ctx.data_mut(|d| d.remove_temp::<String>(egui::Id::unique(CREATOR_CLICK))) {
             act = Some(Act::Creator(name));
         }
         match act {
@@ -1023,7 +1024,7 @@ fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
     let label = RichText::new(text).size(14.0).color(if on { on_accent() } else { ink() });
     let mut b = egui::Button::new(label).min_size(Vec2::new(0.0, 30.0)).corner_radius(egui::CornerRadius::same(15));
     b = if on { b.fill(accent_fill()) } else { b.fill(egui::Color32::TRANSPARENT).stroke(Stroke::new(1.0_f32, line())) };
-    ui.add(b).clicked()
+    crate::theme::add_steady(ui, b).clicked()
 }
 
 /// Big numbers short: 1,313 and 100K and 1.2M.
@@ -1052,7 +1053,7 @@ fn cover(ui: &mut egui::Ui, thumbs: &mut Thumbs, url: &str, size: Vec2) -> egui:
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     ui.painter().rect_filled(rect, egui::CornerRadius::same(6), wash(30));
     if let Some(tex) = thumbs.get(ui.ctx(), url) {
-        let ts = tex.size_vec2();
+        let ts = tex.resolution_vec2();
         let (ta, ra) = (ts.x / ts.y.max(1.0), size.x / size.y.max(1.0));
         let uv = if ta > ra {
             let f = ra / ta;
@@ -1081,7 +1082,7 @@ fn creator_line(ui: &mut egui::Ui, thumbs: &mut Thumbs, tone: &Tone, now: u64) {
             let name = name.on_hover_text(format!("Show only captures by {}", tone.user.shown()));
             if name.clicked() {
                 let user = tone.user.username.clone();
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(CREATOR_CLICK), user));
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(CREATOR_CLICK), user));
             }
         }
         if tone.user.is_verified {

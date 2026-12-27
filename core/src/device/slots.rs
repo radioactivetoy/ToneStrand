@@ -30,7 +30,7 @@ pub enum SlotOp {
 }
 
 /// Copy, move or swap two preset slots of a setlist. Every slot that is about to change is kept
-/// in `backup` first, the first write is read back and compared before anything else is
+/// in `backup` first, every written slot is read back and compared before anything else is
 /// touched, and a failure stops there (the backups say where the old presets are).
 pub fn slot_op(s: &mut Session, send: &dyn Fn(Event), sl: i64, from: i64, to: i64, op: SlotOp, backup: &Path) -> Result<(), String> {
     if from == to {
@@ -41,7 +41,25 @@ pub fn slot_op(s: &mut Session, send: &dyn Fn(Event), sl: i64, from: i64, to: i6
     let names = s.presets(sl).map_err(|e| e.to_string())?;
     let name_of = |i: i64| names.get(i.max(0) as usize).cloned().unwrap_or_default();
     let a = s.fetch_slot(sl, from).map_err(|e| e.to_string())?.ok_or_else(|| format!("{} is empty: nothing to copy", label(from)))?;
-    let b = s.fetch_slot(sl, to).map_err(|e| e.to_string())?;
+    // The target's bytes are read as they are: a damaged one (cut short by a write that broke off) is kept by the backup below
+    // and may be written over by a copy or a move, but not swapped back (it is not a preset to put in the other slot).
+    let b = s.fetch_slot_raw(sl, to).map_err(|e| e.to_string())?;
+    let b = match b {
+        Some(bytes) if super::backup::is_damaged_preset(&bytes) => {
+            if op == SlotOp::Swap {
+                return Err(format!(
+                    "{} is damaged (it can't be read as a preset), so it can't be swapped. Copy or move onto it, or clear it",
+                    label(to)
+                ));
+            }
+            None
+        }
+        Some(bytes) => {
+            crate::devpreset::DevicePreset::parse(&bytes).map_err(|e| format!("{} was not read as a preset: {e}", label(to)))?;
+            Some(bytes)
+        }
+        None => None,
+    };
 
     send(Event::Busy("Backing up the slots that change...".into()));
     let changing = if op == SlotOp::Copy { vec![to] } else { vec![to, from] };
@@ -61,29 +79,46 @@ pub fn slot_op(s: &mut Session, send: &dyn Fn(Event), sl: i64, from: i64, to: i6
             backup.display()
         ));
     }
+    let kept = backup.display();
     match (op, b) {
         (SlotOp::Copy, _) => {}
         (SlotOp::Move, _) | (SlotOp::Swap, None) => {
             send(Event::Busy(format!("Emptying {}...", label(from))));
-            s.clear_slot(sl, from).map_err(|e| format!("{} was copied but {} could not be emptied ({e})", label(to), label(from)))?;
+            s.clear_slot(sl, from).map_err(|e| {
+                format!(
+                    "{to_l} now holds \"{n}\" (written and read back) and {from_l} still holds the original \"{n}\", because it could not be emptied ({e}). Nothing is lost. The preset {to_l} held before is kept in {kept}",
+                    to_l = label(to),
+                    from_l = label(from),
+                    n = name_of(from),
+                )
+            })?;
+            let left = s.fetch_slot(sl, from).map_err(|e| {
+                format!("{} was emptied but could not be read back to check ({e}): check it on the pedal. {} holds \"{}\". Backups are in {kept}", label(from), label(to), name_of(from))
+            })?;
+            if left.is_some() {
+                return Err(format!(
+                    "{from_l} still holds a preset after it was emptied. {to_l} holds \"{n}\", so the preset is in both. The preset {to_l} held before is kept in {kept}",
+                    to_l = label(to),
+                    from_l = label(from),
+                    n = name_of(from),
+                ));
+            }
         }
         (SlotOp::Swap, Some(b)) => {
             send(Event::Busy(format!("Writing {}...", label(from))));
-            let sent = s.write_slot(sl, from, &name_of(to), b).map_err(|e| {
+            let second = |why: String| {
                 format!(
-                    "{} now holds the other preset but {} could not be written ({e}); the old presets are kept in {}",
-                    label(to),
-                    label(from),
-                    backup.display()
+                    "{to_l} now holds \"{a}\" (written and read back), but {from_l} {why}. So \"{a}\" may be in both slots and \"{b}\" may be only in the backup. Both old presets are kept in {kept}; restore \"{b}\" from there",
+                    to_l = label(to),
+                    from_l = label(from),
+                    a = name_of(from),
+                    b = name_of(to),
                 )
-            })?;
+            };
+            let sent = s.write_slot(sl, from, &name_of(to), b).map_err(|e| second(format!("could not be written ({e})")))?;
             note_name(send, &name_of(to), PRESET_NAME_MAX);
-            if !reads_back_same(s, sl, from, &sent)? {
-                return Err(format!(
-                    "{} reads back different from what was written; the old presets are kept in {}",
-                    label(from),
-                    backup.display()
-                ));
+            if !reads_back_same(s, sl, from, &sent).map_err(&second)? {
+                return Err(second("reads back different from what was written".into()));
             }
         }
     }

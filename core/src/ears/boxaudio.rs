@@ -76,7 +76,8 @@ pub struct UreqBox {
 impl UreqBox {
     pub fn new(host: String, token: String) -> UreqBox {
         // A box never redirects; one that does is not the box (and would be sent the token along).
-        let agent = ureq::AgentBuilder::new().redirects(0).timeout_connect(Duration::from_secs(3)).build();
+        let agent =
+            ureq::AgentBuilder::new().resolver(crate::offline::BoxResolver).redirects(0).timeout_connect(Duration::from_secs(3)).build();
         UreqBox { host, token, agent }
     }
 }

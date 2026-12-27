@@ -142,6 +142,10 @@ pub struct LlmSettings {
     /// May the assistant write a preset into a pedal slot (`save_to_slot`)? Off until the player chooses. Every write
     /// makes a backup of the slot first, and Allowed was confirmed by the player when they picked it.
     pub slot_write: Access,
+    /// May the assistant rename, copy, move or swap preset slots (`change_slots`)? Off until the player chooses. There is no
+    /// Allowed level: every call shows a card naming each slot involved and waits for the click. Each slot that is overwritten
+    /// or emptied is backed up first.
+    pub slot_changes: Access,
     /// May the assistant read the player's `.hlx` files in the library, open one as a draft, and save a draft as a new
     /// `.hlx` there (`list_hlx_files`, `open_hlx`, `save_hlx`)? Ask each time asks before each file is written; reading
     /// needs only that it is not Off. It never overwrites a file and never touches files outside the library.
@@ -149,6 +153,10 @@ pub struct LlmSettings {
     /// May the assistant put knobs on expression pedals and take them off again (`assign_exp`, `unassign_exp` in an edit)?
     /// Ask each time makes every such edit wait for the player's click. A pedal sweep to a level past its cap always asks.
     pub controllers: Access,
+    /// May the assistant make a MIDI CC turn a block on and off (`on_off_cc` in an edit)? It rewrites the pedal's document in
+    /// the edit buffer (the pedal has no request of its own for this), so it has its own level. Ask each time makes every such
+    /// edit wait for the player's click. Never saved to a slot.
+    pub midi_cc: Access,
     /// May the assistant change one snapshot's own on/off and knob values on the pedal's loaded preset (`snapshot_on`,
     /// `snapshot_set` while live)? Only the snapshot that is switched on, and only knobs that already have a value per
     /// snapshot. Off leaves that to drafts, which can always do it. Ask each time makes each such edit wait for a click.
@@ -197,8 +205,10 @@ impl Default for LlmSettings {
             listen: false,
             levels: LevelReference::default(),
             slot_write: Access::Off,
+            slot_changes: Access::Off,
             hlx_files: Access::Off,
             controllers: Access::Off,
+            midi_cc: Access::Off,
             snapshot_edits: Access::Off,
             audition: Access::Off,
         }

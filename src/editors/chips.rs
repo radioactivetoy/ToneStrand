@@ -63,7 +63,7 @@ fn chip_font() -> egui::FontId {
 /// The name as it fits a chip: whole if it fits `CHIP_MAX_W`, else cut short with "…".
 fn fit_chip_name(ui: &egui::Ui, name: &str) -> String {
     let max_text = CHIP_MAX_W - 2.0 * CHIP_PAD;
-    let width = |s: &str| ui.fonts(|f| f.layout_no_wrap(s.to_owned(), chip_font(), Color32::WHITE).size().x);
+    let width = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), chip_font(), Color32::WHITE).size().x);
     if width(name) <= max_text {
         return name.to_owned();
     }
@@ -120,7 +120,7 @@ pub fn chip_strip(ui: &mut egui::Ui, rows: &[ChipRow], selected: &mut Option<usi
                     ui.spacing_mut().item_spacing.x = CHIP_GAP;
                     for chip in &row.chips {
                         let shown = fit_chip_name(ui, &chip.name);
-                        let text_w = ui.fonts(|f| f.layout_no_wrap(shown.clone(), chip_font(), Color32::WHITE).size().x);
+                        let text_w = ui.fonts_mut(|f| f.layout_no_wrap(shown.clone(), chip_font(), Color32::WHITE).size().x);
                         let size = Vec2::new(text_w + 2.0 * CHIP_PAD, 32.0);
                         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
                         let resp = resp.on_hover_text(chip.name.as_str());

@@ -48,7 +48,7 @@ pub fn logo(ctx: &egui::Context, which: Logo) -> Option<egui::TextureHandle> {
 /// The square logo as the window's icon.
 pub fn window_icon() -> Option<egui::IconData> {
     let img = crate::modelinfo::decode(logo_bytes(Logo::Square))?;
-    let [w, h] = img.size;
-    let rgba = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    let [w, h] = img.resolution();
+    let rgba = img.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     Some(egui::IconData { rgba, width: w as u32, height: h as u32 })
 }

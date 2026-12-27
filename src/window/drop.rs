@@ -7,8 +7,8 @@ impl App {
     /// preset library, IRs and captures into the IR library. While files hover, a hint shows.
     pub(super) fn drop_files(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
-            let screen = ctx.screen_rect();
-            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop-hint")));
+            let screen = ctx.content_rect();
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("drop-hint")));
             // The page's own background, a little see-through: the text on it is read in either palette.
             let veil = bg();
             painter.rect_filled(screen, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(veil.r(), veil.g(), veil.b(), 235));
@@ -29,7 +29,7 @@ impl App {
                 muted(),
             );
         }
-        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if dropped.is_empty() {
             return;
         }

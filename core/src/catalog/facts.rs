@@ -57,6 +57,14 @@ impl Catalog {
         self.info(number)?.params.iter().find(|p| p.id == id).cloned()
     }
 
+    /// The value a model keeps after the parameters `Helix.sym` lists, when it has one: a single cab's Mic or a delay's or
+    /// reverb's Trails. (value index, id like `@trails`, value type, default).
+    pub fn hidden_value(&self, number: i64) -> Option<(usize, String, i64, f64)> {
+        let index = self.wire_params(number).len();
+        let meta = self.param(number, index).1?;
+        meta.id.starts_with('@').then(|| (index, meta.id.clone(), meta.value_type, meta.default))
+    }
+
     /// Category name as HX Edit's catalog gives it ("Distortion", "Amp", "Cab"...).
     pub fn category_name(&self, number: i64) -> String {
         self.category(number).map(|c| c.0).unwrap_or_default()

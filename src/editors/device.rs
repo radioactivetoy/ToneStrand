@@ -84,7 +84,7 @@ pub fn device_controllers(
                 None => 4,
             }
         };
-        let tab_id = egui::Id::new("dev-ctl-tab");
+        let tab_id = egui::Id::unique("dev-ctl-tab");
         let mut tab: usize = ui
             .data(|d| d.get_temp(tab_id))
             .unwrap_or_else(|| std::env::var("TONESTRAND_CTL_TAB").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
@@ -187,6 +187,21 @@ pub fn device_controllers(
                 match c.kind {
                     2 => {
                         ui.label(format!("{block_name}: on/off"));
+                        // A block's on/off on a MIDI CC: the number can be changed and the assignment taken off, like a knob's.
+                        if c.controller == fam.midi_ctrl {
+                            ui.label(RichText::new("CC").color(muted()));
+                            let mut cc = c.cc;
+                            if ui.add(egui::DragValue::new(&mut cc).range(0..=127)).changed() {
+                                list[i].cc = cc;
+                                changed = true;
+                                if live {
+                                    cmds.push(Cmd::SetBlockCc { block: c.wire, cc: Some(cc) });
+                                }
+                            }
+                            if ui.small_button("✖").on_hover_text("Take this block's on/off off the MIDI CC").clicked() {
+                                remove = Some(i);
+                            }
+                        }
                     }
                     1 => {
                         ui.label(RichText::new("a global setting").color(muted()));
@@ -232,6 +247,29 @@ pub fn device_controllers(
                                 cmds.push(Cmd::ControllerBound { max: false, block: c.wire, cab: c.cab, index: c.index as i64, value: v });
                             }
                         }
+                        if let Some((nmin, nmax)) =
+                            bound_slider(ui, ui.scope_id().with(("dev-bound-slider", i)), &list[i].min, &list[i].max, meta.as_ref())
+                        {
+                            for (is_max, old, new) in [(false, &c.min, nmin), (true, &c.max, nmax)] {
+                                if *old != new {
+                                    if is_max {
+                                        list[i].max = new.clone();
+                                    } else {
+                                        list[i].min = new.clone();
+                                    }
+                                    changed = true;
+                                    if live {
+                                        cmds.push(Cmd::ControllerBound {
+                                            max: is_max,
+                                            block: c.wire,
+                                            cab: c.cab,
+                                            index: c.index as i64,
+                                            value: new,
+                                        });
+                                    }
+                                }
+                            }
+                        }
                         ui.label(RichText::new("to").color(muted()));
                         if let Some(v) = bound_cell(ui, &c.max, meta.as_ref()) {
                             list[i].max = v.clone();
@@ -261,7 +299,7 @@ pub fn device_controllers(
         // Adding a knob.
         ui.add_space(6.0);
         if let Some(cat) = cat {
-            ui.menu_button("+ Add knob", |ui| {
+            ui.menu_button(if tab == 3 { "+ Add" } else { "+ Add knob" }, |ui| {
                 let sources: Vec<snapshots::Source> = match tab {
                     0 => (1..=fam.fs_count).map(snapshots::Source::Footswitch).collect(),
                     1 => (1..=fam.exp_count).map(snapshots::Source::Exp).collect(),
@@ -283,6 +321,33 @@ pub fn device_controllers(
                                 let Some(m) = model else { continue };
                                 let title = if cab { format!("{} (cab)", describe(Some(cat), m).0) } else { describe(Some(cat), m).0 };
                                 ui.menu_button(title, |ui| {
+                                    // A block's own on/off can go on a MIDI CC too (not a cab's, which is not a block of its own).
+                                    if src == snapshots::Source::Midi && !cab {
+                                        let had =
+                                            list.iter().find(|c| c.kind == 2 && c.wire == s.wire_block() && c.controller == fam.midi_ctrl);
+                                        let used: Vec<i64> = list.iter().filter(|c| c.controller == fam.midi_ctrl).map(|c| c.cc).collect();
+                                        let r = ui.add_enabled(had.is_none(), egui::Button::new("On/off"));
+                                        let r = match had {
+                                            Some(h) => r.on_disabled_hover_text(format!(
+                                                "Already on CC {}: take it off first, or change the number",
+                                                h.cc
+                                            )),
+                                            None => r.on_hover_text("A MIDI CC that switches this block on and off"),
+                                        };
+                                        if r.clicked() {
+                                            // The first number not used by another MIDI assignment of this preset.
+                                            let cc = (1..=127).find(|n| !used.contains(n)).unwrap_or(1);
+                                            if preset.set_block_cc(s.wire_block(), Some(cc)) {
+                                                list = preset.controllers();
+                                                *dirty = true;
+                                                if live {
+                                                    cmds.push(Cmd::SetBlockCc { block: s.wire_block(), cc: Some(cc) });
+                                                }
+                                            }
+                                            ui.close();
+                                        }
+                                        ui.separator();
+                                    }
                                     for (k, (id, vt, _)) in cat.default_values(m).into_iter().enumerate() {
                                         let (label, meta) = cat.param(m, k);
                                         let label = if label.is_empty() { id } else { label };
@@ -323,7 +388,7 @@ pub fn device_controllers(
                                                 list.insert(at, c);
                                                 changed = true;
                                             }
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                     }
                                 });
@@ -341,7 +406,11 @@ pub fn device_controllers(
         let c = list.remove(i);
         changed = true;
         if live {
-            cmds.push(Cmd::UnassignController { block: c.wire, cab: c.cab, index: c.index as i64 });
+            cmds.push(if c.kind == 2 {
+                Cmd::SetBlockCc { block: c.wire, cc: None }
+            } else {
+                Cmd::UnassignController { block: c.wire, cab: c.cab, index: c.index as i64 }
+            });
         }
     }
     if changed {

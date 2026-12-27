@@ -91,6 +91,17 @@ impl App {
                 l.controllers = ctl;
                 changed = true;
             }
+            let mut midi = l.midi_cc;
+            if access_row(
+                ui,
+                "Switch blocks on and off from MIDI",
+                &[Access::Off, Access::Ask, Access::Allowed],
+                &mut midi,
+                "Lets the assistant make a MIDI CC number turn a block on and off (for a MIDI foot controller or a DAW), and take it off again, on the loaded preset or in a draft. On the pedal it rewrites the preset in the edit buffer (the pedal has no request of its own for this), checks it by reading it back, and never saves to a slot. Ask each time shows the change and waits for your click. Not tried on a pedal yet.",
+            ) {
+                l.midi_cc = midi;
+                changed = true;
+            }
             let mut hlx = l.hlx_files;
             if access_row(
                 ui,
@@ -117,6 +128,17 @@ impl App {
                     l.slot_write = slot;
                     changed = true;
                 }
+            }
+            let mut moves = l.slot_changes;
+            if access_row(
+                ui,
+                "Rename, copy, move and swap slots",
+                &[Access::Off, Access::Ask],
+                &mut moves,
+                "Off: the assistant can only suggest it. Ask each time: it shows every slot involved, what each holds now and what it will hold, and waits for your click, so there is no \"Allowed\" level. A slot that is replaced or emptied is backed up first (Pedal backups in your library). The preset loaded on the pedal is never replaced or emptied.",
+            ) {
+                l.slot_changes = moves;
+                changed = true;
             }
             let mut listen = if l.listen { Access::Ask } else { Access::Off };
             if access_row(

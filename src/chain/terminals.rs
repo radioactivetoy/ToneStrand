@@ -81,11 +81,11 @@ impl Chain<'_> {
         ];
         for (rect, text, salt, sel, hit, term, info) in terminals {
             let Some(term) = term else { continue };
-            let r = ui.interact(rect, ui.id().with((self.id, salt)), egui::Sense::click());
+            let r = ui.interact(rect, ui.scope_id().with((self.id, salt)), egui::Sense::click());
             io_box(ui, rect, text, self.selected == sel, r.hovered());
             terminal_caption(ui, rect.center(), &term.label);
             crate::theme::focus_ring(ui, &r, 20);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, info));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, info));
             let r = if term.tip.is_empty() { r } else { r.on_hover_text(&term.tip) };
             if r.clicked() {
                 hits.push(hit());

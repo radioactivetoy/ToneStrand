@@ -3,33 +3,33 @@
 use super::*;
 
 impl App {
-    pub(super) fn central(&mut self, ctx: &egui::Context) {
+    pub(super) fn central(&mut self, ui: &mut egui::Ui) {
         if self.view == View::Library {
-            return self.library_page(ctx);
+            return self.library_page(ui);
         }
         if self.view == View::Settings {
-            return self.settings_page(ctx);
+            return self.settings_page(ui);
         }
         if self.view == View::Irs {
-            return self.irs_page(ctx);
+            return self.irs_page(ui);
         }
         if self.view == View::Tests {
-            return self.tests_page(ctx);
+            return self.tests_page(ui);
         }
 
-        self.update_banner(ctx);
+        self.update_banner(ui);
         if self.storage_warning() {
-            egui::TopBottomPanel::top("storage-warning")
+            egui::Panel::top("storage-warning")
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 0 }))
-                .show(ctx, |ui| self.storage_card(ui));
+                .show(ui, |ui| self.storage_card(ui));
         }
-        self.catalog_card(ctx);
-        self.getting_started_card(ctx);
+        self.catalog_card(ui);
+        self.getting_started_card(ui);
         if !self.docs.is_empty() {
-            return self.studio_central(ctx);
+            return self.studio_central(ui);
         }
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(14))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(14))).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(80.0);
                 if let Some(t) = theme::logo(ui.ctx(), theme::Logo::WithName) {
@@ -44,17 +44,17 @@ impl App {
 
     /// A short "Getting started" card on the editor page until the person has connected a pedal
     /// once (or dismisses it): up to three steps (the HX Edit one only when no effects list is loaded), with what the program can already see.
-    fn getting_started_card(&mut self, ctx: &egui::Context) {
+    fn getting_started_card(&mut self, ui: &mut egui::Ui) {
         if self.settings.hide_getting_started || self.connected.is_some() || self.screenshot.is_some() {
             return;
         }
         let mut hide = false;
         let found_usb = self.usb.first().map(|p| p.product.clone());
         let found_box = self.boxes.first().map(|b| if b.name.is_empty() { b.host.clone() } else { b.name.clone() });
-        egui::TopBottomPanel::top("getting-started")
+        egui::Panel::top("getting-started")
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 0 }))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 theme::card(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new("Getting started").size(16.0).strong());
@@ -112,17 +112,17 @@ impl App {
 
     /// Without HX Edit's files there are no effect names, ranges or pictures: say so on the
     /// editor page, with a way to point at its folder.
-    fn catalog_card(&mut self, ctx: &egui::Context) {
+    fn catalog_card(&mut self, ui: &mut egui::Ui) {
         if self.catalog.is_some() || self.catalog_card_hidden {
             return;
         }
         let mut choose = false;
         let mut again = false;
         let mut hide = false;
-        egui::TopBottomPanel::top("no-catalog")
+        egui::Panel::top("no-catalog")
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 0 }))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 theme::card(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new("HX Edit was not found").size(16.0).strong().color(orange()));

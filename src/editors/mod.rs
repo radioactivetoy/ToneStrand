@@ -42,13 +42,13 @@ pub use studio::{studio_strip_device, studio_strip_hlx, studio_strip_hxtra};
 /// A short message for the person, shown for a few seconds above the chain.
 pub fn note(ctx: &egui::Context, msg: &str) {
     let now = ctx.input(|i| i.time);
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("editor-note"), (msg.to_owned(), now)));
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("editor-note"), (msg.to_owned(), now)));
 }
 
 /// The message from note(), while it's recent.
 pub fn current_note(ctx: &egui::Context) -> Option<String> {
     let now = ctx.input(|i| i.time);
-    ctx.data(|d| d.get_temp::<(String, f64)>(egui::Id::new("editor-note"))).filter(|(_, t)| now - t < 6.0).map(|(m, _)| m)
+    ctx.data(|d| d.get_temp::<(String, f64)>(egui::Id::unique("editor-note"))).filter(|(_, t)| now - t < 6.0).map(|(m, _)| m)
 }
 
 /// Which part of an editor to draw: 0 everything, 1 only the chain (and what's above it),

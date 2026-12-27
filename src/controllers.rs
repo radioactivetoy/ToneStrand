@@ -62,13 +62,13 @@ fn add_menu(
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                     if allow_onoff && ui.button(RichText::new("On / Off").strong()).clicked() {
                         out = Some((b.clone(), None));
-                        ui.close_menu();
+                        ui.close();
                     }
                     for k in knobs_of(json, &b) {
                         let (name, _, _) = knob_meta(cat, &b, &k);
                         if ui.button(name).clicked() {
                             out = Some((b.clone(), Some(k)));
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 });
@@ -125,6 +125,7 @@ fn knob_row(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catalo
                         .custom_parser(|s| crate::catalog::parse_shown(param.as_ref(), s)),
                 )
                 .changed();
+            let c4 = heel_toe_slider(ui, ui.scope_id().with((&b.dsp, &b.key, knob)), &mut a, &mut z, min, max, param.as_ref());
             ui.label(RichText::new("to").color(muted()));
             let c2 = ui
                 .add(
@@ -142,7 +143,7 @@ fn knob_row(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catalo
             } else {
                 false
             };
-            if c1 || c2 || c3 {
+            if c1 || c2 || c3 || c4 {
                 snapshots::assign(json, b, knob, Some(src), a, z, Some(c));
                 *dirty = true;
             }
@@ -158,9 +159,68 @@ fn knob_row(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catalo
     });
 }
 
+/// One slider with two handles for the heel and toe values. The handles can't cross, so which end is the heel is kept apart:
+/// the slider shows the lower and higher of the two, and a "Flip" button swaps them (a reversed sweep, heel above toe, stays
+/// possible, and typing exact values in the boxes still works). The handle values are rounded to the knob's own step.
+pub(crate) fn heel_toe_slider(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    a: &mut f64,
+    z: &mut f64,
+    min: f64,
+    max: f64,
+    param: Option<&crate::catalog::Param>,
+) -> bool {
+    if max <= min {
+        return false;
+    }
+    // Which way round it is when both ends are equal (then the numbers can't say).
+    let mut reversed = if a != z { *a > *z } else { ui.data(|d| d.get_temp(id)).unwrap_or(false) };
+    ui.data_mut(|d| d.insert_temp(id, reversed));
+    let (mut lo, mut hi) = (a.min(*z).clamp(min, max), a.max(*z).clamp(min, max));
+    let before = (lo, hi);
+    let mut changed = false;
+    ui.scope(|ui| {
+        let sp = ui.spacing_mut();
+        sp.slider_width = if crate::theme::touch() { 140.0 } else { 110.0 };
+        if crate::theme::touch() {
+            sp.interact_size.y = 38.0;
+        }
+        let step = crate::catalog::shown_step(param, lo, min, max);
+        let mut slider = egui::RangeSlider::new(&mut lo, &mut hi, min..=max)
+            .show_value(false)
+            .custom_formatter(|n, _| crate::catalog::format_value(param, n))
+            .custom_parser(|s| crate::catalog::parse_shown(param, s));
+        // Whole steps for choices and counts; smooth otherwise.
+        if param.is_some_and(|p| p.value_type != 1) && step > 0.0 {
+            slider = slider.step_by(step);
+        }
+        if ui.add(slider).changed() && (lo, hi) != before {
+            (*a, *z) = heel_toe(lo, hi, reversed);
+            changed = true;
+        }
+        if ui.selectable_label(reversed, "Flip").on_hover_text("Swap the ends: the pedal sweeps the other way round").clicked() {
+            std::mem::swap(a, z);
+            reversed = !reversed;
+            ui.data_mut(|d| d.insert_temp(id, reversed));
+            changed = true;
+        }
+    });
+    changed
+}
+
+/// The heel and toe values for the slider's lower and higher handle: swapped when the sweep runs the other way round.
+fn heel_toe(lo: f64, hi: f64, reversed: bool) -> (f64, f64) {
+    if reversed {
+        (hi, lo)
+    } else {
+        (lo, hi)
+    }
+}
+
 pub fn panel(ui: &mut egui::Ui, json: &mut serde_json::Value, cat: Option<&Catalog>, dirty: &mut bool) {
     let fam = snapshots::family(json);
-    let id = ui.id().with("controllers-tab");
+    let id = ui.scope_id().with("controllers-tab");
     let mut tab: Tab = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| {
         match std::env::var("TONESTRAND_CTL_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
             Some(1) => Tab::Expression,
@@ -345,7 +405,7 @@ fn command_center_ui(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: &mu
 
     let rows = slots_for_family(fam);
     let all_slots: Vec<CmdSlot> = rows.iter().flatten().cloned().collect();
-    let sel_id = ui.id().with("cc-selected-slot");
+    let sel_id = ui.scope_id().with("cc-selected-slot");
     let mut selected_key: String = ui
         .data(|d| d.get_temp::<String>(sel_id))
         .filter(|k| all_slots.iter().any(|s| &s.key == k))
@@ -370,7 +430,7 @@ fn command_center_ui(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: &mu
                 crate::theme::focus_ring(ui, &resp, 8);
                 resp.widget_info(|| {
                     egui::WidgetInfo::labeled(
-                        egui::WidgetType::Button,
+                        egui::Role::Button,
                         true,
                         format!("{}{}", slot.title, if active_cmd.is_some() { ", has a command" } else { ", empty" }),
                     )
@@ -607,7 +667,7 @@ pub fn device_command_center(
         if !left.is_empty() {
             rows.push(left);
         }
-        let sel_id = egui::Id::new("dev-cc-selected");
+        let sel_id = egui::Id::unique("dev-cc-selected");
         let mut sel: usize = ui.data(|d| d.get_temp(sel_id)).unwrap_or(0usize).min(slots.len() - 1);
         for row in &rows {
             ui.horizontal_wrapped(|ui| {
@@ -624,7 +684,7 @@ pub fn device_command_center(
                     crate::theme::focus_ring(ui, &resp, 8);
                     resp.widget_info(|| {
                         egui::WidgetInfo::labeled(
-                            egui::WidgetType::Button,
+                            egui::Role::Button,
                             true,
                             format!("{}{}", slot.title, if in_use { ", has a command" } else { ", empty" }),
                         )
@@ -793,5 +853,17 @@ pub fn device_command_center(
                     cmds.push(crate::device::Cmd::SetCommandValues { snapshot: snap, slot: i, args: args.clone() });
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::heel_toe;
+
+    #[test]
+    fn slider_ends_keep_the_direction() {
+        assert_eq!(heel_toe(0.2, 0.9, false), (0.2, 0.9));
+        // A reversed sweep (heel above toe) stays reversed when a handle moves.
+        assert_eq!(heel_toe(0.1, 0.6, true), (0.6, 0.1));
     }
 }

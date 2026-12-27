@@ -5,7 +5,13 @@ use super::*;
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> App {
-        let (settings, settings_note) = Settings::load_reporting();
+        let (mut settings, settings_note) = Settings::load_reporting();
+        // An inspected test run without a pedal (see inspect.rs): no Box search, no saved Box, no assistant.
+        if crate::offline::is_offline() {
+            settings.discover_boxes = false;
+            settings.saved.clear();
+            settings.llm.enabled = false;
+        }
         theme::set_accent(settings.accent);
         // TONESTRAND_THEME=light|dark|system overrides the setting for one run (for pictures).
         let theme_choice = std::env::var("TONESTRAND_THEME").unwrap_or_else(|_| settings.theme.clone());
@@ -32,6 +38,10 @@ impl App {
         // TONESTRAND_CHAIN_H=300: the chain area's height in points, as if the divider had been dragged (for pictures).
         if let Some(h) = std::env::var("TONESTRAND_CHAIN_H").ok().and_then(|v| v.parse::<f32>().ok()) {
             app.settings.chain_height = h;
+        }
+        // TONESTRAND_LIST=closed starts with the preset list dragged shut (for pictures).
+        if std::env::var("TONESTRAND_LIST").is_ok_and(|v| v == "closed") {
+            app.settings.list_open = false;
         }
         app.pin_override = std::env::var("TONESTRAND_PIN").is_ok_and(|v| v == "1");
         if let Some(v) = std::env::var("TONESTRAND_T3K").ok().filter(|v| v == "demo" || v == "demo-detail") {

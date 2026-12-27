@@ -53,6 +53,8 @@ pub struct Library {
     pub cache: PresetCache,
     /// An import is copying files in the background. Set by the window.
     pub importing: bool,
+    /// The names the search box suggests (collected when the box is clicked into).
+    pub vocab: crate::suggest::Vocab,
 }
 
 /// What a scan reads from a preset file, kept by path with the size and date it had, so a file that has not changed
@@ -368,6 +370,27 @@ impl Library {
         self.setlists = setlists;
     }
 
+    /// The names a search can find, for the suggestions under the search box: preset names, folders, effects,
+    /// snapshots and tags (as "#tag", which shows the presets with exactly that tag).
+    pub fn suggestions(&self) -> crate::suggest::Vocab {
+        let mut v = crate::suggest::Vocab::default();
+        for e in &self.entries {
+            v.add("Preset", &e.name);
+            v.add("Folder", &e.setlist);
+            for (b, _) in &e.blocks {
+                v.add("Effect", b);
+            }
+            for s in &e.snapshots {
+                v.add("Snapshot", s);
+            }
+            for t in &e.tags {
+                v.add("Tag", &format!("#{t}"));
+            }
+        }
+        v.finish();
+        v
+    }
+
     /// Searching looks in every folder, whichever one is picked.
     fn searching(&self) -> bool {
         !self.search.trim().is_empty()
@@ -417,7 +440,26 @@ impl Library {
         // Wraps onto a second line in a narrow window instead of pushing controls out of sight.
         ui.horizontal_wrapped(|ui| {
             let w = ui.available_width() - 580.0;
-            theme::search_box(ui, &mut self.search, "Search names, folders, effects, snapshots or #tags...", w.max(200.0));
+            let (resp, clicked_in) = theme::search_box_suggest(
+                ui,
+                "library_search",
+                &mut self.search,
+                "Search names, folders, effects, snapshots or #tags...",
+                w.max(200.0),
+                &self.vocab,
+            );
+            if clicked_in {
+                self.vocab = self.suggestions();
+            }
+            // For a picture (TONESTRAND_SEARCH): type this into the box and click into it, once.
+            if let Ok(typed) = std::env::var("TONESTRAND_SEARCH") {
+                let done = ui.make_persistent_id("picture-search-typed");
+                if !ui.data(|d| d.get_temp::<bool>(done).unwrap_or(false)) && !self.entries.is_empty() {
+                    ui.data_mut(|d| d.insert_temp(done, true));
+                    self.search = typed;
+                    resp.request_focus();
+                }
+            }
             ui.label(RichText::new("Sort").small().color(muted()));
             if let Some(s) = theme::segmented(ui, &["Name", "Newest"], self.sort) {
                 self.sort = s;
@@ -521,7 +563,7 @@ impl Library {
                     });
                     return;
                 }
-                egui::ScrollArea::vertical().id_salt("library").auto_shrink([false, false]).drag_to_scroll(!theme::carrying(ui.ctx())).show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("library").auto_shrink([false, false]).scroll_source(theme::drag_scroll_source(ui.ctx())).show(ui, |ui| {
                     if self.grid {
                         // Rows of cards that fit the width (at least 250 + 24 margin wide), grown to fill the row.
                         let per_row = ((ui.available_width() + 10.0) / (274.0 + 10.0)).floor().max(1.0) as usize;
@@ -549,7 +591,7 @@ impl Library {
     fn menu(&self, ui: &mut egui::Ui, e: &Entry, can_send: bool, actions: &mut Vec<Action>) {
         if ui.button("Open in editor").clicked() {
             actions.push(Action::Open(e.path.clone()));
-            ui.close_menu();
+            ui.close();
         }
         let send = ui.add_enabled(can_send, egui::Button::new("Send to the picked pedal slot"));
         let send = send
@@ -561,17 +603,17 @@ impl Library {
             .on_disabled_hover_text("Connect and pick a slot in the pedal list first");
         if send.clicked() {
             actions.push(Action::SendToPedal(e.path.clone()));
-            ui.close_menu();
+            ui.close();
         }
         ui.menu_button("Move to folder", |ui| {
             if ui.button("Top folder").clicked() {
                 actions.push(Action::MoveTo(e.path.clone(), String::new()));
-                ui.close_menu();
+                ui.close();
             }
             for s in &self.setlists {
                 if ui.button(s).clicked() {
                     actions.push(Action::MoveTo(e.path.clone(), s.clone()));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -585,10 +627,10 @@ impl Library {
                         next.push(t.clone());
                     }
                     actions.push(Action::SetTags(e.path.clone(), next));
-                    ui.close_menu();
+                    ui.close();
                 }
             }
-            let id = ui.id().with(("new-tag", &e.path));
+            let id = ui.scope_id().with(("new-tag", &e.path));
             let mut text: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
             let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text("New tag, then Enter").desired_width(150.0));
             if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !clean_tag(&text).is_empty() {
@@ -596,14 +638,14 @@ impl Library {
                 next.push(text.clone());
                 actions.push(Action::SetTags(e.path.clone(), next));
                 text.clear();
-                ui.close_menu();
+                ui.close();
             }
             ui.data_mut(|d| d.insert_temp(id, text));
         });
         ui.separator();
         if ui.button(RichText::new("Delete...").color(bad())).clicked() {
             actions.push(Action::Delete(e.path.clone()));
-            ui.close_menu();
+            ui.close();
         }
     }
 
@@ -665,7 +707,7 @@ impl Library {
         crate::theme::focus_ring(ui, &resp, 10);
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 true,
                 format!("{}, {}", e.name, if e.pedal_file { "pedal preset" } else { "hlx preset" }),
             )
@@ -714,7 +756,7 @@ impl Library {
         crate::theme::focus_ring(ui, &resp, 10);
         resp.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 true,
                 format!("{}, {}", e.name, if e.pedal_file { "pedal preset" } else { "hlx preset" }),
             )
@@ -880,5 +922,38 @@ mod tests {
         let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_766_750_000);
         assert_eq!(changed_text(Some(t)).as_deref(), Some("Changed 26 Dec 2025"));
         assert_eq!(changed_text(None), None);
+    }
+}
+
+#[cfg(test)]
+mod suggestion_tests {
+    use super::*;
+
+    #[test]
+    fn suggestions_for_thousands_of_presets_are_quick_and_capped() {
+        let mut lib = Library::default();
+        for i in 0..8000 {
+            lib.entries.push(Entry {
+                path: PathBuf::from(format!("p{i}.hlx")),
+                name: format!("Preset {i} {}", ["Plexi", "Clean", "Fuzz", "Brit"][i % 4]),
+                setlist: format!("Folder {}", i % 40),
+                pedal_file: false,
+                blocks: (0..8).map(|b| (format!("Effect {}", (i + b) % 300), Color32::WHITE)).collect(),
+                modified: None,
+                snapshots: vec![format!("Snap {}", i % 6)],
+                tags: vec![format!("tag{}", i % 20)],
+                hxtra: false,
+            });
+        }
+        let t = std::time::Instant::now();
+        let v = lib.suggestions();
+        let built = t.elapsed();
+        let t = std::time::Instant::now();
+        let found = v.find("pl");
+        let looked = t.elapsed();
+        eprintln!("build {built:?} ({} names), lookup {looked:?}", v.len());
+        assert_eq!(found.len(), crate::suggest::LIMIT);
+        assert!(v.find("#tag1").iter().any(|i| i.kind == "Tag"));
+        assert!(built.as_millis() < 2000, "{built:?}");
     }
 }

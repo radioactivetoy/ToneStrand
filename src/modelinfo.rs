@@ -92,7 +92,7 @@ pub fn photo(ctx: &egui::Context, symbol: &str) -> Option<egui::TextureHandle> {
 }
 
 fn image(ui: &mut egui::Ui, tex: &egui::TextureHandle, max: Vec2) {
-    let size = tex.size_vec2();
+    let size = tex.resolution_vec2();
     let scale = (max.x / size.x).min(max.y / size.y).min(1.5);
     ui.add(egui::Image::new(tex).fit_to_exact_size(size * scale));
 }

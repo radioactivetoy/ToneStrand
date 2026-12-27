@@ -111,7 +111,7 @@ mod tests {
             w.write_image_data(&vec![200u8; 800 * 400 * 4]).unwrap();
         }
         let img = decode(&png).unwrap();
-        assert_eq!(img.size, [360, 180]);
+        assert_eq!(img.resolution(), [360, 180]);
         assert!(decode(b"not a picture").is_err());
     }
 

@@ -118,3 +118,29 @@ the split path, were not checked separately.
 - [ ] Live tab: click the line between two effects, "Add an effect here", pick one: it lands between them, the later
       effects move one place along (on the unit too), and their footswitches and snapshot settings go with them
 - [ ] The same on a split path, on a line inside the parallel part: the split and merge stay around the same effects
+
+## 11. A block's on/off on a MIDI CC (assistant; not run on a pedal yet)
+
+The assistant's `on_off_cc` rewrites the loaded preset's document in the edit buffer (the pedal has no request of its own
+for this) and reads it back. Nothing is written to a slot. Take a spare preset, or one you can reload without saving.
+
+- [ ] Settings > Tests (Ctrl+Shift+T), tick "live edit", run: the step "Block on/off on a MIDI CC" passes (CC 127 read
+      back, taken off again, other assignments unchanged) and the preset is reloaded afterwards
+- [ ] Settings > Assistant > "Switch blocks on and off from MIDI": Off by default. Switch it to "Ask each time"; ask the
+      assistant to put the amp on and off from MIDI CC 102: a card appears, and after "Allow" the pedal keeps working
+- [ ] In the editor's Controllers card (or HX Edit), the block's on/off shows MIDI CC 102
+- [ ] Send CC 102 from a MIDI device (value 127, then 0): the block switches on and off
+- [ ] "Undo all" in the assistant strip takes the CC off again; the other controller assignments (snapshots, footswitch,
+      expression pedal) are as before
+- [ ] Reload the preset from the pedal without saving: nothing was stored
+
+## 12. Assistant slot changes (not tried on a pedal)
+
+Only write to slot 42B (and read from any slot). Settings > Assistant > "Rename, copy, move and swap slots" = Ask each time.
+
+1. Rename: ask the assistant to rename 42B. The card names 42B and the new name. After the click the pedal's list shows it, and the preset in 42B is unchanged.
+2. Copy into 42B: ask it to copy any other slot (not the loaded one) to 42B. The card names both. A backup of the old 42B appears in Pedal backups, and 42B shows the copied name.
+3. Decline: click Decline on a card. Nothing changes.
+4. Loaded slot: with 42B loaded, ask it to copy another slot onto 42B. It must refuse and say to load another preset first.
+5. Move and swap each write a second slot (move empties the source, swap rewrites it), so they need one more spare slot (for example 42A). With only 42B they are covered by the fake-pedal tests of `slot_op` (copy, move, swap, with backups and read-back).
+

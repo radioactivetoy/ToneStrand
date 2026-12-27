@@ -46,6 +46,15 @@ pub struct Shared {
     pub inbox: VecDeque<Vec<u8>>,
     /// How many times the session called `Wire::idle` (the keepalive of a link such as the Box's).
     pub idles: usize,
+    /// After a service on the control channel is opened, queue one more acknowledgement from that channel (as a real
+    /// pedal does now and then), which a reader that takes any frame for an answer will mistake for the next one.
+    pub stray_ack_after_control_open: bool,
+    /// Count (and, with `ignore_early_opens`, ignore) a service opened while the pedal's answer to that channel's
+    /// hello is still unread: the session went on before the pedal had been heard.
+    pub ignore_early_opens: bool,
+    pub early_opens: usize,
+    /// Ignore this many service opens altogether (the pedal does not confirm them).
+    pub ignore_opens: usize,
 }
 
 pub struct FakePedal {
@@ -110,8 +119,24 @@ impl FakePedal {
             let (Some(txn), Some(opcode)) = (msg.get(key::TXN).and_then(Value::as_i64), msg.get(key::OPCODE).and_then(Value::as_i64))
             else {
                 // Opening a service: just confirm.
+                let unread_hello =
+                    self.shared.lock().unwrap().inbox.iter().any(|b| Frame::decode_stream(b).0.iter().any(|fr| fr.src == ch));
+                {
+                    let mut s = self.shared.lock().unwrap();
+                    if unread_hello {
+                        s.early_opens += 1;
+                    }
+                    if (unread_hello && s.ignore_early_opens) || s.ignore_opens > 0 {
+                        s.ignore_opens = s.ignore_opens.saturating_sub(1);
+                        continue;
+                    }
+                }
                 let ack = self.frame(ch, host, MSG_ACK, &[]);
                 self.shared.lock().unwrap().inbox.push_back(ack);
+                if ch == ChannelId::CONTROL.device && self.shared.lock().unwrap().stray_ack_after_control_open {
+                    let stray = self.frame(ch, host, MSG_ACK, &[]);
+                    self.shared.lock().unwrap().inbox.push_back(stray);
+                }
                 continue;
             };
             let args = msg.get(key::ARGS).cloned().unwrap_or(Value::Nil);
@@ -456,6 +481,11 @@ fn tagged_document(tag: &str) -> Vec<u8> {
 /// A pedal that really stores presets in eight slots (slot index -> name and document).
 /// Writes to `corrupt` come back changed, as a failing flash would.
 fn pedal_with(slots: &[(i64, &str, Vec<u8>)], corrupt: Option<i64>) -> (Session, Slots) {
+    pedal_with_faults(slots, corrupt, false)
+}
+
+/// As `pedal_with`; with `ignore_clear` emptying a slot does nothing.
+fn pedal_with_faults(slots: &[(i64, &str, Vec<u8>)], corrupt: Option<i64>, ignore_clear: bool) -> (Session, Slots) {
     let store: Slots = Arc::new(Mutex::new(slots.iter().map(|(i, n, d)| (*i, (n.to_string(), d.clone()))).collect::<HashMap<_, _>>()));
     let st = store.clone();
     let (s, _) = open(move |opcode, args| {
@@ -482,7 +512,9 @@ fn pedal_with(slots: &[(i64, &str, Vec<u8>)], corrupt: Option<i64>) -> (Session,
                 Reply::Ok(Value::Nil)
             }
             op::CLEAR_SLOT => {
-                st.lock().unwrap().remove(&index);
+                if !ignore_clear {
+                    st.lock().unwrap().remove(&index);
+                }
                 Reply::Ok(Value::Nil)
             }
             _ => friendly(opcode, args),
@@ -1231,4 +1263,491 @@ fn a_save_stops_when_the_table_cannot_be_put_in_order() {
     assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was saved"))), "{}", events.len());
     assert!(!ops_of(&shared).contains(&op::SAVE_PRESET));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The Trails switch of a delay the pedal holds without it: the pedal stores it only once it has been set, so the document is
+/// written back to the edit buffer with the value added (and no slot is written).
+#[test]
+fn the_live_trails_switch_adds_the_value_the_pedal_does_not_have_yet() {
+    use crate::device::Cmd;
+    use crate::devpreset::block_slot;
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+    let doc = crate::devpreset::DevicePreset::path_for_tests(vec![block_slot(&cat, delay, None, true, true)]);
+    assert_eq!(doc.slot_at(0).unwrap().values.len(), 2, "the pedal has no Trails value yet");
+    let (mut s, shared, pedal) = holding(doc, |_| false);
+    run_one(&mut s, Cmd::SetHidden { block: 0, cab: false, index: 2, value: Value::Bool(true) });
+    let held = pedal.lock().unwrap().clone();
+    assert_eq!(held.slot_at(0).unwrap().values.get(2), Some(&Value::Bool(true)), "Trails is on");
+    let reqs = shared.lock().unwrap().requests.clone();
+    assert!(!reqs.iter().any(|(o, _)| [op::WRITE_SLOT_NAMED, op::SAVE_PRESET].contains(o)), "nothing is saved");
+}
+
+/// A one-block document with two snapshots, a table of assignments big enough for any unit and a knob on snapshots.
+fn doc_for_block_cc() -> crate::devpreset::DevicePreset {
+    use crate::devpreset::block_slot;
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let mut doc = crate::devpreset::DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true)]).with_snapshots_for_tests(2);
+    if let Some(t) = doc.tone.get_mut(4) {
+        *t = Value::Array((0..24).map(|_| Value::Nil).collect(), crate::msgpack::AUTO);
+    }
+    assert!(doc.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0)));
+    doc
+}
+
+/// A block's on/off on a MIDI CC goes through the edit buffer only: one write of the document, read back and checked, nothing
+/// stored in a slot, nothing saved; taking it off writes again, and the knob's snapshot values stay as they were.
+#[test]
+fn a_blocks_midi_cc_is_written_to_the_edit_buffer_only_and_read_back() {
+    use crate::device::Cmd;
+    let doc = doc_for_block_cc();
+    let snaps = doc.snapshot_controlled();
+    let (mut s, shared, pedal) = holding(doc, |_| false);
+    run_one(&mut s, Cmd::SetBlockCc { block: 0, cc: Some(102) });
+    assert_eq!(pedal.lock().unwrap().block_cc(0), Some(102));
+    assert_eq!(pedal.lock().unwrap().snapshot_controlled(), snaps);
+    let events = run_one(&mut s, Cmd::SetBlockCc { block: 0, cc: None });
+    assert_eq!(pedal.lock().unwrap().block_cc(0), None);
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.contains("taken off"))), "{:?}", events.len());
+    let reqs = shared.lock().unwrap().requests.clone();
+    assert_eq!(reqs.iter().filter(|(o, _)| *o == op::WRITE_EDIT_BUFFER).count(), 2, "one write each time");
+    assert!(!reqs.iter().any(|(o, _)| [op::WRITE_SLOT_NAMED, op::SAVE_PRESET].contains(o)), "no slot is written, nothing is saved");
+}
+
+/// A document the change can't be made in is refused before anything is written.
+#[test]
+fn a_blocks_midi_cc_is_refused_without_writing_when_the_document_has_no_room() {
+    use crate::device::Cmd;
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let doc = crate::devpreset::DevicePreset::path_for_tests(vec![crate::devpreset::block_slot(&cat, amp, None, true, true)]);
+    let (mut s, shared, _) = holding(doc, |_| false);
+    let events = run_one(&mut s, Cmd::SetBlockCc { block: 0, cc: Some(5) });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("no room"))));
+    assert!(!shared.lock().unwrap().requests.iter().any(|(o, _)| *o == op::WRITE_EDIT_BUFFER));
+}
+
+#[test]
+fn a_swap_that_fails_on_the_second_write_says_what_each_slot_holds() {
+    let (a, b) = (tagged_document("A"), tagged_document("B"));
+    // The first write (slot 2) is fine; the second (slot 1) comes back changed.
+    let (mut s, slots) = pedal_with(&[(1, "Alpha", a.clone()), (2, "Beta", b.clone())], Some(1));
+    let dir = scratch_dir("swap-second");
+    let e = slot_op(&mut s, &quiet, 0, 1, 2, SlotOp::Swap, &dir).unwrap_err();
+    assert!(e.contains("\"Alpha\" (written and read back)") && e.contains("reads back different") && e.contains("restore \"Beta\""), "{e}");
+    assert_eq!(slots.lock().unwrap()[&2], ("Alpha".to_owned(), a.clone()), "the first slot holds the copy");
+    let mut got = kept(&dir);
+    got.sort();
+    let mut want = vec![a, b];
+    want.sort();
+    assert_eq!(got, want, "both old presets are in the backup folder");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_move_whose_source_is_not_really_emptied_is_reported_and_loses_nothing() {
+    let a = tagged_document("A");
+    let (mut s, slots) = pedal_with_faults(&[(1, "Alpha", a.clone())], None, true);
+    let dir = scratch_dir("move-clear");
+    let e = slot_op(&mut s, &quiet, 0, 1, 3, SlotOp::Move, &dir).unwrap_err();
+    assert!(e.contains("still holds a preset after it was emptied") && e.contains("in both"), "{e}");
+    let st = slots.lock().unwrap();
+    assert_eq!(st[&1].1, a);
+    assert_eq!(st[&3].1, a);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a write that broke off leaves in a slot: the start of a preset document, cut short.
+fn cut_short_document() -> Vec<u8> {
+    let whole = tagged_document("CUT");
+    let cut = whole[..whole.len() / 2].to_vec();
+    assert!(crate::devpreset::DevicePreset::parse(&cut).is_err(), "the test document must not parse");
+    cut
+}
+
+fn damaged_files(dir: &std::path::Path) -> Vec<Vec<u8>> {
+    std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "damaged"))
+                .filter_map(|e| std::fs::read(e.path()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A slot a write cut short can still be cleared, saved over and restored into: its raw bytes are kept, and the person is told.
+#[test]
+fn a_damaged_slot_can_be_written_over_after_its_bytes_are_kept() {
+    use crate::device::Cmd;
+    use crate::devpreset::{key as dkey, DevicePreset};
+    let cut = cut_short_document();
+    let note = |events: &[Event]| events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("no ordinary backup")));
+
+    // Clear
+    let dir = scratch_dir("damaged-clear");
+    let (mut s, shared) = holding_slot(cut.clone());
+    let events = run_one(&mut s, Cmd::Clear { setlist: 0, index: 2, backup: dir.clone() });
+    assert!(note(&events), "the person is told");
+    assert!(ops_of(&shared).contains(&op::CLEAR_SLOT), "cleared");
+    assert_eq!(damaged_files(&dir), vec![cut.clone()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Save on pedal
+    let dir = scratch_dir("damaged-save");
+    let (mut s, shared) = holding_slot(cut.clone());
+    let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+    assert!(note(&events));
+    assert!(ops_of(&shared).contains(&op::SAVE_PRESET));
+    assert_eq!(damaged_files(&dir), vec![cut.clone()]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Restore / the assistant's save to a slot (both are a slot write)
+    let empty = || Value::map(vec![(dkey::KIND, Value::int(8)), (dkey::BODY, Value::Nil)]);
+    let loaded = DevicePreset::path_for_tests(vec![empty(), empty()]).encode_checked().unwrap();
+    let doc = loaded.clone();
+    let dir = scratch_dir("damaged-write");
+    let stored = cut.clone();
+    let (mut s, shared) = open(move |opcode, args| match opcode {
+        op::READ_PRESET => Reply::Ok(Value::Bin(loaded.clone(), 0xc4)),
+        op::FETCH_PRESET => Reply::Ok(Value::Bin(stored.clone(), 0xc4)),
+        _ => friendly(opcode, args),
+    });
+    let events = run_one(&mut s, Cmd::WriteSlot { setlist: 0, index: 2, name: "A".into(), doc, backup: dir.clone() });
+    assert!(note(&events));
+    assert_eq!(writes_made(&shared), 2, "BEGIN and the write went out");
+    assert_eq!(damaged_files(&dir), vec![cut.clone()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Only a preset cut short may be written over. A dead link, or an answer that is not a preset at all, still stops the write.
+#[test]
+fn a_failed_read_still_stops_the_write_but_a_damaged_slot_does_not() {
+    use crate::device::Cmd;
+    // The pedal does not answer the read: the link is bad, not the slot.
+    let dir = scratch_dir("silent-fetch");
+    let (mut s, shared) = open(|opcode, args| if opcode == op::FETCH_PRESET { Reply::Silent } else { friendly(opcode, args) });
+    let events = run_one(&mut s, Cmd::Clear { setlist: 0, index: 2, backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(_))));
+    assert!(!ops_of(&shared).contains(&op::CLEAR_SLOT), "not cleared");
+    assert!(damaged_files(&dir).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // An answer that is not a preset (no header): not a damaged preset, so the slot is left alone.
+    for reply in [Value::int(1), Value::Bin(b"junk junk junk".to_vec(), 0xc4)] {
+        let dir = scratch_dir("odd-answer");
+        let (mut s, shared) =
+            open(move |opcode, args| if opcode == op::FETCH_PRESET { Reply::Ok(reply.clone()) } else { friendly(opcode, args) });
+        let events = run_one(&mut s, Cmd::Clear { setlist: 0, index: 2, backup: dir.clone() });
+        assert!(events.iter().any(|e| matches!(e, Event::Error(_))));
+        assert!(!ops_of(&shared).contains(&op::CLEAR_SLOT));
+        assert!(damaged_files(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Copy and move may land on a damaged slot (its bytes are kept); a swap with it is refused before anything is written.
+#[test]
+fn a_damaged_slot_can_be_copied_onto_but_not_swapped() {
+    use crate::device::{Cmd, SlotOp};
+    let cut = cut_short_document();
+    let good = tagged_document("GOOD");
+    let run = |op_kind: SlotOp| {
+        let dir = scratch_dir("damaged-slotop");
+        let (cut, good) = (cut.clone(), good.clone());
+        let (mut s, shared) = open(move |opcode, args| match opcode {
+            op::FETCH_PRESET => {
+                let i = args.get(key::PRESET_INDEX).and_then(Value::as_i64).unwrap_or(-1);
+                Reply::Ok(Value::Bin(if i == 3 { cut.clone() } else { good.clone() }, 0xc4))
+            }
+            op::LIST_PRESETS => {
+                let name = |n: &str| Value::Map(vec![(Value::int(0), Value::map(vec![(key::NAME, Value::str(n))]))], AUTO);
+                Reply::Ok(Value::Array(vec![name("\0"), name("\0"), name("Good\0"), name("Cut\0")], AUTO))
+            }
+            _ => friendly(opcode, args),
+        });
+        let events = run_one(&mut s, Cmd::SlotOp { setlist: 0, from: 2, to: 3, op: op_kind, backup: dir.clone() });
+        let wrote = writes_made(&shared) > 0;
+        let kept_cut = damaged_files(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        (events, wrote, kept_cut)
+    };
+    let (events, wrote, kept_cut) = run(SlotOp::Copy);
+    assert!(wrote, "{:?}", events.iter().filter_map(|e| if let Event::Error(m) = e { Some(m.clone()) } else { None }).collect::<Vec<_>>());
+    assert_eq!(kept_cut, vec![cut.clone()]);
+    let (_, wrote, _) = run(SlotOp::Move);
+    assert!(wrote);
+    let (events, wrote, kept_cut) = run(SlotOp::Swap);
+    assert!(!wrote && kept_cut.is_empty());
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("damaged"))));
+}
+
+#[test]
+fn a_late_frame_from_an_earlier_step_is_not_taken_for_the_answer_to_the_next_hello() {
+    // The pedal sends one acknowledgement more than the session expects while the control channel is opened. Taken
+    // for the next channel's answer, it sent the data channel's service open before the pedal had answered its hello,
+    // and a pedal that ignores such an open left the session unconfirmed.
+    let (fake, shared) = FakePedal::new(friendly);
+    {
+        let mut s = shared.lock().unwrap();
+        s.stray_ack_after_control_open = true;
+        s.ignore_early_opens = true;
+    }
+    let mut s = Session::open(Box::new(fake)).unwrap_or_else(|e| panic!("session didn't open: {e}"));
+    assert_eq!(shared.lock().unwrap().early_opens, 0, "every service open waited for its own hello's answer");
+    assert_eq!(s.preset_info().unwrap().1, 4);
+}
+
+#[test]
+fn a_channel_the_pedal_does_not_confirm_is_tried_once_more_on_a_new_link() {
+    let made = Arc::new(Mutex::new(Vec::<Arc<Mutex<Shared>>>::new()));
+    let log = made.clone();
+    let session = Session::open_retrying(
+        move || {
+            let (fake, shared) = FakePedal::new(friendly);
+            // The first link: the pedal does not confirm the first service that is opened.
+            if log.lock().unwrap().is_empty() {
+                shared.lock().unwrap().ignore_opens = 1;
+            }
+            log.lock().unwrap().push(shared);
+            Ok(Box::new(fake) as Box<dyn Wire>)
+        },
+        Duration::from_millis(1),
+    );
+    let mut s = session.unwrap_or_else(|e| panic!("did not open: {e}"));
+    assert_eq!(s.preset_info().unwrap().1, 4);
+    let made = made.lock().unwrap();
+    assert_eq!(made.len(), 2, "one retry");
+    // Nothing but opening steps went out on the first link: no request, no data beyond the service opens.
+    assert!(made[0].lock().unwrap().requests.is_empty());
+}
+
+#[test]
+fn a_second_failure_and_other_failures_are_not_tried_again() {
+    // Never confirmed on either link: one retry, then the error.
+    let tries = Arc::new(Mutex::new(0));
+    let t = tries.clone();
+    let e = Session::open_retrying(
+        move || {
+            *t.lock().unwrap() += 1;
+            let (fake, shared) = FakePedal::new(friendly);
+            shared.lock().unwrap().ignore_opens = 100;
+            Ok(Box::new(fake) as Box<dyn Wire>)
+        },
+        Duration::from_millis(1),
+    )
+    .err()
+    .expect("it cannot open");
+    assert!(e.contains("did not confirm"), "{e}");
+    assert_eq!(*tries.lock().unwrap(), 2);
+
+    // A link that fails is not tried again.
+    let tries = Arc::new(Mutex::new(0));
+    let t = tries.clone();
+    let e = Session::open_retrying(
+        move || {
+            *t.lock().unwrap() += 1;
+            Err("the box did not answer".to_string())
+        },
+        Duration::from_millis(1),
+    )
+    .err()
+    .expect("no wire");
+    assert!(e.contains("did not answer"));
+    assert_eq!(*tries.lock().unwrap(), 1);
+}
+
+/// How the fake pedal treats a knob's new MIDI assignment.
+#[derive(Clone, Copy, PartialEq)]
+enum Assigns {
+    /// Every command takes effect at once.
+    Honest,
+    /// A new assignment is finalised at the first read of the preset: it goes back to CC 1 and -15 to +15 whatever was set
+    /// before that read (the pedal's creating the assignment is not done when its answer comes).
+    ResetsAtFirstRead,
+    /// The number and ends are acknowledged and never kept.
+    Ignores,
+}
+
+const DEFAULT_ENDS: (f32, f32) = (-15.0, 15.0);
+
+/// A pedal holding a loaded preset that also takes the controller commands (assign, ends, number) as `how` says.
+fn holding_controllers(doc: crate::devpreset::DevicePreset, how: Assigns) -> (Session, Arc<Mutex<crate::devpreset::DevicePreset>>) {
+    use crate::devpreset::Ctl;
+    let pedal = Arc::new(Mutex::new(doc));
+    let held = pedal.clone();
+    let fresh: Arc<Mutex<Option<(i64, usize, bool)>>> = Arc::new(Mutex::new(None));
+    let (s, _) = open(move |opcode, args| {
+        let (block, index, cab) = (
+            args.get(key::BLOCK).and_then(Value::as_i64).unwrap_or(0),
+            args.get(key::PARAM_INDEX).and_then(Value::as_i64).unwrap_or(0) as usize,
+            args.get(key::PATH).and_then(Value::as_i64).unwrap_or(0) != 0,
+        );
+        let edit = |f: &dyn Fn(&mut Ctl)| {
+            let mut d = held.lock().unwrap();
+            let mut list = d.controllers();
+            if let Some(c) = list.iter_mut().find(|c| c.kind == 0 && c.wire == block && c.index == index && c.cab == cab) {
+                f(c);
+            }
+            d.set_controllers(&list);
+        };
+        match opcode {
+            op::READ_PRESET => {
+                if let Some((b, i, c)) = fresh.lock().unwrap().take() {
+                    let (lo, hi) = DEFAULT_ENDS;
+                    let mut d = held.lock().unwrap();
+                    let mut list = d.controllers();
+                    if let Some(x) = list.iter_mut().find(|x| x.kind == 0 && x.wire == b && x.index == i && x.cab == c) {
+                        (x.cc, x.min, x.max) = (1, Value::F32(lo), Value::F32(hi));
+                    }
+                    d.set_controllers(&list);
+                }
+                Reply::Ok(Value::Bin(held.lock().unwrap().encode_checked().unwrap(), 0xc4))
+            }
+            op::ASSIGN_CONTROLLER => {
+                let controller = args.get(74).and_then(Value::as_i64).unwrap_or(0);
+                let mut d = held.lock().unwrap();
+                let mut list = d.controllers();
+                list.retain(|c| !(c.kind == 0 && c.wire == block && c.index == index && c.cab == cab));
+                if controller != 0 {
+                    let mut c = Ctl::knob(controller, block, index);
+                    c.cab = cab;
+                    (c.cc, c.min, c.max) =
+                        (args.get(71).and_then(Value::as_i64).unwrap_or(1), Value::F32(DEFAULT_ENDS.0), Value::F32(DEFAULT_ENDS.1));
+                    c.snaps = vec![None; d.snapshot_names().len()];
+                    let at =
+                        list.iter().position(|x| (x.controller, x.wire, x.index) > (c.controller, c.wire, c.index)).unwrap_or(list.len());
+                    list.insert(at, c);
+                    if how == Assigns::ResetsAtFirstRead {
+                        *fresh.lock().unwrap() = Some((block, index, cab));
+                    }
+                }
+                d.set_controllers(&list);
+                Reply::Ok(Value::Nil)
+            }
+            op::CONTROLLER_MIN | op::CONTROLLER_MAX if how != Assigns::Ignores => {
+                let v = args.get(key::VALUE).cloned().unwrap_or(Value::Nil);
+                edit(&|c| if opcode == op::CONTROLLER_MAX { c.max = v.clone() } else { c.min = v.clone() });
+                Reply::Ok(Value::Nil)
+            }
+            op::CONTROLLER_CC if how != Assigns::Ignores => {
+                let n = args.get(71).and_then(Value::as_i64).unwrap_or(1);
+                edit(&|c| c.cc = n);
+                Reply::Ok(Value::Nil)
+            }
+            _ => friendly(opcode, args),
+        }
+    });
+    (s, pedal)
+}
+
+fn midi_of(doc: &crate::devpreset::DevicePreset) -> i64 {
+    crate::snapshots::family_of_device(doc.guess_device()).midi_ctrl
+}
+
+/// What the pedal holds for knob 0 of block 0: (controller, CC, low end, high end).
+fn knob0(doc: &crate::devpreset::DevicePreset) -> Option<(i64, i64, f64, f64)> {
+    doc.controllers()
+        .into_iter()
+        .find(|c| c.kind == 0 && c.wire == 0 && c.index == 0)
+        .map(|c| (c.controller, c.cc, c.min.as_f64().unwrap_or(f64::NAN), c.max.as_f64().unwrap_or(f64::NAN)))
+}
+
+fn last_document(events: &[Event]) -> Option<crate::devpreset::DevicePreset> {
+    events.iter().rev().find_map(|e| match e {
+        Event::Document { blob: Some(b), .. } => crate::devpreset::DevicePreset::parse(b).ok(),
+        _ => None,
+    })
+}
+
+fn assign_knob_cc() -> crate::device::Cmd {
+    let doc = doc_for_block_cc();
+    crate::device::Cmd::AssignKnobCc {
+        block: 0,
+        cab: false,
+        index: 0,
+        controller: midi_of(&doc),
+        cc: 5,
+        min: Value::F32(-10.0),
+        max: Value::F32(10.0),
+    }
+}
+
+#[test]
+fn a_knob_on_a_midi_cc_is_checked_on_the_pedal_and_the_window_ends_up_with_the_pedals_own_copy() {
+    for how in [Assigns::Honest, Assigns::ResetsAtFirstRead] {
+        let doc = doc_for_block_cc();
+        let midi = midi_of(&doc);
+        let (mut s, pedal) = holding_controllers(doc, how);
+        let events = run_one(&mut s, assign_knob_cc());
+        assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.starts_with("Knob on MIDI CC"))), "{:?}", events.len());
+        assert_eq!(knob0(&pedal.lock().unwrap()), Some((midi, 5, -10.0, 10.0)));
+        assert_eq!(knob0(&last_document(&events).unwrap()), Some((midi, 5, -10.0, 10.0)), "the last copy the window gets is the pedal's");
+        // Changing the number and range of the same knob goes the same way.
+        let mut again = assign_knob_cc();
+        if let crate::device::Cmd::AssignKnobCc { cc, max, .. } = &mut again {
+            (*cc, *max) = (6, Value::F32(3.0));
+        }
+        let events = run_one(&mut s, again);
+        assert!(events.iter().any(|e| matches!(e, Event::Done(_))));
+        assert_eq!(knob0(&pedal.lock().unwrap()), Some((midi, 6, -10.0, 3.0)));
+    }
+}
+
+/// What the old way left behind: the four commands one after the other, each with the refresh the assign command does, so the
+/// last copy the window got was the one from before the number and ends were set.
+#[test]
+fn sending_the_assign_and_then_the_values_separately_leaves_the_window_with_a_stale_copy() {
+    use crate::device::Cmd;
+    let doc = doc_for_block_cc();
+    let midi = midi_of(&doc);
+    let (mut s, pedal) = holding_controllers(doc, Assigns::ResetsAtFirstRead);
+    let (tx, rx) = std::sync::mpsc::channel();
+    for c in [
+        Cmd::AssignController { block: 0, cab: false, index: 0, controller: midi, cc: 1 },
+        Cmd::ControllerBound { max: false, block: 0, cab: false, index: 0, value: Value::F32(-10.0) },
+        Cmd::ControllerBound { max: true, block: 0, cab: false, index: 0, value: Value::F32(10.0) },
+        Cmd::ControllerCc { block: 0, cab: false, index: 0, cc: 5 },
+        Cmd::Disconnect,
+    ] {
+        tx.send(c).unwrap();
+    }
+    let events = Mutex::new(Vec::new());
+    crate::device::run(&mut s, &rx, &|e| events.lock().unwrap().push(e));
+    let events = events.into_inner().unwrap();
+    assert_eq!(knob0(&pedal.lock().unwrap()), Some((midi, 5, -10.0, 10.0)), "the pedal itself did take the values");
+    assert_eq!(
+        knob0(&last_document(&events).unwrap()),
+        Some((midi, 1, f64::from(DEFAULT_ENDS.0), f64::from(DEFAULT_ENDS.1))),
+        "but the window was last given the copy from right after the assign"
+    );
+}
+
+#[test]
+fn a_pedal_that_does_not_keep_the_number_and_range_is_reported_with_what_it_holds() {
+    let doc = doc_for_block_cc();
+    let midi = midi_of(&doc);
+    let (mut s, pedal) = holding_controllers(doc, Assigns::Ignores);
+    let events = run_one(&mut s, assign_knob_cc());
+    let err = events.iter().find_map(|e| match e {
+        Event::Error(m) if m.contains("did not keep") => Some(m.clone()),
+        _ => None,
+    });
+    let err = err.expect("an error");
+    assert!(err.contains("holds CC 1 from -15") && err.contains("asked CC 5 from -10"), "{err}");
+    assert!(!events.iter().any(|e| matches!(e, Event::Done(m) if m.starts_with("Knob on MIDI CC"))));
+    assert_eq!(knob0(&last_document(&events).unwrap()), knob0(&pedal.lock().unwrap()), "the window shows what the pedal holds");
+    assert_eq!(knob0(&pedal.lock().unwrap()).map(|k| k.0), Some(midi));
+}
+
+#[test]
+fn a_knob_on_another_controller_is_left_alone_by_the_midi_command() {
+    let doc = doc_for_block_cc();
+    let (mut s, pedal) = holding_controllers(doc, Assigns::Honest);
+    run_one(&mut s, crate::device::Cmd::AssignController { block: 0, cab: false, index: 0, controller: 1, cc: 4 });
+    let events = run_one(&mut s, assign_knob_cc());
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("another controller"))));
+    assert_eq!(pedal.lock().unwrap().controllers().iter().filter(|c| c.wire == 0 && c.index == 0).count(), 1);
+    assert_eq!(knob0(&pedal.lock().unwrap()).map(|k| k.0), Some(1));
 }

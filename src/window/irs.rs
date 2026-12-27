@@ -191,17 +191,18 @@ impl App {
         }
     }
 
-    pub(super) fn irs_page(&mut self, ctx: &egui::Context) {
+    pub(super) fn irs_page(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
         if self.irs_local {
             if self.t3k.page_open {
-                return self.t3k_page(ctx);
+                return self.t3k_page(ui);
             }
-            return self.tones_page(ctx);
+            return self.tones_page(ui);
         }
         let connected = self.connected.is_some() && self.link.is_some();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let pick = theme::segmented(ui, &["On the pedal", "On this computer", "TONE3000"], 0);
                     if pick.is_some_and(|i| i >= 1) {
@@ -373,11 +374,11 @@ impl App {
                                         let into = self.tones.folder();
                                         if ui.button("Download to the library").clicked() {
                                             cmd = Some(Cmd::ExportIrs { slots: vec![(slot, n.clone())], folder: into });
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                         if ui.button("Rename...").clicked() {
                                             self.ir_rename = Some((slot, n.clone()));
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                         ui.separator();
                                         if ui.button(RichText::new("Remove").color(bad())).clicked() {
@@ -385,7 +386,7 @@ impl App {
                                                 format!("Remove {} \"{n}\" from the pedal?\nPresets that use it will have an empty IR.", slot + 1),
                                                 Cmd::DeleteIrs { slots: vec![slot], backup: backup.clone() },
                                             ));
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                     });
                                 } else {
@@ -394,7 +395,7 @@ impl App {
                                             self.ir_sel.clear();
                                             self.ir_sel.insert(slot);
                                             upload = true;
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                     });
                                 }
@@ -446,7 +447,7 @@ impl App {
     }
 
     /// The IR and NAM library on this computer (the IRs page's second view).
-    pub(super) fn tones_page(&mut self, ctx: &egui::Context) {
+    pub(super) fn tones_page(&mut self, ui: &mut egui::Ui) {
         let connected = self.connected.is_some() && self.link.is_some();
         // Connected but the IR list not read yet (connected while this view was open): read it once.
         if connected && self.irs.is_none() && self.busy.is_none() && !self.tones_list_asked {
@@ -462,7 +463,7 @@ impl App {
         let mut get_captures = false;
         let actions = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::same(18)))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     match theme::segmented(ui, &["On the pedal", "On this computer", "TONE3000"], 1) {
                         Some(0) => back = true,

@@ -81,7 +81,12 @@ pub fn url_host(host: &str) -> String {
 
 fn agent() -> ureq::Agent {
     // A box never redirects; one that does is not the box (and would be sent the saved token along).
-    ureq::AgentBuilder::new().redirects(0).timeout_connect(Duration::from_secs(3)).timeout(Duration::from_secs(5)).build()
+    ureq::AgentBuilder::new()
+        .resolver(crate::offline::BoxResolver)
+        .redirects(0)
+        .timeout_connect(Duration::from_secs(3))
+        .timeout(Duration::from_secs(5))
+        .build()
 }
 
 fn read_json(r: Result<ureq::Response, ureq::Error>) -> Result<(u16, serde_json::Value), String> {
@@ -264,6 +269,9 @@ pub fn lookup_local_names_once(tx: Sender<BoxInfo>) {
 
 /// Returns true when a box answered (or the receiver is gone).
 fn lookup_pass(tx: &Sender<BoxInfo>) -> bool {
+    if crate::offline::is_offline() {
+        return true;
+    }
     let mut found = false;
     for (name, product) in
         [("tonestrandbox.local", "ToneStrand Box"), ("helrigbox.local", "Helrig Box"), ("tonerelay.local", "ToneRelay box")]

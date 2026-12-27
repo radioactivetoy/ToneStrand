@@ -13,29 +13,29 @@ const DIVIDER_H: f32 = 12.0;
 impl App {
     /// The editor: the open presets' tabs, the chain on a large canvas with
     /// the controllers under it, and the selected block's panel docked at the bottom.
-    pub(super) fn studio_central(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::ZERO)).show(ctx, |ui| {
-            egui::TopBottomPanel::top("studio-tabs")
+    pub(super) fn studio_central(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin::ZERO)).show(ui, |ui| {
+            egui::Panel::top("studio-tabs")
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 14, right: 14, top: 6, bottom: 4 }))
-                .show_inside(ui, |ui| self.tabs(ui));
+                .show(ui, |ui| self.tabs(ui));
             if self.docs.is_empty() {
                 ui.ctx().request_repaint();
                 return;
             }
             let i = self.active.min(self.docs.len() - 1);
             // The open preset's own bar, right under its tab.
-            egui::TopBottomPanel::top("studio-preset-bar")
+            egui::Panel::top("studio-preset-bar")
                 .show_separator_line(true)
                 .frame(egui::Frame::new().fill(card_bg()).inner_margin(egui::Margin::symmetric(14, 7)))
-                .show_inside(ui, |ui| self.studio_preset_bar(ui, i));
+                .show(ui, |ui| self.studio_preset_bar(ui, i));
             // The pinned effects list takes the right side, when the window has the room.
             if (self.settings.pin_effects || self.pin_override) && editors::can_pin(ui.ctx()) {
-                egui::SidePanel::right("pinned-effects")
+                egui::Panel::right("pinned-effects")
                     .resizable(false)
-                    .exact_width(300.0)
+                    .exact_size(300.0)
                     .frame(egui::Frame::new().fill(card_bg()).inner_margin(egui::Margin::same(10)))
-                    .show_inside(ui, |ui| self.pinned_panel(ui, i));
+                    .show(ui, |ui| self.pinned_panel(ui, i));
             }
             // The layout is global: 0 normal, 1 chain maximized, 2 block panel maximized.
             let layout = self.layout_override.unwrap_or(self.settings.editor_layout);
@@ -46,16 +46,16 @@ impl App {
             let canvas_max = (avail * 0.6).max(220.0);
             // Heights measured last frame: the chain's own (per preset; not in the block layout, where
             // the strip's height is not the chain's), the chain header row, the dock header, the strip.
-            let h_id = egui::Id::new(("studio-canvas-h", i));
+            let h_id = egui::Id::unique(("studio-canvas-h", i));
             let chain_h: f32 = ui.data(|d| d.get_temp(h_id)).unwrap_or(260.0);
-            let hdr_id = egui::Id::new("studio-canvas-hdr");
+            let hdr_id = egui::Id::unique("studio-canvas-hdr");
             let hdr_h: f32 = ui.data(|d| d.get_temp(hdr_id)).unwrap_or(ui.spacing().interact_size.y);
             // A line of note above the chain, when there is one; the Maximize button floats over the chain's
             // top right, in line with the first path's title, and takes no row of its own.
             let hdr_extra = if editors::current_note(ui.ctx()).is_some() { hdr_h } else { 0.0 };
-            let dock_id = egui::Id::new("studio-dock-h");
+            let dock_id = egui::Id::unique("studio-dock-h");
             let dock_h: f32 = ui.data(|d| d.get_temp(dock_id)).unwrap_or(56.0);
-            let strip_id = egui::Id::new("studio-strip-h");
+            let strip_id = egui::Id::unique("studio-strip-h");
             let strip_h: f32 = ui.data(|d| d.get_temp(strip_id)).unwrap_or(34.0);
             let canvas_h = match layout {
                 1 => (avail - dock_h).max(220.0),
@@ -64,12 +64,12 @@ impl App {
                 _ if self.settings.chain_height > 0.0 => self.settings.chain_height.clamp(CHAIN_MIN_H, (avail - DOCK_MIN_H).max(CHAIN_MIN_H)),
                 _ => chain_h.min(canvas_max) + 18.0 + hdr_extra,
             };
-            egui::TopBottomPanel::top("studio-canvas")
+            egui::Panel::top("studio-canvas")
                 .resizable(false)
-                .exact_height(canvas_h)
+                .exact_size(canvas_h)
                 .show_separator_line(true)
                 .frame(egui::Frame::new().fill(bg()).inner_margin(egui::Margin { left: 18, right: 18, top: 6, bottom: 10 }))
-                .show_inside(ui, |ui| {
+                .show(ui, |ui| {
                     if layout == 2 {
                         // A strip of the chain's blocks (one row per path and lane, to pick the one whose knobs
                         // are below), with the help and restore button at the right of the first row.
@@ -134,14 +134,14 @@ Drag an effect to move it; right-click for more.",
             // The divider between the two: drag it to give the chain or the knobs more room (kept for next time);
             // a double click goes back to fitting the chain.
             if layout == 0 {
-                egui::TopBottomPanel::top("studio-divider")
+                egui::Panel::top("studio-divider")
                     .resizable(false)
-                    .exact_height(DIVIDER_H)
+                    .exact_size(DIVIDER_H)
                     .show_separator_line(false)
                     .frame(egui::Frame::new().fill(bg()))
-                    .show_inside(ui, |ui| {
+                    .show(ui, |ui| {
                         let r = ui.max_rect();
-                        let resp = ui.interact(r, egui::Id::new("studio-divider-drag"), egui::Sense::click_and_drag());
+                        let resp = ui.interact(r, egui::Id::unique("studio-divider-drag"), egui::Sense::click_and_drag());
                         let active = resp.hovered() || resp.dragged();
                         if active {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
@@ -165,11 +165,11 @@ Drag an effect to move it; right-click for more.",
                     });
             }
             // ...and the block (or controllers) panel gets all the rest.
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(panel()).inner_margin(egui::Margin::symmetric(14, 8))).show_inside(
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(panel()).inner_margin(egui::Margin::symmetric(14, 8))).show(
                 ui,
                 |ui| {
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(BLOCK_PANEL_RECT), ui.max_rect()));
-                    let tab_id = egui::Id::new("studio-dock-tab");
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique(BLOCK_PANEL_RECT), ui.max_rect()));
+                    let tab_id = egui::Id::unique("studio-dock-tab");
                     // TONESTRAND_DOCK_TAB=1 starts on Controllers (for pictures).
                     let mut tab: usize = ui
                         .data(|d| d.get_temp(tab_id))
@@ -277,14 +277,15 @@ Drag an effect to move it; right-click for more.",
 
     /// On a window narrower than a tablet (a phone), one plain line at the very top: the app is made for tablets and
     /// computers, and some pages are cut off here. Closed with a tap until the app is started again.
-    pub(super) fn phone_notice(&mut self, ctx: &egui::Context) {
-        let id = egui::Id::new("phone-notice-closed");
-        if ctx.screen_rect().width() >= PHONE_WIDTH || ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+    pub(super) fn phone_notice(&mut self, ui: &mut egui::Ui) {
+        let ctx = &ui.ctx().clone();
+        let id = egui::Id::unique("phone-notice-closed");
+        if ctx.content_rect().width() >= PHONE_WIDTH || ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
             return;
         }
-        egui::TopBottomPanel::top("phone-notice")
-            .frame(egui::Frame::new().fill(card_hi()).inner_margin(egui::Margin::symmetric(10, 6)))
-            .show(ctx, |ui| {
+        egui::Panel::top("phone-notice").frame(egui::Frame::new().fill(card_hi()).inner_margin(egui::Margin::symmetric(10, 6))).show(
+            ui,
+            |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new("ToneStrand is made for tablets and computers. On a phone some pages are cut off.").color(orange()),
@@ -293,7 +294,8 @@ Drag an effect to move it; right-click for more.",
                         ctx.data_mut(|d| d.insert_temp(id, true));
                     }
                 });
-            });
+            },
+        );
     }
 
     /// The pedal's refusal, over the top of the block panel: accent-red, until `REFUSAL_SHOWN` has passed or it is clicked
@@ -307,10 +309,10 @@ Drag an effect to move it; right-click for more.",
         }
         ctx.request_repaint_after(left);
         // Over the block panel when it was drawn this frame, else near the top of the window.
-        let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(BLOCK_PANEL_RECT))).unwrap_or_else(|| ctx.screen_rect());
+        let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique(BLOCK_PANEL_RECT))).unwrap_or_else(|| ctx.content_rect());
         let width = (panel.width() - 32.0).clamp(240.0, 720.0);
         let at = egui::pos2(panel.center().x - width / 2.0, panel.top() + 12.0);
-        let shown = egui::Area::new(egui::Id::new("refusal-banner"))
+        let shown = egui::Area::new(egui::Id::unique("refusal-banner"))
             .order(egui::Order::Foreground)
             .fixed_pos(at)
             .sense(egui::Sense::click())

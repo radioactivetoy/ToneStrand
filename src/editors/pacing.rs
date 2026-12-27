@@ -26,8 +26,8 @@ pub fn pending_still_valid(last_pass: u64, this_pass: u64) -> bool {
 /// The per-knob decision at a live send site. `moved` is the knob's new value this frame, `commit` its
 /// release (or a wheel, typed or keyboard edit). Keeps the last send time and an unsent change in egui
 /// temp memory under `key`. A release with no unsent change still sends, as a commit always did.
-pub fn live_send(ui: &egui::Ui, key: impl std::hash::Hash, moved: bool, commit: bool) -> bool {
-    let id = egui::Id::new(("live-send", key));
+pub fn live_send(ui: &egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, moved: bool, commit: bool) -> bool {
+    let id = egui::Id::unique(("live-send", key));
     let pass = ui.ctx().cumulative_pass_nr();
     let (last, pending, seen): (Option<Instant>, bool, u64) = ui.data(|d| d.get_temp(id)).unwrap_or((None, false, pass));
     let pending = (pending && pending_still_valid(seen, pass)) || moved;

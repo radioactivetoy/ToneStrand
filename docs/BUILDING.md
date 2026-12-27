@@ -35,7 +35,7 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
 
 ### Patched crates (`vendor/`)
 
-`Cargo.toml` patches two crates with local copies:
+`Cargo.toml` patches four crates with local copies:
 
 - `vendor/webbrowser`: a small stand-in that opens links with the system's default handler
   (Windows `ShellExecuteW`, macOS `open`, Linux `xdg-open`). The published crate links
@@ -43,6 +43,19 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
   MSVC toolchain (`x86_64-pc-windows-msvc`) `shlwapi` is available, so remove the `webbrowser`
   line under `[patch.crates-io]` in `Cargo.toml` and delete this folder; then build once with
   the MSVC toolchain and check that a link in the window still opens. Keep it for GNU builds.
+- `vendor/windows-link`: windows-link 0.2.1 (used by eframe 0.38's Windows crates) declares Windows functions with
+  `raw-dylib`, which on the GNU toolchain makes rustc run `dlltool`, and `dlltool` runs the assembler `as`. Rustup's
+  self-contained MinGW folder has `dlltool.exe` but no `as.exe`, so such a PC cannot build it. The copy declares the functions
+  plainly on the GNU target (`src/lib.rs`) and its `build.rs` asks for the import libraries (`libkernel32.a` and the like) that
+  that same folder carries; every other target keeps the original code. Checked by linking the Windows GNU build with no
+  `dlltool` and no `as` on the path: it has the same imported DLLs as the 0.31 build. **When it can go:** when the
+  GNU toolchain no longer needs `dlltool` for `raw-dylib`, or on a machine that has MinGW binutils everywhere; remove the
+  `windows-link` line under `[patch.crates-io]` and delete the folder. The MSVC toolchain (and the release builds on GitHub) never use it.
+- `vendor/accesskit_unix`: an empty stand-in for the Linux screen reader link (accesskit_unix 0.24.2). `accesskit` is off for Linux in
+  `Cargo.toml` because the real crate needs zbus 5 (RUSTSEC-2026-0724, fixed from zbus 6.9); `accesskit_winit` still lists it as
+  an optional Linux dependency, which would keep zbus in `Cargo.lock`, so this empty crate takes its place. **When it can go:**
+  when a published accesskit_unix needs zbus 6.9 or newer: add `"accesskit"` back to the Linux eframe line in `Cargo.toml`,
+  remove the `accesskit_unix` line under `[patch.crates-io]` (also in `android/Cargo.toml`) and delete this folder.
 - `vendor/autocfg`: upstream autocfg 1.1.0 with one change in `src/lib.rs`: its check of the scratch folder no longer
   refuses a folder Windows reports as read-only (OneDrive does that for synced folders, which broke builds there).
   Elsewhere the upstream crate works: without the `[patch.crates-io]` line `cargo check` builds (checked 2026-12-07; the lock
@@ -108,8 +121,12 @@ page or file.
 | `TONESTRAND_PIN` | `1`: show the effects list pinned beside the editor (not saved) |
 | `TONESTRAND_T3K` | `demo` or `demo-detail`: with `TONESTRAND_PAGE=irs`, draw the TONE3000 page with made-up results (for pictures) |
 | `TONESTRAND_PICK` | With `TONESTRAND_OPEN` and `TONESTRAND_SELECT` (a pedal preset): open "Change the effect" on the selected block, searching for this text (for pictures) |
+| `TONESTRAND_SEARCH` | With `TONESTRAND_PAGE=library`: type this into the search box and click into it, so the suggestions show (for pictures) |
 | `TONESTRAND_GIG_DEMO` | Any value: show the Gig check window with made-up findings (for pictures) |
 | `TONESTRAND_REFUSAL` | Any value: show a made-up refusal from the pedal over the block panel (for pictures) |
+
+Test builds that another program (an assistant) can look at and click through: see [INSPECTION.md](INSPECTION.md)
+(`cargo build --features inspect`; never used by the release workflow).
 
 ## Read-only command-line tools
 

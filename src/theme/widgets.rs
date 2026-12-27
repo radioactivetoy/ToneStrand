@@ -33,12 +33,32 @@ pub fn page_title(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.label(egui::RichText::new(text).size(22.0).strong())
 }
 
+/// Adds a button whose stroke is set on the button itself (or none) without the hover shift. egui 0.38 takes the
+/// state's own stroke width out of the button's margin, so a button whose stroke is replaced afterwards moves its
+/// text by a point when the mouse is over it. With no stroke in the hovered, pressed and open states the margin is
+/// the same in every state.
+pub fn add_steady(ui: &mut egui::Ui, button: egui::Button<'_>) -> egui::Response {
+    let w = &ui.visuals().widgets;
+    let old = (w.hovered.bg_stroke, w.active.bg_stroke, w.open.bg_stroke);
+    {
+        let w = &mut ui.visuals_mut().widgets;
+        w.hovered.bg_stroke = Stroke::NONE;
+        w.active.bg_stroke = Stroke::NONE;
+        w.open.bg_stroke = Stroke::NONE;
+    }
+    let r = ui.add(button);
+    let w = &mut ui.visuals_mut().widgets;
+    (w.hovered.bg_stroke, w.active.bg_stroke, w.open.bg_stroke) = old;
+    r
+}
+
 /// A choice in a list or a row of chips, picked or not: the picked one has the same look as the page switch at the
 /// top and the segmented controls (accent fill, `on_accent()` text), the others are plain. `ui.selectable_label` takes
 /// its look from egui's text selection colours instead, which is not the same.
 pub fn choice(ui: &mut egui::Ui, on: bool, text: impl Into<String>) -> egui::Response {
     let text = egui::RichText::new(text.into()).color(if on { on_accent() } else { ink() });
-    ui.add(
+    add_steady(
+        ui,
         egui::Button::new(text)
             .fill(if on { accent_fill() } else { Color32::TRANSPARENT })
             .stroke(Stroke::NONE)
@@ -123,7 +143,7 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], current: usize) -> Option<u
                         .stroke(Stroke::NONE)
                         .corner_radius(CornerRadius::same(7))
                         .min_size(egui::vec2(78.0, 26.0));
-                    if ui.add(b).clicked() && !on {
+                    if add_steady(ui, b).clicked() && !on {
                         clicked = Some(i);
                     }
                 }
@@ -162,8 +182,57 @@ pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) 
         .stroke(Stroke::new(1.0_f32, line()))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(egui::Margin::symmetric(8, 3))
-        .show(ui, |ui| ui.add(egui::TextEdit::singleline(text).frame(false).hint_text(hint).desired_width(width)))
+        .show(ui, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::symmetric(4, 2))
+                    .align(egui::Align2::LEFT_CENTER)
+                    .hint_text(hint)
+                    .desired_width(width),
+            )
+        })
         .inner
+}
+
+/// A search box that suggests names from `vocab` while typing: the arrow keys move through them, Enter or Tab (or a
+/// click) puts the one chosen in the box, Escape closes the list. The box filters as before; this only saves typing.
+/// `id_salt` tells boxes apart. Names are collected by the caller, when the box is clicked into (see `suggest`).
+/// Returns the box's response and whether it was just clicked into (time to refresh the names).
+pub fn search_box_suggest(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    vocab: &crate::suggest::Vocab,
+) -> (egui::Response, bool) {
+    let id = ui.make_persistent_id(id_salt);
+    let out = egui::Frame::new()
+        .fill(bg())
+        .stroke(Stroke::new(1.0_f32, line()))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            egui::CompletionPopup::new(id).word_boundary(|_| false).align(egui::RectAlign::BOTTOM_START).max_height(260.0).show(
+                ui,
+                egui::TextEdit::singleline(text)
+                    .frame(egui::Frame::NONE)
+                    .margin(egui::Margin::symmetric(4, 2))
+                    .align(egui::Align2::LEFT_CENTER)
+                    .hint_text(hint)
+                    .desired_width(width),
+                |q| vocab.find(q.word).into_iter().map(|it| egui::Suggestion::new(it.text.clone()).description(it.kind)).collect(),
+            )
+        })
+        .inner;
+    let resp = out.text_edit.response.response;
+    // Compared with the last frame by hand: `gained_focus()` misses focus that was asked for from code.
+    let had = ui.data(|d| d.get_temp::<bool>(id.with("had-focus")).unwrap_or(false));
+    let has = resp.has_focus();
+    let gained = has && !had;
+    ui.data_mut(|d| d.insert_temp(id.with("had-focus"), has));
+    (resp, gained)
 }
 
 /// A small painted folder (the font's folder symbol draws as an unclear speck).
@@ -210,4 +279,95 @@ pub fn checkbox(ui: &mut egui::Ui, checked: &mut bool, text: impl Into<egui::Wid
 pub fn radio_value<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, alternative: V, text: impl Into<egui::WidgetText>) -> egui::Response {
     let on = *current == alternative;
     with_toggle_look(ui, on, false, |ui| ui.radio_value(current, alternative, text))
+}
+
+/// A small button with a chevron, pointing left (`left`) or right: hides or brings back a side panel.
+pub fn chevron_button(ui: &mut egui::Ui, left: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(24.0, 22.0), egui::Sense::click());
+    paint_chevron(ui, rect, left, resp.hovered());
+    resp.on_hover_text(tip)
+}
+
+fn paint_chevron(ui: &egui::Ui, rect: egui::Rect, left: bool, hot: bool) {
+    let p = ui.painter();
+    if hot {
+        p.rect_filled(rect, 5.0, accent().linear_multiply(0.2));
+    }
+    let c = rect.center();
+    let d = if left { -1.0 } else { 1.0 };
+    let col = if hot { accent() } else { muted() };
+    let st = Stroke::new(1.8_f32, col);
+    p.line_segment([c + egui::vec2(-3.0 * d, -5.0), c + egui::vec2(3.0 * d, 0.0)], st);
+    p.line_segment([c + egui::vec2(3.0 * d, 0.0), c + egui::vec2(-3.0 * d, 5.0)], st);
+}
+
+/// The slim strip at the left edge of the window that brings a hidden preset list back (the whole strip is the
+/// button, so it is easy to hit; a finger gets a wider one).
+pub fn list_tab(ui: &mut egui::Ui, touch: bool) -> egui::Response {
+    let w = if touch { 36.0 } else { 24.0 };
+    egui::Panel::left("list-rail")
+        .resizable(false)
+        .exact_size(w)
+        .frame(egui::Frame::new().fill(panel()).stroke(Stroke::new(1.0_f32, line())))
+        .show(ui, |ui| {
+            let rect = ui.available_rect_before_wrap();
+            let resp = ui.interact(rect, ui.scope_id().with("rail"), egui::Sense::click());
+            if resp.hovered() {
+                ui.painter().rect_filled(rect, 0.0, accent().linear_multiply(0.12));
+            }
+            let chev = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 24.0), egui::vec2(24.0, 22.0));
+            paint_chevron(ui, chev, false, resp.hovered());
+            resp.on_hover_text("Show the preset list")
+        })
+        .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a `choice`'s text and box are drawn, with the mouse over it or away.
+    fn drawn(hover: bool, steady: bool) -> (egui::Pos2, egui::Rect) {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut seen = None;
+        let mut last = None;
+        for i in 0..3 {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0))),
+                time: Some(f64::from(i) * 0.1),
+                ..Default::default()
+            };
+            if hover {
+                raw.events.push(egui::Event::PointerMoved(egui::pos2(30.0, 28.0)));
+            }
+            let mut rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(raw, |ui| {
+                ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                    ui.spacing_mut().button_padding = egui::vec2(10.0, 7.0);
+                    ui.add_space(10.0);
+                    rect = if steady {
+                        choice(ui, false, "Editor").rect
+                    } else {
+                        ui.add(egui::Button::new("Editor").fill(Color32::TRANSPARENT).stroke(Stroke::NONE)).rect
+                    };
+                });
+            });
+            out.textures_delta.clear();
+            for s in &out.shapes {
+                if let egui::epaint::Shape::Text(t) = &s.shape {
+                    if t.galley.text() == "Editor" {
+                        seen = Some(t.pos);
+                    }
+                }
+            }
+            last = Some(rect);
+        }
+        (seen.expect("the text was drawn"), last.unwrap())
+    }
+
+    #[test]
+    fn a_choice_does_not_move_when_hovered() {
+        assert_eq!(drawn(false, true), drawn(true, true), "text and box stay put under the mouse");
+    }
 }

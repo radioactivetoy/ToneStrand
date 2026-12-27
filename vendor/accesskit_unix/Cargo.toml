@@ -1,0 +1,15 @@
+[package]
+name = "accesskit_unix"
+version = "0.24.2"
+edition = "2021"
+description = "Empty stand-in for accesskit_unix (the Linux screen reader link), so that its zbus 5 dependencies stay out of Cargo.lock."
+license = "MIT OR Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+
+# accesskit_winit names these two features of the real crate; they must exist, and do nothing here.
+[features]
+default = []
+async-io = []
+tokio = []
