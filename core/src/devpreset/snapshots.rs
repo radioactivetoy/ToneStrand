@@ -33,6 +33,28 @@ impl DevicePreset {
         true
     }
 
+    /// Knobs on snapshots whose value in the knob is not the one stored for the snapshot the preset is on:
+    /// (wire, knob, cab, value in the knob, value stored for the current snapshot). The pedal's own saves keep the two
+    /// equal; a preset with a difference plays the knob's value until another snapshot is picked, and the stored one
+    /// after.
+    pub fn snapshot_value_mismatches(&self) -> Vec<(i64, usize, bool, Value, Value)> {
+        let cur = self.current_snapshot();
+        let fam = crate::snapshots::family_of_device(self.guess_device());
+        self.controllers()
+            .into_iter()
+            .filter(|c| c.kind == 0 && c.controller == fam.snapshots_ctrl)
+            .filter_map(|c| {
+                let (_, stored) = c.snaps.get(cur).cloned().flatten()?;
+                let now = self.knob_value(c.wire, c.index, c.cab)?;
+                let differs = match (now.as_f64(), stored.as_f64()) {
+                    (Some(a), Some(b)) => (a - b).abs() > 1e-4 * (1.0 + a.abs().max(b.abs())),
+                    _ => stored != Value::Nil && now != stored,
+                };
+                differs.then_some((c.wire, c.index, c.cab, now, stored))
+            })
+            .collect()
+    }
+
     /// Show another snapshot of a document that is not on the pedal: its blocks' on/off, the values of knobs
     /// on snapshots and footswitches, and its own Command Center values. Knobs on an expression pedal or MIDI
     /// follow the controller, so they stay. The tempo stays too.

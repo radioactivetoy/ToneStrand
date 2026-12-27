@@ -9,7 +9,7 @@ mod controllers;
 mod from_hlx;
 mod snapshots;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use controllers::Ctl;
 
@@ -140,13 +140,25 @@ impl DevicePreset {
     /// can't be rebuilt the stored one is kept (right for a document saved unchanged); use
     /// [`DevicePreset::encode_checked`] for anything that goes to the pedal.
     pub fn encode(&self) -> Vec<u8> {
+        if let Some(fixed) = self.with_consistent_table() {
+            return fixed.encode();
+        }
         let table = self.computed_table().unwrap_or_else(|| self.table.clone());
         self.encode_with(table)
+    }
+
+    /// The document as it is, with whatever is out of order in it (what a pedal could hold; tests only).
+    #[cfg(test)]
+    pub(crate) fn encode_as_is(&self) -> Vec<u8> {
+        self.encode_with(self.computed_table().unwrap_or_else(|| self.table.clone()))
     }
 
     /// Serialise for the pedal: refuses rather than send an offset table that may no
     /// longer match the document.
     pub fn encode_checked(&self) -> Result<Vec<u8>, String> {
+        if let Some(fixed) = self.with_consistent_table() {
+            return fixed.encode_checked();
+        }
         if !self.rest.is_empty() {
             return Err(format!("the document has {} unknown part(s) after the tone; it was not sent", self.rest.len()));
         }
@@ -861,6 +873,98 @@ impl DevicePreset {
             }
         }
         self
+    }
+
+    /// Say the preset is on snapshot `i` without touching any knob (a read of the pedal that was not settled).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn tone_for_tests_set_current_snapshot(&mut self, i: usize) {
+        if let Some(v) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, 6]) {
+            *v = Value::int(i as i64);
+        }
+    }
+
+    /// Put a wrong count of controller records in the snapshot section (to test finding and correcting it).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn tone_for_tests_set_assignment_count(&mut self, n: i64) {
+        if let Some(v) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, 8]) {
+            *v = Value::int(n);
+        }
+    }
+
+    /// A preset whose table is out of order the way one pedal copy was: records numbered 0, 1, 2, 5, 6 with two entries
+    /// nobody owns in every snapshot, and a count of 0.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn table_out_of_order_for_tests() -> DevicePreset {
+        let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+        let mut d = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true), block_slot(&cat, delay, None, true, true)])
+            .with_snapshots_for_tests(3);
+        for i in 0..5 {
+            let wire = d
+                .slots()
+                .iter()
+                .filter(|s| s.kind == Kind::Block)
+                .flat_map(|s| (0..s.values.len()).map(move |k| (s.wire_block(), k)))
+                .nth(i);
+            let (w, k) = wire.unwrap();
+            assert!(d.put_on_snapshots(w, k, Value::F32(0.0), Value::F32(1.0)));
+        }
+        d.renumber_for_tests(&[(3, 5), (4, 6)], &[3, 4]);
+        d.tone_for_tests_set_assignment_count(0);
+        d
+    }
+
+    /// The document as it is, out of order or not (what a pedal could hold).
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn encode_for_tests_as_is(&self) -> Vec<u8> {
+        self.encode_with(self.computed_table().unwrap_or_else(|| self.table.clone()))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    fn renumber_for_tests(&mut self, moves: &[(i64, i64)], leftovers: &[i64]) {
+        for (was, t) in moves {
+            if let Some(Value::Array(table, _)) = self.tone.get_mut(4) {
+                for row in table.iter_mut() {
+                    if let Value::Array(recs, _) = row {
+                        for r in recs.iter_mut().filter(|r| r.get(0).and_then(Value::as_i64) == Some(*was)) {
+                            if let Some(x) = r.get_mut(0) {
+                                *x = Value::int(*t);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(Value::Array(snaps, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+                for snap in snaps {
+                    if let Some(Value::Array(recs, _)) = snap.get_mut(2) {
+                        for r in recs.iter_mut() {
+                            if let Value::Array(items, _) = r {
+                                if items.get(1).and_then(Value::as_i64) == Some(*was) {
+                                    items[1] = Value::int(*t);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(Value::Array(snaps, _)) = self.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+            for snap in snaps {
+                if let Some(Value::Array(recs, _)) = snap.get_mut(2) {
+                    let free = recs.iter().position(|r| r.as_array().and_then(|a| a.get(1)).and_then(Value::as_i64) == Some(64));
+                    for (k, l) in leftovers.iter().enumerate() {
+                        if let Some(p) = free.map(|f| f + k) {
+                            recs[p] = Value::Array(vec![Value::Bool(false), Value::int(*l), Value::F32(0.4)], crate::msgpack::AUTO);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The same with one path per entry of `paths` (keys 0, 1, ...).
