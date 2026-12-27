@@ -105,7 +105,7 @@ impl App {
         let is_loaded = |i: usize| loaded == Some((self.setlist, i as i64));
         let refuse_loaded = |i: usize| {
             Reply::err(format!(
-                "slot {} holds the preset that is loaded on the pedal. It is not overwritten or emptied by the assistant: ask the player to load another preset first (or pick other slots). Nothing was changed.",
+                "slot {} holds the preset that is loaded on the pedal. It is not overwritten or emptied by the assistant: tell the player to load another preset on the pedal themselves first, or pick other slots. Do not load a preset yourself just for this (select_preset shows the player a permission card, and copy, move and swap read the slots without loading anything). Nothing was changed.",
                 label(i)
             ))
         };
