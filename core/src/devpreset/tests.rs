@@ -1145,8 +1145,15 @@ fn real_presets_round_trip_report() {
                 "{region}; {same}; length {}",
                 if bytes.len() == enc.len() { "same".into() } else { format!("{} -> {}", bytes.len(), enc.len()) }
             );
-            detail =
-                format!("first difference at byte {at}: original [{}] written [{}]\n{}", hex(&bytes, at), hex(&enc, at), d.layout_report());
+            let stored_total = d.layout_stored_total().unwrap_or(0) as usize;
+            detail = format!(
+                "first difference at byte {at}: original [{}] written [{}]\n{}\n    the original's own total {stored_total} points at: [{}] (the written copy has [{}] there)",
+                hex(&bytes, at),
+                hex(&enc, at),
+                d.layout_report(),
+                hex(&bytes, stored_total.min(bytes.len().saturating_sub(1))),
+                hex(&enc, stored_total.min(enc.len().saturating_sub(1)))
+            );
         }
         *counts.entry(kind.clone()).or_default() += 1;
         let n = shown.entry(kind.clone()).or_default();
