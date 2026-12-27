@@ -48,6 +48,7 @@ mod llm_preset;
 mod llm_saved;
 mod llm_settings;
 mod llm_slot;
+mod llm_slotops;
 mod llm_sweep;
 mod meter_window;
 mod picker_glue;

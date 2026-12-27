@@ -133,3 +133,14 @@ for this) and reads it back. Nothing is written to a slot. Take a spare preset, 
 - [ ] "Undo all" in the assistant strip takes the CC off again; the other controller assignments (snapshots, footswitch,
       expression pedal) are as before
 - [ ] Reload the preset from the pedal without saving: nothing was stored
+
+## 12. Assistant slot changes (not tried on a pedal)
+
+Only write to slot 42B (and read from any slot). Settings > Assistant > "Rename, copy, move and swap slots" = Ask each time.
+
+1. Rename: ask the assistant to rename 42B. The card names 42B and the new name. After the click the pedal's list shows it, and the preset in 42B is unchanged.
+2. Copy into 42B: ask it to copy any other slot (not the loaded one) to 42B. The card names both. A backup of the old 42B appears in Pedal backups, and 42B shows the copied name.
+3. Decline: click Decline on a card. Nothing changes.
+4. Loaded slot: with 42B loaded, ask it to copy another slot onto 42B. It must refuse and say to load another preset first.
+5. Move and swap each write a second slot (move empties the source, swap rewrites it), so they need one more spare slot (for example 42A). With only 42B they are covered by the fake-pedal tests of `slot_op` (copy, move, swap, with backups and read-back).
+

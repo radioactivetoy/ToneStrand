@@ -129,6 +129,17 @@ impl App {
                     changed = true;
                 }
             }
+            let mut moves = l.slot_changes;
+            if access_row(
+                ui,
+                "Rename, copy, move and swap slots",
+                &[Access::Off, Access::Ask],
+                &mut moves,
+                "Off: the assistant can only suggest it. Ask each time: it shows every slot involved, what each holds now and what it will hold, and waits for your click, so there is no \"Allowed\" level. A slot that is replaced or emptied is backed up first (Pedal backups in your library). The preset loaded on the pedal is never replaced or emptied.",
+            ) {
+                l.slot_changes = moves;
+                changed = true;
+            }
             let mut listen = if l.listen { Access::Ask } else { Access::Off };
             if access_row(
                 ui,

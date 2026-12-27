@@ -142,6 +142,7 @@ const VIA_BOX: &str = "cannot listen now: the pedal is connected through a ToneS
 pub(super) struct Llm {
     pub(super) preset: super::llm_preset::PresetState,
     pub(super) slot: super::llm_slot::SlotState,
+    pub(super) slotops: super::llm_slotops::SlotOpsState,
     pub(super) hlx: super::llm_hlx::HlxState,
     pub(super) audition: super::llm_audition::AuditionState,
     snap_ask: Option<SnapAsk>,
@@ -290,6 +291,7 @@ impl App {
         self.llm_snapshot_confirm(now);
         self.llm_preset_poll(now);
         self.llm_slot_poll(now);
+        self.llm_slotops_poll(now);
         self.llm_hlx_poll(now);
         self.llm_audition_poll(now);
         self.llm_sweep_poll();
@@ -317,6 +319,7 @@ impl App {
         self.llm.snap_forget();
         self.llm.preset.forget_pedal();
         self.llm_slot_stop("the pedal was disconnected.");
+        self.llm_slotops_stop("the pedal was disconnected.");
         self.llm_audition_stop("the pedal was disconnected.");
     }
 
@@ -346,6 +349,7 @@ impl App {
         self.llm.snap_ok = false;
         self.llm_preset_stop();
         self.llm_slot_stop("declined: the player switched the assistant off.");
+        self.llm_slotops_stop("declined: the player switched the assistant off.");
         self.llm_hlx_stop();
         self.llm_audition_stop("declined: the player switched the assistant off.");
         self.llm.server = None;
@@ -440,6 +444,7 @@ impl App {
             Call::ListHlxFiles => Some(self.llm_list_hlx()),
             Call::OpenHlx { name } => Some(self.llm_open_hlx(name)),
             Call::SaveHlx { from, name } => self.llm_save_hlx(from.as_deref(), name.as_deref(), &reply),
+            Call::ChangeSlots { op, slot, to, name } => self.llm_change_slots(*op, slot, to.as_deref(), name.as_deref(), &reply),
             Call::SaveToSlot { slot, from, name } => self.llm_save_to_slot(slot, from.as_deref(), name.as_deref(), &reply),
             Call::SelectPreset { target } => self.llm_select_preset(target.clone(), &reply),
             Call::SelectSnapshot { snapshot } => self.llm_select_snapshot(snapshot.map(|n| n.saturating_sub(1)), snapshot.is_some_and(|n| n == 0), &reply),
@@ -1361,6 +1366,7 @@ impl App {
         }
         self.llm_preset_card(ctx);
         self.llm_slot_card(ctx);
+        self.llm_slotops_card(ctx);
         self.llm_hlx_card(ctx);
         self.llm_audition_card(ctx);
         if let Some(a) = &self.llm.snap_ask {
@@ -1618,6 +1624,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tonestrand_core::device::SlotOp;
+    use tonestrand_core::llmbridge::protocol::SlotChange;
     use tonestrand_core::llmbridge::settings::Access;
 
     fn app() -> App {
@@ -1636,6 +1644,103 @@ mod tests {
     const MINI_UNIT: i64 = 2162944;
 
     /// An app with a pedal preset open (an amp, then three empty slots) and the mini effects list.
+    fn change(
+        a: &mut App,
+        op: SlotChange,
+        slot: &str,
+        to: Option<&str>,
+        name: Option<&str>,
+    ) -> (Option<Reply>, std::sync::mpsc::Receiver<Reply>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (a.llm_change_slots(op, slot, to, name, &tx), rx)
+    }
+
+    #[test]
+    fn changing_slots_is_off_by_default_and_sends_nothing() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let r = ask(&mut a, Call::ChangeSlots { op: SlotChange::Copy, slot: "01B".into(), to: Some("01C".into()), name: None });
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert!(cmds.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_slot_change_always_waits_for_the_click_even_when_allowed_is_stored() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Allowed;
+        let (now, rx) = change(&mut a, SlotChange::Copy, "01B", Some("01C"), None);
+        assert!(now.is_none() && a.llm.slotops.ask.is_some());
+        assert!(cmds.try_recv().is_err(), "nothing is sent before the click");
+        a.llm_slotops_decide(false);
+        assert!(rx.try_recv().unwrap().is_error && cmds.try_recv().is_err());
+        let (_, rx) = change(&mut a, SlotChange::Copy, "01B", Some("01C"), None);
+        a.llm_slotops_decide(true);
+        match cmds.try_recv().unwrap() {
+            Cmd::SlotOp { from, to, op, backup, .. } => {
+                assert_eq!((from, to), (1, 2));
+                assert!(matches!(op, SlotOp::Copy));
+                assert!(backup.ends_with("Pedal backups"), "{backup:?}");
+            }
+            _ => panic!("expected a SlotOp"),
+        }
+        a.presets[2] = "Old lead".into();
+        a.llm_slotops_poll(Instant::now());
+        let r = rx.try_recv().unwrap();
+        assert!(!r.is_error && r.text.contains("backed up"), "{r:?}");
+    }
+
+    #[test]
+    fn move_and_swap_name_both_slots_and_rename_sends_the_rename() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        change(&mut a, SlotChange::Move, "01B", Some("01C"), None);
+        let lines = a.llm.slotops.ask.as_ref().unwrap().lines.join(" ");
+        assert!(lines.contains("01B") && lines.contains("01C") && lines.contains("emptied"), "{lines}");
+        a.llm_slotops_decide(true);
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::SlotOp { op: SlotOp::Move, .. }));
+        a.llm.slotops.wait = None;
+        change(&mut a, SlotChange::Rename, "01B", None, Some("Clean"));
+        a.llm_slotops_decide(true);
+        assert!(matches!(cmds.try_recv().unwrap(), Cmd::Rename { index: 1, .. }));
+    }
+
+    #[test]
+    fn the_loaded_slot_is_never_overwritten_or_emptied_and_an_empty_source_is_refused() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        for (op, from, to) in [(SlotChange::Copy, "01B", "01A"), (SlotChange::Move, "01A", "01B"), (SlotChange::Swap, "01B", "01A")] {
+            let (now, _) = change(&mut a, op, from, Some(to), None);
+            assert!(now.unwrap().is_error, "{op:?}");
+        }
+        let (now, _) = change(&mut a, SlotChange::Copy, "01C", Some("01B"), None);
+        assert!(now.unwrap().text.contains("empty"));
+        assert!(a.llm.slotops.ask.is_none() && cmds.try_recv().is_err());
+        let (now, _) = change(&mut a, SlotChange::Rename, "01A", None, Some("Renamed"));
+        assert!(now.is_none(), "renaming the loaded slot only changes its name");
+    }
+
+    #[test]
+    fn switching_the_assistant_off_declines_a_waiting_slot_change() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        let (_, rx) = change(&mut a, SlotChange::Copy, "01B", Some("01C"), None);
+        a.llm_slotops_stop("declined: the player switched the assistant off.");
+        assert!(rx.try_recv().unwrap().is_error && cmds.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_failure_the_pedal_reports_is_passed_to_the_assistant_at_once() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_changes = Access::Ask;
+        let (_, rx) = change(&mut a, SlotChange::Swap, "01B", Some("01C"), None);
+        a.llm_slotops_decide(true);
+        cmds.try_recv().unwrap();
+        a.on_event(Event::Error("01C now holds \"Old lead\" but 01B could not be written".into()));
+        a.llm_slotops_poll(Instant::now());
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("01C now holds") && r.text.contains("Pedal backups"), "{r:?}");
+        assert!(a.llm.slotops.wait.is_none());
+    }
+
     fn app_with_preset() -> App {
         let mut a = app();
         let cat = Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
