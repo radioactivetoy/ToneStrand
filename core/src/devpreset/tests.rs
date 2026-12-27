@@ -1079,6 +1079,174 @@ fn writing_the_controllers_writes_how_many_there_are() {
     assert_eq!(count(&d), Some(0));
 }
 
+/// Every .hxpreset under `HX_PRESETS_DIR` (folders included): is it written back byte for byte, and where and how not?
+/// Read only. For each file that differs: the first differing byte, whether it lies in the offset table (before the
+/// tone) or in the tone, the lengths, whether the decoded values are the same (`same_as`: floats by bits), and the
+/// top-level tone keys that differ when they are not. Run with `-- --nocapture`; `HX_REPORT_ALL=1` lists every file.
+#[test]
+fn real_presets_round_trip_report() {
+    let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+    let all = std::env::var("HX_REPORT_ALL").is_ok();
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("hxpreset") {
+                out.push(p);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    files(std::path::Path::new(&dir), &mut paths);
+    paths.sort();
+    let hex = |b: &[u8], at: usize| -> String {
+        let from = at.saturating_sub(4);
+        b[from..(at + 8).min(b.len())].iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(" ")
+    };
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut shown: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut key12_seen: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for path in &paths {
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(d) = DevicePreset::parse(&bytes) else {
+            *counts.entry("not a preset document".into()).or_default() += 1;
+            continue;
+        };
+        let enc = d.encode();
+        let kind;
+        let mut detail = String::new();
+        {
+            let (class, shape) = d.layout_key12();
+            let n = key12_seen.entry(class.clone()).or_default();
+            if *n < 2 {
+                println!("[key 12] {}: {class}; {shape}", path.display());
+            }
+            *n += 1;
+        }
+        if enc == bytes {
+            kind = "identical".to_owned();
+        } else {
+            let at = bytes.iter().zip(&enc).position(|(a, b)| a != b).unwrap_or(bytes.len().min(enc.len()));
+            let tone_len = d.tone.encode().len();
+            let tone_start = enc.len().saturating_sub(tone_len);
+            let region = if at < tone_start { "offset table / header" } else { "inside the tone" };
+            let same = match DevicePreset::parse(&enc) {
+                Ok(back) => {
+                    if back.tone.same_as(&d.tone) {
+                        "decoded values equal".to_owned()
+                    } else {
+                        let keys: Vec<String> = match (&d.tone, &back.tone) {
+                            (Value::Map(a, _), Value::Map(b, _)) => a
+                                .iter()
+                                .filter(|(k, v)| !b.iter().any(|(k2, v2)| k.same_as(k2) && v.same_as(v2)))
+                                .map(|(k, _)| format!("{:?}", k.as_i64()))
+                                .collect(),
+                            _ => vec!["?".into()],
+                        };
+                        format!("VALUES DIFFER in tone keys {keys:?}")
+                    }
+                }
+                Err(e) => format!("the written copy does not parse: {e}"),
+            };
+            kind = format!(
+                "{region}; {same}; length {}",
+                if bytes.len() == enc.len() { "same".into() } else { format!("{} -> {}", bytes.len(), enc.len()) }
+            );
+            let stored_total = d.layout_stored_total().unwrap_or(0) as usize;
+            detail = format!(
+                "first difference at byte {at}: original [{}] written [{}]\n{}\n    the original's own total {stored_total} points at: [{}] (the written copy has [{}] there)",
+                hex(&bytes, at),
+                hex(&enc, at),
+                d.layout_report(),
+                hex(&bytes, stored_total.min(bytes.len().saturating_sub(1))),
+                hex(&enc, stored_total.min(enc.len().saturating_sub(1)))
+            );
+        }
+        *counts.entry(kind.clone()).or_default() += 1;
+        let n = shown.entry(kind.clone()).or_default();
+        if kind != "identical" && (all || *n < 3) {
+            println!("{}: {kind}\n    {detail}", path.display());
+        }
+        *n += 1;
+    }
+    println!("{} files", paths.len());
+    println!("key 12 and the stored end, over all files:");
+    for (k, n) in key12_seen {
+        println!("{n:6}  {k}");
+    }
+    for (k, n) in counts {
+        println!("{n:6}  {k}");
+    }
+}
+
+mod key_12 {
+    use super::*;
+
+    /// A made-up key 12: 128 text entries of 32 characters and a zero byte, like the lists a pedal keeps.
+    fn with_key_12(mut d: DevicePreset) -> DevicePreset {
+        let entries = (0..128).map(|i| Value::str(&format!("{:032x}\0", i * 7919 + 1))).collect();
+        let Value::Map(pairs, _) = &mut d.tone else { panic!("tone is a map") };
+        pairs.push((Value::int(12), Value::Array(entries, crate::msgpack::AUTO)));
+        d
+    }
+
+    fn words(d: &DevicePreset) -> Vec<u32> {
+        d.table.chunks(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    }
+
+    fn start_of_key_12(bytes: &[u8]) -> usize {
+        // key 12 is the last key and its value is an array16 of 128 entries: fixint 12, then dc 00 80
+        bytes.windows(4).rposition(|w| w == [0x0c, 0xdc, 0x00, 0x80]).expect("key 12 is in the document")
+    }
+
+    #[test]
+    fn the_table_states_the_end_at_the_start_of_key_12_when_it_is_present() {
+        let plain = DevicePreset::paths_for_tests(vec![]);
+        let d = with_key_12(plain);
+        let bytes = d.encode();
+        let back = DevicePreset::parse(&bytes).unwrap();
+        let w = words(&back);
+        let at = start_of_key_12(&bytes) as u32;
+        assert_eq!(w[10], at);
+        assert_eq!(w[11], at);
+        assert!(at < bytes.len() as u32, "the end leaves key 12 out");
+        // what the pedal sent comes back byte for byte, and writing it twice changes nothing
+        assert_eq!(back.encode(), bytes);
+        assert_eq!(back.encode_checked().unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_table_as_the_pedal_wrote_it_is_kept_byte_for_byte() {
+        let d = with_key_12(DevicePreset::paths_for_tests(vec![]));
+        let bytes = d.encode();
+        let again = DevicePreset::parse(&bytes).unwrap();
+        // the stored table is the one the pedal would state: parsing and writing does not move it
+        assert_eq!(again.table, d.computed_table().unwrap());
+        assert_eq!(again.encode(), bytes);
+    }
+
+    #[test]
+    fn without_key_12_the_end_is_the_end_of_the_document() {
+        let d = DevicePreset::paths_for_tests(vec![]);
+        let bytes = d.encode();
+        let w = words(&DevicePreset::parse(&bytes).unwrap());
+        assert_eq!(w[10] as usize, bytes.len());
+        assert_eq!(w[11] as usize, bytes.len());
+    }
+
+    #[test]
+    fn editing_a_preset_with_key_12_keeps_key_12_and_the_end_before_it() {
+        let mut d = with_key_12(DevicePreset::paths_for_tests(vec![]));
+        d.set_tempo(97.0);
+        let bytes = d.encode_checked().unwrap();
+        let back = DevicePreset::parse(&bytes).unwrap();
+        assert!(back.tone.get(12).is_some(), "key 12 is still there");
+        assert_eq!(words(&back)[10] as usize, start_of_key_12(&bytes));
+    }
+}
+
 #[test]
 fn a_knob_that_holds_another_snapshots_value_than_the_stored_one_is_found() {
     let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();

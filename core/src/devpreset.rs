@@ -46,6 +46,9 @@ pub mod key {
 }
 
 /// Which top-level tone keys the offset table points at, in table order.
+/// The tone key after the snapshot section that the offset table's end leaves out when it is present.
+const KEY_AFTER_SNAPSHOTS: i64 = 12;
+
 const TABLE_ORDER: [i64; 9] = [0, 1, 3, 4, 2, 5, 6, 7, 10];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,7 +199,7 @@ impl DevicePreset {
         let table_hdr = Value::Bin(vec![0; table_len], self.table_fmt).encode().len() - table_len;
         let tone_at = magic_len + table_hdr + table_len;
         let tone = self.tone.encode();
-        let total = tone_at + tone.len();
+        let mut total = tone_at + tone.len();
 
         let Value::Map(pairs, _) = &self.tone else { return None };
         // Where each top-level key starts: walk the encoded map entry by entry.
@@ -216,6 +219,12 @@ impl DevicePreset {
             }
             at += k.encode().len() + v.encode().len();
         }
+        // The pedal's own copies state the end of the document as where key 12 starts (key 12 is a list of 128
+        // text entries after the snapshot section, one per user IR slot as far as is known); without key 12 the end
+        // is the end of the document. Checked on 1,920 backups read from a pedal: 782 with key 12, 1,138 without.
+        if let Some(at12) = key_at.get(&KEY_AFTER_SNAPSHOTS) {
+            total = *at12;
+        }
         let mut out = Vec::with_capacity(table_len);
         out.extend_from_slice(&(tone_at as u32).to_le_bytes());
         for k in TABLE_ORDER {
@@ -224,6 +233,91 @@ impl DevicePreset {
         out.extend_from_slice(&(total as u32).to_le_bytes());
         out.extend_from_slice(&(total as u32).to_le_bytes());
         Some(out)
+    }
+
+    /// The offset table's second last word as stored: the end of the document as the file says it (tests only).
+    #[cfg(test)]
+    pub(crate) fn layout_stored_total(&self) -> Option<u32> {
+        let n = self.table.len() / 4;
+        let at = n.checked_sub(2)? * 4;
+        self.table.get(at..at + 4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    }
+
+    /// What the stored end of the document says about key 12 (tests only): a short class for counting, and the shape of key 12.
+    #[cfg(test)]
+    pub(crate) fn layout_key12(&self) -> (String, String) {
+        let magic_len = self.magic.encode().len();
+        let table_len = self.table.len();
+        let table_hdr = Value::Bin(vec![0; table_len], self.table_fmt).encode().len() - table_len;
+        let tone_at = magic_len + table_hdr + table_len;
+        let tone = self.tone.encode();
+        let Value::Map(pairs, _) = &self.tone else { return ("tone is not a map".into(), String::new()) };
+        let body: usize = pairs.iter().map(|(k, v)| k.encode().len() + v.encode().len()).sum();
+        let mut at = tone_at + tone.len() - body;
+        let end = tone_at + tone.len();
+        let total = self.layout_stored_total().unwrap_or(0) as usize;
+        let mut k12 = None;
+        let mut order = Vec::new();
+        for (k, v) in pairs {
+            let len = k.encode().len() + v.encode().len();
+            order.push(format!("{:?}", k.as_i64()));
+            if k.as_i64() == Some(12) {
+                k12 = Some((at, v));
+            }
+            at += len;
+        }
+        let total_is = if total == end {
+            "stored end = document end"
+        } else if Some(total) == k12.map(|x| x.0) {
+            "stored end = start of key 12"
+        } else {
+            "stored end elsewhere"
+        };
+        match k12 {
+            None => (format!("no key 12; {total_is}"), format!("keys in order {}", order.join(","))),
+            Some((_, v)) => {
+                let shape = match v {
+                    Value::Array(a, _) => format!(
+                        "array of {}; first 3: {}",
+                        a.len(),
+                        a.iter().take(3).map(|x| format!("{x:?}")).collect::<Vec<_>>().join(" | ")
+                    ),
+                    other => format!("{other:?}"),
+                };
+                (format!("key 12 present; {total_is}"), format!("keys in order {}; key 12 = {shape}", order.join(",")))
+            }
+        }
+    }
+
+    /// Where everything sits, for the report on real presets (tests only): the offset table as stored and as it would
+    /// be written, and each top-level tone key's start and length in the document.
+    #[cfg(test)]
+    pub(crate) fn layout_report(&self) -> String {
+        let words =
+            |b: &[u8]| -> Vec<u32> { b.chunks(4).filter(|c| c.len() == 4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect() };
+        let ours = self.computed_table().map(|t| words(&t));
+        let magic_len = self.magic.encode().len();
+        let table_len = self.table.len();
+        let table_hdr = Value::Bin(vec![0; table_len], self.table_fmt).encode().len() - table_len;
+        let tone_at = magic_len + table_hdr + table_len;
+        let tone = self.tone.encode();
+        let mut keys = Vec::new();
+        if let Value::Map(pairs, _) = &self.tone {
+            let body: usize = pairs.iter().map(|(k, v)| k.encode().len() + v.encode().len()).sum();
+            let mut at = tone_at + tone.len() - body;
+            for (k, v) in pairs {
+                let len = k.encode().len() + v.encode().len();
+                keys.push(format!("key {:?} at {at} ({len} bytes)", k.as_i64()));
+                at += len;
+            }
+        }
+        format!(
+            "    table as stored: {:?}\n    table as written: {ours:?}\n    document: magic {magic_len} + table header {table_hdr} + table {table_len} bytes, tone from {tone_at}, {} bytes, ends at {}\n    {}",
+            words(&self.table),
+            tone.len(),
+            tone_at + tone.len(),
+            keys.join("; ")
+        )
     }
 
     pub fn tempo(&self) -> Option<f64> {
