@@ -344,7 +344,7 @@ pub fn device_controllers(
                                                     cmds.push(Cmd::SetBlockCc { block: s.wire_block(), cc: Some(cc) });
                                                 }
                                             }
-                                            ui.close_menu();
+                                            ui.close();
                                         }
                                         ui.separator();
                                     }
