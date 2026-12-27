@@ -144,7 +144,7 @@ impl LinkState {
                 send(Event::Current(sl.max(0), idx, name));
                 // Another preset was picked on the pedal: follow it.
                 if changed_preset(self.last, sl, idx) || reloaded {
-                    if let Ok(i) = read_followed(s, send) {
+                    if let Ok(i) = read_followed_loaded(s, send) {
                         self.last = i;
                     }
                 }
@@ -160,7 +160,7 @@ pub(super) fn heartbeat(s: &mut Session, send: &dyn Fn(Event), st: &mut LinkStat
         Ok((sl, idx, name)) => {
             if changed_preset(st.last, sl, idx) && idx >= 0 {
                 send(Event::Current(sl.max(0), idx, name));
-                if let Ok(i) = read_followed(s, send) {
+                if let Ok(i) = read_followed_loaded(s, send) {
                     st.last = i;
                 }
             }
