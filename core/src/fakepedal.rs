@@ -1127,3 +1127,84 @@ fn repairing_the_table_puts_it_in_order_on_the_pedal_and_keeps_the_values() {
     assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.contains("already"))));
     assert_eq!(pedal.lock().unwrap().encode_as_is(), before);
 }
+
+/// A pedal whose edit buffer holds `doc` as it is and whose slot 2 holds an older preset; saves are counted by `Shared`.
+fn pedal_holding_unsaved(
+    doc: crate::devpreset::DevicePreset,
+    refuse_write: bool,
+) -> (Session, Arc<Mutex<Shared>>, Arc<Mutex<crate::devpreset::DevicePreset>>) {
+    use crate::devpreset::DevicePreset;
+    let held = Arc::new(Mutex::new(doc));
+    let h = held.clone();
+    let stored = tagged_document("OLD");
+    let (s, shared) = open(move |opcode, args| match opcode {
+        op::READ_PRESET => Reply::Ok(Value::Bin(h.lock().unwrap().encode_as_is(), 0xc4)),
+        op::WRITE_EDIT_BUFFER if refuse_write => Reply::Refuse(-3),
+        op::WRITE_EDIT_BUFFER => {
+            *h.lock().unwrap() = DevicePreset::parse(args.get(key::DOCUMENT).and_then(Value::as_bin).unwrap()).unwrap();
+            Reply::Ok(Value::Nil)
+        }
+        op::FETCH_PRESET => Reply::Ok(Value::Bin(stored.clone(), 0xc4)),
+        op::LIST_PRESETS => {
+            let name = |n: &str| Value::Map(vec![(Value::int(0), Value::map(vec![(key::NAME, Value::str(n))]))], AUTO);
+            Reply::Ok(Value::Array(vec![name("\0"), name("\0"), name("Old\0")], AUTO))
+        }
+        _ => friendly(opcode, args),
+    });
+    (s, shared, held)
+}
+
+fn ops_of(shared: &Arc<Mutex<Shared>>) -> Vec<i64> {
+    shared.lock().unwrap().requests.iter().map(|(o, _)| *o).collect()
+}
+
+#[test]
+fn save_on_pedal_puts_a_stray_entry_in_order_first_and_changes_nothing_else() {
+    use crate::device::Cmd;
+    let dir = scratch_dir("save-repair");
+    let bad = crate::devpreset::tests::stray_entry_after_a_live_unassign();
+    assert!(!bad.controller_table_problems().is_empty());
+    let (snapshot, values, stored) = (
+        bad.current_snapshot(),
+        bad.slots().iter().map(|s| s.values.clone()).collect::<Vec<_>>(),
+        bad.controllers().iter().map(|c| c.snaps.clone()).collect::<Vec<_>>(),
+    );
+    let (mut s, shared, held) = pedal_holding_unsaved(bad, false);
+    let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Info(m) if m.contains("put in order"))));
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.starts_with("Saved"))));
+    let ops = ops_of(&shared);
+    let (wrote, saved) =
+        (ops.iter().position(|o| *o == op::WRITE_EDIT_BUFFER).unwrap(), ops.iter().position(|o| *o == op::SAVE_PRESET).unwrap());
+    assert!(wrote < saved, "put in order, then saved");
+    let now = held.lock().unwrap().clone();
+    assert_eq!(now.controller_table_problems(), Vec::<String>::new());
+    assert_eq!(now.current_snapshot(), snapshot, "the active snapshot is left alone");
+    assert_eq!(now.slots().iter().map(|s| s.values.clone()).collect::<Vec<_>>(), values, "so are the knobs' values");
+    assert_eq!(now.controllers().iter().map(|c| c.snaps.clone()).collect::<Vec<_>>(), stored, "and every snapshot's stored values");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn save_on_pedal_writes_nothing_to_the_edit_buffer_when_the_table_is_in_order() {
+    use crate::device::Cmd;
+    let dir = scratch_dir("save-in-order");
+    let good = crate::devpreset::tests::stray_entry_after_a_live_unassign().with_consistent_table().unwrap();
+    let (mut s, shared, _) = pedal_holding_unsaved(good, false);
+    run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+    let ops = ops_of(&shared);
+    assert!(!ops.contains(&op::WRITE_EDIT_BUFFER), "nothing to put in order");
+    assert!(ops.contains(&op::SAVE_PRESET));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_save_stops_when_the_table_cannot_be_put_in_order() {
+    use crate::device::Cmd;
+    let dir = scratch_dir("save-repair-refused");
+    let (mut s, shared, _) = pedal_holding_unsaved(crate::devpreset::tests::stray_entry_after_a_live_unassign(), true);
+    let events = run_one(&mut s, Cmd::SaveCurrent { setlist: 0, index: 2, name: "New".into(), backup: dir.clone() });
+    assert!(events.iter().any(|e| matches!(e, Event::Error(m) if m.contains("nothing was saved"))), "{}", events.len());
+    assert!(!ops_of(&shared).contains(&op::SAVE_PRESET));
+    let _ = std::fs::remove_dir_all(&dir);
+}

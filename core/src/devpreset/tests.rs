@@ -1186,6 +1186,12 @@ pub(crate) fn pneuma_like() -> DevicePreset {
     DevicePreset::table_out_of_order_for_tests()
 }
 
+/// As the pedal's copy after a knob was taken off its controller live: the table in order and the snapshots each
+/// holding one stray entry (number 13) that no record has.
+pub(crate) fn stray_entry_after_a_live_unassign() -> DevicePreset {
+    add_entries(with_knobs_on_snapshots(5), &[13])
+}
+
 #[test]
 fn a_table_in_order_has_no_problems_and_is_written_as_it_is() {
     let d = with_knobs_on_snapshots(3);
