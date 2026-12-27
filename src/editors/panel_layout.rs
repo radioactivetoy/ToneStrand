@@ -290,6 +290,31 @@ pub(super) fn bound_cell(ui: &mut egui::Ui, v: &Value, meta: Option<&crate::cata
     }
 }
 
+/// The heel-to-toe slider for a controller on the live pedal preset (or any preset held as a pedal document): the same widget
+/// as the draft editor's, over the two stored bounds. Returns the new (min, max) when a handle moved or Flip was pressed;
+/// only a bound that really changed differs from what was given. Bounds that are on/off values have no slider.
+pub(super) fn bound_slider(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    min: &Value,
+    max: &Value,
+    meta: Option<&crate::catalog::Param>,
+) -> Option<(Value, Value)> {
+    if matches!(min, Value::Bool(_)) || matches!(max, Value::Bool(_)) {
+        return None;
+    }
+    let (lo, hi) = meta.map(|m| (m.min, m.max)).filter(|(a, b)| b > a).unwrap_or((0.0, 1.0));
+    let (mut a, mut z) = (min.as_f64().unwrap_or(0.0), max.as_f64().unwrap_or(0.0));
+    crate::controllers::heel_toe_slider(ui, id, &mut a, &mut z, lo, hi, meta).then(|| bounds_after_slider(min, max, a, z))
+}
+
+/// The two stored bounds after the slider set them to `a` and `z`, each keeping its own stored type and left as it was when
+/// the slider did not move it (so a bound the slider only rounded is not sent to the pedal again).
+fn bounds_after_slider(min: &Value, max: &Value, a: f64, z: f64) -> (Value, Value) {
+    let same = |old: &Value, x: f64| old.as_f64().is_some_and(|o| (o - x).abs() < 1e-9);
+    (if same(min, a) { min.clone() } else { edited_value(min, a) }, if same(max, z) { max.clone() } else { edited_value(max, z) })
+}
+
 /// The value a cell stores after an edit to `x`: in the type the cell already has (a whole number stays whole, a 64-bit
 /// float stays 64-bit; anything else is a 32-bit float).
 fn edited_value(old: &Value, x: f64) -> Value {
@@ -303,6 +328,16 @@ fn edited_value(old: &Value, x: f64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slider_changes_only_the_bound_it_moved_and_keeps_types() {
+        let (min, max) = (Value::F32(0.0), Value::F32(0.6));
+        assert_eq!(bounds_after_slider(&min, &max, 0.0, 0.8), (min.clone(), Value::F32(0.8)));
+        // A reversed sweep: heel above toe.
+        assert_eq!(bounds_after_slider(&Value::int(8), &Value::int(2), 8.0, 3.0), (Value::int(8), Value::int(3)));
+        // Flip swaps both.
+        assert_eq!(bounds_after_slider(&min, &max, 0.6, 0.0), (Value::F32(0.6), Value::F32(0.0)));
+    }
 
     #[test]
     fn an_edited_cell_keeps_its_stored_type() {
