@@ -222,6 +222,52 @@ impl DevicePreset {
         self.table.get(at..at + 4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
     }
 
+    /// What the stored end of the document says about key 12 (tests only): a short class for counting, and the shape of key 12.
+    #[cfg(test)]
+    pub(crate) fn layout_key12(&self) -> (String, String) {
+        let magic_len = self.magic.encode().len();
+        let table_len = self.table.len();
+        let table_hdr = Value::Bin(vec![0; table_len], self.table_fmt).encode().len() - table_len;
+        let tone_at = magic_len + table_hdr + table_len;
+        let tone = self.tone.encode();
+        let Value::Map(pairs, _) = &self.tone else { return ("tone is not a map".into(), String::new()) };
+        let body: usize = pairs.iter().map(|(k, v)| k.encode().len() + v.encode().len()).sum();
+        let mut at = tone_at + tone.len() - body;
+        let end = tone_at + tone.len();
+        let total = self.layout_stored_total().unwrap_or(0) as usize;
+        let mut k12 = None;
+        let mut order = Vec::new();
+        for (k, v) in pairs {
+            let len = k.encode().len() + v.encode().len();
+            order.push(format!("{:?}", k.as_i64()));
+            if k.as_i64() == Some(12) {
+                k12 = Some((at, v));
+            }
+            at += len;
+        }
+        let total_is = if total == end {
+            "stored end = document end"
+        } else if Some(total) == k12.map(|x| x.0) {
+            "stored end = start of key 12"
+        } else {
+            "stored end elsewhere"
+        };
+        match k12 {
+            None => (format!("no key 12; {total_is}"), format!("keys in order {}", order.join(","))),
+            Some((_, v)) => {
+                let shape = match v {
+                    Value::Array(a, _) => format!(
+                        "array of {}; first 3: {}",
+                        a.len(),
+                        a.iter().take(3).map(|x| format!("{x:?}")).collect::<Vec<_>>().join(" | ")
+                    ),
+                    other => format!("{other:?}"),
+                };
+                (format!("key 12 present; {total_is}"), format!("keys in order {}; key 12 = {shape}", order.join(",")))
+            }
+        }
+    }
+
     /// Where everything sits, for the report on real presets (tests only): the offset table as stored and as it would
     /// be written, and each top-level tone key's start and length in the document.
     #[cfg(test)]

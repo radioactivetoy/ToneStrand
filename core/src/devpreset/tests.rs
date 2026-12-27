@@ -1107,6 +1107,7 @@ fn real_presets_round_trip_report() {
     };
     let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     let mut shown: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut key12_seen: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
     for path in &paths {
         let Ok(bytes) = std::fs::read(path) else { continue };
         let Ok(d) = DevicePreset::parse(&bytes) else {
@@ -1116,6 +1117,14 @@ fn real_presets_round_trip_report() {
         let enc = d.encode();
         let kind;
         let mut detail = String::new();
+        {
+            let (class, shape) = d.layout_key12();
+            let n = key12_seen.entry(class.clone()).or_default();
+            if *n < 2 {
+                println!("[key 12] {}: {class}; {shape}", path.display());
+            }
+            *n += 1;
+        }
         if enc == bytes {
             kind = "identical".to_owned();
         } else {
@@ -1163,6 +1172,10 @@ fn real_presets_round_trip_report() {
         *n += 1;
     }
     println!("{} files", paths.len());
+    println!("key 12 and the stored end, over all files:");
+    for (k, n) in key12_seen {
+        println!("{n:6}  {k}");
+    }
     for (k, n) in counts {
         println!("{n:6}  {k}");
     }
