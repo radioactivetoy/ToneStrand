@@ -18,6 +18,13 @@ const CONFIRM_WAIT: Duration = Duration::from_secs(20);
 /// When the new name equals the old one the list cannot show the write: answer after this long without an error.
 const SAME_NAME_WAIT: Duration = Duration::from_secs(4);
 
+impl SlotAsk {
+    #[cfg(test)]
+    pub(super) fn source_text(&self) -> &str {
+        &self.source
+    }
+}
+
 pub(super) struct SlotAsk {
     cmd: Cmd,
     index: usize,
@@ -39,7 +46,7 @@ pub(super) struct SlotWait {
 #[derive(Default)]
 pub(super) struct SlotState {
     pub(super) ask: Option<SlotAsk>,
-    wait: Option<SlotWait>,
+    pub(super) wait: Option<SlotWait>,
     /// The settings page is asking the player to confirm "Allowed" for slot writes.
     pub(super) confirm_allowed: bool,
 }
@@ -69,55 +76,41 @@ impl App {
                 self.presets.len()
             )));
         };
-        let di = match from {
+        // The preset to write: the loaded preset, an open tab, or (when no tab has that name) a saved copy in the
+        // library or in the pedal backups. Saved copies are only read; a name that fits several is listed, never picked.
+        let (preset, default_name, source) = match from {
             None => match self.docs.iter().position(|d| d.is_live()) {
-                Some(i) => i,
+                Some(i) => match self.llm_slot_tab(i, unit) {
+                    Ok(p) => (p, self.docs[i].name.clone(), format!("the preset loaded on the pedal (\"{}\")", self.docs[i].name)),
+                    Err(e) => return Some(Reply::err(e)),
+                },
                 None => return Some(Reply::err("the pedal's loaded preset is not open in ToneStrand: name a draft with 'from'")),
             },
             Some(n) => {
                 let want = n.trim().to_lowercase();
-                match self.docs.iter().position(|d| {
+                let tab = self.docs.iter().position(|d| {
                     matches!(d.kind, DocKind::Device { .. }) && (d.name.to_lowercase() == want || d.title.to_lowercase() == want)
-                }) {
-                    Some(i) => i,
-                    None => {
-                        let names: Vec<_> = self
-                            .docs
-                            .iter()
-                            .filter(|d| matches!(d.kind, DocKind::Device { .. }))
-                            .take(12)
-                            .map(|d| d.name.clone())
-                            .collect();
-                        return Some(Reply::err(format!(
-                            "no open pedal preset is named '{}'. Open ones: {}. Nothing was written.",
-                            n.chars().take(30).collect::<String>(),
-                            serde_json::Value::from(names)
-                        )));
-                    }
+                });
+                match tab {
+                    Some(i) => match self.llm_slot_tab(i, unit) {
+                        Ok(p) => (p, self.docs[i].name.clone(), format!("the draft \"{}\"", self.docs[i].name)),
+                        Err(e) => return Some(Reply::err(e)),
+                    },
+                    None => match self.llm_saved_preset(n) {
+                        Ok(found) => found,
+                        Err(e) => return Some(Reply::err(e)),
+                    },
                 }
             }
-        };
-        if self.llm.foreign.get(&self.docs[di].id).is_some_and(|u| *u != unit) {
-            return Some(Reply::err(
-                "that draft was made for another unit than the connected pedal: it cannot be written to this pedal. Nothing was written.",
-            ));
-        }
-        let DocKind::Device { preset, .. } = &self.docs[di].kind else {
-            return Some(Reply::err("only a pedal preset can be written to a slot"));
         };
         let bytes = match preset.encode_checked() {
             Ok(b) => b,
             Err(e) => return Some(Reply::err(format!("the preset cannot be written: {e}. Nothing was written."))),
         };
-        let new = pedal_name(name.unwrap_or(&self.docs[di].name), PRESET_NAME_MAX);
+        let new = pedal_name(name.unwrap_or(&default_name), PRESET_NAME_MAX);
         if new.trim().is_empty() {
             return Some(Reply::err("the preset needs a name of plain letters or digits"));
         }
-        let source = if from.is_none() {
-            format!("the preset loaded on the pedal (\"{}\")", self.docs[di].name)
-        } else {
-            format!("the draft \"{}\"", self.docs[di].name)
-        };
         let cmd = Cmd::WriteSlot { setlist: self.setlist, index: index as i64, name: new.clone(), doc: bytes, backup: self.backup_dir() };
         let old = self.presets.get(index).cloned().unwrap_or_default();
         let a = SlotAsk { cmd, index, old, new, source, reply: reply.clone(), since: Instant::now() };
@@ -127,6 +120,69 @@ impl App {
             self.llm.slot.ask = Some(a);
         }
         None
+    }
+
+    /// The preset of an open tab, unless that tab was made for another unit than the connected pedal.
+    fn llm_slot_tab(&self, di: usize, unit: i64) -> Result<DevicePreset, String> {
+        if self.llm.foreign.get(&self.docs[di].id).is_some_and(|u| *u != unit) {
+            return Err(
+                "that draft was made for another unit than the connected pedal: it cannot be written to this pedal. Nothing was written."
+                    .into(),
+            );
+        }
+        let DocKind::Device { preset, .. } = &self.docs[di].kind else {
+            return Err("only a pedal preset can be written to a slot".into());
+        };
+        Ok(preset.clone())
+    }
+
+    /// A saved pedal preset (library `.hxpreset` files and the "before overwrite" copies in Pedal backups) by its file
+    /// name or its preset name: (preset, name, where it came from). Several matches are listed and none is used.
+    fn llm_saved_preset(&self, want: &str) -> Result<(DevicePreset, String, String), String> {
+        let want = want.trim().to_lowercase();
+        let mut found: Vec<(PathBuf, String, String)> = Vec::new();
+        let mut add = |path: PathBuf, name: String, kind: &str| {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned();
+            if (stem.to_lowercase() == want || name.to_lowercase() == want) && !found.iter().any(|f| f.0 == path) {
+                found.push((path, name, format!("{kind} \"{stem}\"")));
+            }
+        };
+        let mut folders = vec![self.library_dir.clone()];
+        let mut seen = 0;
+        while let Some(d) = folders.pop() {
+            seen += 1;
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let path = e.path();
+                if path.is_dir() && seen < 200 && path.file_name().is_some_and(|n| n != "Pedal backups") {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("hxpreset")) {
+                    let name = crate::files::read_name_sidecar(&path)
+                        .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_owned());
+                    add(path, name, "the library preset");
+                }
+            }
+        }
+        for b in backups::scan_backup_dirs(&self.backup_dirs()) {
+            add(b.path, b.name, "the pedal backup");
+        }
+        match found.len() {
+            0 => Err(format!(
+                "no open preset, library preset or pedal backup is named '{}'. Nothing was written.",
+                want.chars().take(30).collect::<String>()
+            )),
+            1 => {
+                let (path, name, source) = found.remove(0);
+                let bytes = crate::files::read_capped(&path, 4 << 20).map_err(|e| format!("can't read that file: {e}. Nothing was written."))?;
+                let preset = DevicePreset::parse(&bytes).map_err(|e| format!("that file is not a pedal preset ({e}). Nothing was written."))?;
+                Ok((preset, name, source))
+            }
+            n => Err(format!(
+                "'{}' fits {n} saved presets, so nothing was chosen or written. Ask the player which one, then use its exact file name in 'from': {}",
+                want.chars().take(30).collect::<String>(),
+                serde_json::Value::from(found.iter().take(12).map(|f| f.2.clone()).collect::<Vec<_>>())
+            )),
+        }
     }
 
     fn llm_slot_go(&mut self, a: SlotAsk) {
