@@ -149,6 +149,10 @@ pub struct LlmSettings {
     /// May the assistant put knobs on expression pedals and take them off again (`assign_exp`, `unassign_exp` in an edit)?
     /// Ask each time makes every such edit wait for the player's click. A pedal sweep to a level past its cap always asks.
     pub controllers: Access,
+    /// May the assistant make a MIDI CC turn a block on and off (`on_off_cc` in an edit)? It rewrites the pedal's document in
+    /// the edit buffer (the pedal has no request of its own for this), so it has its own level. Ask each time makes every such
+    /// edit wait for the player's click. Never saved to a slot.
+    pub midi_cc: Access,
     /// May the assistant change one snapshot's own on/off and knob values on the pedal's loaded preset (`snapshot_on`,
     /// `snapshot_set` while live)? Only the snapshot that is switched on, and only knobs that already have a value per
     /// snapshot. Off leaves that to drafts, which can always do it. Ask each time makes each such edit wait for a click.
@@ -199,6 +203,7 @@ impl Default for LlmSettings {
             slot_write: Access::Off,
             hlx_files: Access::Off,
             controllers: Access::Off,
+            midi_cc: Access::Off,
             snapshot_edits: Access::Off,
             audition: Access::Off,
         }

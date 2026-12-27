@@ -226,3 +226,15 @@ something that exists. The bridge sends a short fingerprint of its tool list and
 with every call, and the window answers "close the AI app completely and start a new chat" when it differs. A bridge too
 old to send the fingerprint cannot be detected this way; for that case only a restart helps. A running AI app does not
 pick up new tools by itself (the bridge does not send `tools/list_changed`, since its list never changes while it runs).
+
+## A block's on/off on a MIDI CC (`on_off_cc` in `edit_preset`)
+
+Settings > Assistant > "Switch blocks on and off from MIDI": **Off** (default: such edits are refused), **Ask each time** (the edit waits for your click even when "ask before each change" is off) or **Allowed**. It is separate from the expression pedal setting.
+
+- `on_off_cc` takes a slot and a MIDI CC number (0 to 127); leaving the number out takes the block off its CC. A block has one CC: a new number replaces the old one, and the same number again is refused. It works in a draft (the pedal document is changed in the copy) and on the loaded preset, and the edit is undone like any other.
+- The pedal has no request of its own for this assignment, so on the loaded preset ToneStrand reads the pedal's document, changes that one assignment, writes it to the edit buffer (never to a slot) and reads it back. It reports an error, and says not to save, if the pedal holds anything else than what was asked, or if any other assignment or any knob's snapshot values changed.
+- The record is the pedal's own, copied from presets it saved (fields 9 to 12 are written as the pedal writes them; what they mean is not known). The preset needs room for another assignment (limit 64).
+- Not in `.hlx` files: this form of assignment in HX Edit's files is not known here.
+- Code taken from Brock Henry's `set_block_cc` (https://github.com/entropical/ToneStrand, commit 5b8c11a, GPL-3.0); the access level, the plan step, the card and the undo are ours.
+- **Not tried on a pedal.** `docs/HARDWARE-TEST.md` section 11 and the "live edit" step of the hidden Tests page (Ctrl+Shift+T) check it using only the edit buffer.
+

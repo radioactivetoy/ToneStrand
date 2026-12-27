@@ -67,6 +67,36 @@ pub(super) fn control_ops(s: &mut Session, send: &dyn Fn(Event), cmd: Cmd) -> Re
                 }
             }
         }
+        Cmd::SetBlockCc { block, cc } => {
+            let before = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;
+            let mut doc = before.clone();
+            if !doc.set_block_cc(block, cc) {
+                return Err("this preset has no room for another assignment (or its document has no table of them)".into());
+            }
+            // Only the edit buffer is written: nothing is stored in a slot, and switching presets drops it.
+            s.write_edit_buffer(doc.encode_checked()?).map_err(|e| e.to_string())?;
+            let back = crate::devpreset::DevicePreset::parse(&s.read_current().map_err(|e| e.to_string())?)?;
+            read_live(s, send)?;
+            // The block's assignment is what was asked, and every other assignment reads the same as before.
+            let others = |p: &crate::devpreset::DevicePreset| {
+                p.controllers()
+                    .iter()
+                    .filter(|c| !(c.kind == 2 && c.wire == block))
+                    .map(|c| (c.controller, c.kind, c.wire, c.index))
+                    .collect::<Vec<_>>()
+            };
+            if back.block_cc(block) != cc || others(&back) != others(&before) || back.snapshot_controlled() != before.snapshot_controlled()
+            {
+                return Err(format!(
+                    "The pedal did not keep the on/off assignment as asked (it holds {:?} for this block, asked {cc:?}), or other assignments changed. Do not save: reload the preset on the pedal without saving.",
+                    back.block_cc(block)
+                ));
+            }
+            send(Event::Done(match cc {
+                Some(cc) => format!("On/off on MIDI CC {cc} (Save on pedal keeps it)"),
+                None => "On/off taken off its MIDI CC (Save on pedal keeps it)".into(),
+            }));
+        }
         Cmd::SnapshotKnobs { block, controller, indices } => {
             for index in indices {
                 s.assign_controller(block, false, index, controller, 4).map_err(|e| e.to_string())?;

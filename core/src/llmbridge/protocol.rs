@@ -109,6 +109,11 @@ pub enum Op {
         param: String,
         cab: bool,
     },
+    /// A block's on/off on a MIDI CC (0 to 127), or taken off a MIDI CC (`None`).
+    OnOffCc {
+        slot: usize,
+        cc: Option<u8>,
+    },
     /// A path's Input block: its source (by name) and noise gate. At least one of them.
     Input(InputEdit),
 }
@@ -549,6 +554,18 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
             min: end(v, "min")?,
             max: end(v, "max")?,
         },
+        "on_off_cc" => Op::OnOffCc {
+            slot: slot()?,
+            cc: match v.get("cc") {
+                None | Some(Value::Null) => None,
+                Some(x) => Some(
+                    x.as_u64()
+                        .filter(|n| *n <= 127)
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(|| ProtocolError::Bad("'cc' is a MIDI CC number, 0 to 127 (leave it out to take the block off its CC)".into()))?,
+                ),
+            },
+        },
         "unassign_exp" => Op::UnassignExp {
             slot: slot()?,
             param: need_s(v, "param")?,
@@ -556,7 +573,7 @@ fn op(v: &Value) -> Result<Op, ProtocolError> {
         },
         other => {
             return Err(ProtocolError::Bad(format!(
-            "unknown op '{other}'; use add, replace, remove, set, bypass, move, footswitch, rename_snapshot, tempo, snapshot_on, snapshot_set, assign_exp or unassign_exp"
+            "unknown op '{other}'; use add, replace, remove, set, bypass, move, footswitch, rename_snapshot, tempo, snapshot_on, snapshot_set, assign_exp, unassign_exp or on_off_cc"
         )))
         }
     })
@@ -822,8 +839,8 @@ pub fn tool_schemas() -> Value {
     let mut item = block_props();
     item["model"]["description"] = json!("Effect name from search_effects. In a draft, blocks go in this order.");
     let mut step = block_props();
-    step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "tempo", "snapshot_on", "snapshot_set", "input", "assign_exp", "unassign_exp"],
-        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to[, shift]. Without shift the two slots trade places (an empty slot is fine). With shift=true the effect goes to 'to' and the effects between move one place along (put the vibe in front of the amp and the amp and cab slide back): this is what to use to reorder, never offer to remove an effect just to reorder. Both need ONE empty slot on the path to move through; if every slot is full the edit is refused and says so: then ASK the player whether you may take the effect out and put it back in its new place (same knobs, on/off and footswitch; it is silent for a moment), and if they agree repeat the move with shift=true and reinsert=true. It refuses by itself when the effect has snapshot or expression settings that could not be put back; then tell the player what would be lost. Never remove an effect to make room. To put a new effect between others, just 'add' it with the slot where it should sit: do not add elsewhere and move it. footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled. snapshot_set: snapshot, slot, param, value. In a draft any snapshot can be changed; on the pedal's loaded preset only the snapshot that is switched on (select_snapshot first), only knobs that already have their own value per snapshot, and only if the player allowed it (Settings > Assistant); otherwise make a draft. assign_exp: slot, param, exp (the expression pedal, from 1), optional min and max (the knob's range by default), live or in a draft: only if the player allowed controllers (Settings > Assistant), otherwise refused. unassign_exp: slot, param: takes a knob off its expression pedal (never touches snapshot, footswitch or MIDI assignments)."});
+    step["op"] = json!({"type": "string", "enum": ["add", "replace", "remove", "set", "bypass", "move", "footswitch", "rename_snapshot", "tempo", "snapshot_on", "snapshot_set", "input", "assign_exp", "unassign_exp", "on_off_cc"],
+        "description": "input: path (from 1), source (a name from get_loaded_preset inputs[].allowed_sources), noise_gate (true/false), threshold_db, decay_ms: the path's Input block, live or in a draft. add: model[, slot]. replace: slot, model. remove: slot. set: slot, param, value[, cab]. bypass: slot, enabled. move: slot, to[, shift]. Without shift the two slots trade places (an empty slot is fine). With shift=true the effect goes to 'to' and the effects between move one place along (put the vibe in front of the amp and the amp and cab slide back): this is what to use to reorder, never offer to remove an effect just to reorder. Both need ONE empty slot on the path to move through; if every slot is full the edit is refused and says so: then ASK the player whether you may take the effect out and put it back in its new place (same knobs, on/off and footswitch; it is silent for a moment), and if they agree repeat the move with shift=true and reinsert=true. It refuses by itself when the effect has snapshot or expression settings that could not be put back; then tell the player what would be lost. Never remove an effect to make room. To put a new effect between others, just 'add' it with the slot where it should sit: do not add elsewhere and move it. footswitch: slot, footswitch (omit to unassign). rename_snapshot: snapshot, name (up to 10 characters). tempo: bpm (drafts only). snapshot_on: snapshot, slot, enabled. snapshot_set: snapshot, slot, param, value. In a draft any snapshot can be changed; on the pedal's loaded preset only the snapshot that is switched on (select_snapshot first), only knobs that already have their own value per snapshot, and only if the player allowed it (Settings > Assistant); otherwise make a draft. assign_exp: slot, param, exp (the expression pedal, from 1), optional min and max (the knob's range by default), live or in a draft: only if the player allowed controllers (Settings > Assistant), otherwise refused. unassign_exp: slot, param: takes a knob off its expression pedal (never touches snapshot, footswitch or MIDI assignments). on_off_cc: slot, cc (a MIDI CC number 0 to 127; leave it out to take the block off its CC): makes that MIDI CC turn the block on and off, live or in a draft, only if the player allowed it (Settings > Assistant), otherwise refused. A block can have one CC, and the player's MIDI device has to send it."});
     for (k, v) in [
         ("slot", json!({"type": "integer"})),
         ("to", json!({"type": "integer"})),
@@ -839,6 +856,10 @@ pub fn tool_schemas() -> Value {
         ("snapshot", json!({"type": "integer", "description": "From 1."})),
         ("name", json!({"type": "string"})),
         ("exp", json!({"type": "integer", "description": "For op assign_exp: the expression pedal, from 1."})),
+        (
+            "cc",
+            json!({"type": "integer", "description": "For op on_off_cc: the MIDI CC number, 0 to 127. Leave it out to take the block off its CC."}),
+        ),
         (
             "min",
             json!({"type": "number", "description": "For op assign_exp: the knob value at the pedal's heel (default: the knob's lowest)."}),
@@ -978,6 +999,26 @@ mod tests {
         assert!(edit(base(json!({}))).is_ok(), "no range at all means the knob's own range");
         for bad in [json!({"min": "3", "max": 6}), json!({"min": 3, "max": null}), json!({"from": 3, "to": 6})] {
             assert!(edit(base(bad.clone())).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_midi_cc_is_a_number_from_0_to_127_or_nothing_to_take_the_block_off() {
+        let edit = |cc: serde_json::Value| {
+            let mut op = json!({"op": "on_off_cc", "slot": 1});
+            if !cc.is_null() || cc == serde_json::Value::Null {
+                op["cc"] = cc;
+            }
+            parse_call("edit_preset", &json!({"ops": [op]}))
+        };
+        let ops = |c: Call| match c {
+            Call::Edit { ops, .. } => ops,
+            other => panic!("not an edit: {other:?}"),
+        };
+        assert_eq!(ops(edit(json!(102)).unwrap()), vec![Op::OnOffCc { slot: 1, cc: Some(102) }]);
+        assert_eq!(ops(edit(json!(null)).unwrap()), vec![Op::OnOffCc { slot: 1, cc: None }], "no number takes it off");
+        for bad in [json!(128), json!(-1), json!("5"), json!(1.5)] {
+            assert!(edit(bad.clone()).is_err(), "{bad}");
         }
     }
 

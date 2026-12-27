@@ -118,3 +118,18 @@ the split path, were not checked separately.
 - [ ] Live tab: click the line between two effects, "Add an effect here", pick one: it lands between them, the later
       effects move one place along (on the unit too), and their footswitches and snapshot settings go with them
 - [ ] The same on a split path, on a line inside the parallel part: the split and merge stay around the same effects
+
+## 11. A block's on/off on a MIDI CC (assistant; not run on a pedal yet)
+
+The assistant's `on_off_cc` rewrites the loaded preset's document in the edit buffer (the pedal has no request of its own
+for this) and reads it back. Nothing is written to a slot. Take a spare preset, or one you can reload without saving.
+
+- [ ] Settings > Tests (Ctrl+Shift+T), tick "live edit", run: the step "Block on/off on a MIDI CC" passes (CC 127 read
+      back, taken off again, other assignments unchanged) and the preset is reloaded afterwards
+- [ ] Settings > Assistant > "Switch blocks on and off from MIDI": Off by default. Switch it to "Ask each time"; ask the
+      assistant to put the amp on and off from MIDI CC 102: a card appears, and after "Allow" the pedal keeps working
+- [ ] In the editor's Controllers card (or HX Edit), the block's on/off shows MIDI CC 102
+- [ ] Send CC 102 from a MIDI device (value 127, then 0): the block switches on and off
+- [ ] "Undo all" in the assistant strip takes the CC off again; the other controller assignments (snapshots, footswitch,
+      expression pedal) are as before
+- [ ] Reload the preset from the pedal without saving: nothing was stored

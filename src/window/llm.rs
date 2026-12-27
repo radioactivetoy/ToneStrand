@@ -71,6 +71,10 @@ fn is_snapshot_op(op: &Op) -> bool {
     matches!(op, Op::SnapshotOn { .. } | Op::SnapshotSet { .. })
 }
 
+fn is_midi_cc_op(op: &Op) -> bool {
+    matches!(op, Op::OnOffCc { .. })
+}
+
 fn is_controller_op(op: &Op) -> bool {
     matches!(op, Op::AssignExp { .. } | Op::UnassignExp { .. })
 }
@@ -390,6 +394,9 @@ impl App {
     fn llm_controllers_allowed(&self, ops: &[Op], live: bool) -> Result<(), String> {
         if self.settings.llm.controllers == Access::Off && ops.iter().any(is_controller_op) {
             return Err("not allowed: the player has not let the assistant assign expression pedals (Settings > Assistant > What the assistant may do). Nothing was changed. Tell them which knob and pedal you would have set up.".into());
+        }
+        if self.settings.llm.midi_cc == Access::Off && ops.iter().any(is_midi_cc_op) {
+            return Err("not allowed: the player has not let the assistant put a block's on and off on a MIDI CC (Settings > Assistant > What the assistant may do). Nothing was changed. Tell them which block and CC number you would have used.".into());
         }
         if live && self.settings.llm.snapshot_edits == Access::Off && ops.iter().any(is_snapshot_op) {
             return Err("not allowed: the player has not let the assistant change a snapshot's own settings on the pedal's loaded preset (Settings > Assistant > What the assistant may do). Nothing was changed. Make a draft instead (drafts can change any snapshot), or tell the player what you would have set.".into());
@@ -967,6 +974,9 @@ impl App {
         };
         if self.settings.llm.controllers == Access::Ask && ops.iter().any(is_controller_op) {
             plan.approvals.push("expression pedal assignments are set to ask each time".into());
+        }
+        if self.settings.llm.midi_cc == Access::Ask && ops.iter().any(is_midi_cc_op) {
+            plan.approvals.push("a block's on and off from a MIDI CC is set to ask each time".into());
         }
         if live && self.settings.llm.snapshot_edits == Access::Ask && ops.iter().any(is_snapshot_op) {
             plan.approvals.push("changes to a snapshot's own settings on the pedal are set to ask each time".into());
@@ -2731,6 +2741,48 @@ mod tests {
             ops: vec![Op::AssignExp { slot: 0, param: "Drive".into(), cab: false, exp: 1, min: None, max: None }],
             sources: Vec::new(),
         }
+    }
+
+    /// The test preset with a table of assignments (a made-up document has none) big enough for any unit.
+    fn app_with_assignment_table() -> App {
+        let mut a = app_with_preset();
+        if let DocKind::Device { preset, .. } = &mut a.docs[0].kind {
+            if let Some(t) = preset.tone.get_mut(4) {
+                *t = tonestrand_core::msgpack::Value::Array(
+                    (0..24).map(|_| tonestrand_core::msgpack::Value::Nil).collect(),
+                    tonestrand_core::msgpack::AUTO,
+                );
+            }
+        }
+        a
+    }
+
+    fn midi_cc_edit() -> Call {
+        Call::Edit { summary: "midi".into(), ops: vec![Op::OnOffCc { slot: 0, cc: Some(102) }], sources: Vec::new() }
+    }
+
+    #[test]
+    fn a_blocks_midi_cc_is_off_by_default_and_ask_waits_for_the_click_even_without_ask_before_each_change() {
+        let mut a = app_with_assignment_table();
+        a.settings.llm.approve_each = false;
+        assert_eq!(a.settings.llm.midi_cc, Access::Off, "off until the player chooses");
+        let r = ask(&mut a, midi_cc_edit());
+        assert!(r.is_error && r.text.contains("not allowed") && r.text.contains("MIDI CC"), "{r:?}");
+        assert!(a.llm.pending.is_empty() && a.docs.len() == 1, "nothing planned, no draft made");
+        // The expression pedal setting is a different ability: allowing it does not allow this.
+        a.settings.llm.controllers = Access::Allowed;
+        assert!(ask(&mut a, midi_cc_edit()).is_error);
+        a.settings.llm.midi_cc = Access::Ask;
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.llm_handle(Request { call: midi_cc_edit(), reply: tx });
+        assert!(rx.try_recv().is_err(), "no answer yet");
+        assert_eq!(a.llm.pending.len(), 1, "the card waits for the click");
+        // The setting goes back to Off while the card is open: the click applies nothing.
+        a.settings.llm.midi_cc = Access::Off;
+        a.llm_decide(true);
+        let r = rx.try_recv().unwrap();
+        assert!(r.is_error && r.text.contains("not allowed"), "{r:?}");
+        assert_eq!(a.docs.len(), 1);
     }
 
     #[test]

@@ -1564,3 +1564,51 @@ mod trails_tests {
         assert_eq!(delay.values.len(), 2);
     }
 }
+
+mod block_cc_tests {
+    use super::*;
+    use crate::catalog::test_support::mini_hx_edit_dir;
+    use crate::catalog::Catalog;
+
+    /// A one-block preset with two snapshots, a table of assignments big enough for any unit, and a knob on snapshots.
+    fn preset() -> DevicePreset {
+        let cat = Catalog::load(&mini_hx_edit_dir()).unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let mut p = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true)]).with_snapshots_for_tests(2);
+        if let Some(t) = p.tone.get_mut(4) {
+            *t = Value::Array((0..24).map(|_| Value::Nil).collect(), crate::msgpack::AUTO);
+        }
+        assert!(p.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0)));
+        p
+    }
+
+    #[test]
+    fn a_block_goes_on_a_midi_cc_and_off_again_with_everything_else_as_it_was() {
+        let mut p = preset();
+        let before: Vec<(i64, i64, i64, usize)> = p.controllers().iter().map(|c| (c.controller, c.kind, c.wire, c.index)).collect();
+        let snaps = p.snapshot_controlled();
+        assert_eq!(p.block_cc(0), None);
+        assert!(p.set_block_cc(0, Some(102)));
+        let back = DevicePreset::parse(&p.encode_checked().unwrap()).unwrap();
+        assert_eq!(back.block_cc(0), Some(102), "survives the pedal's own encoding");
+        let rec = back.controllers().into_iter().find(|c| c.kind == 2).unwrap();
+        assert_eq!((rec.wire, rec.cc, rec.raw.get(4).and_then(Value::as_i64)), (0, 102, Some(2)));
+        assert_eq!(back.snapshot_controlled(), snaps, "the knob's snapshot values are untouched");
+        // Another CC replaces it; none takes it off.
+        assert!(p.set_block_cc(0, Some(103)));
+        assert_eq!((p.block_cc(0), p.controllers().len()), (Some(103), before.len() + 1), "one assignment, not two");
+        assert!(p.set_block_cc(0, None));
+        assert_eq!(p.block_cc(0), None);
+        let after: Vec<(i64, i64, i64, usize)> = p.controllers().iter().map(|c| (c.controller, c.kind, c.wire, c.index)).collect();
+        assert_eq!(after, before);
+        assert_eq!(p.snapshot_controlled(), snaps);
+    }
+
+    #[test]
+    fn a_document_with_no_table_of_assignments_is_refused_unchanged() {
+        let mut p = DevicePreset::tiny_for_tests();
+        let before = p.encode();
+        assert!(!p.set_block_cc(0, Some(5)));
+        assert_eq!(p.encode(), before);
+    }
+}

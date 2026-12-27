@@ -227,6 +227,13 @@ pub enum Cmd {
         cab: bool,
         index: i64,
     },
+    /// Put a block's on/off on a MIDI CC (or take it off with `None`) on the loaded preset. The pedal has no request of its
+    /// own for it: its current document with that one assignment changed is written back to the edit buffer (never to a slot),
+    /// read again, and checked, so anything but that assignment changing is reported as an error.
+    SetBlockCc {
+        block: i64,
+        cc: Option<i64>,
+    },
     /// Load a whole preset document into the pedal's edit buffer to hear it (not saved to a slot; what was loaded is
     /// gone from the edit buffer, so the caller checks for unsaved changes first). Refused when it was made for another unit.
     Audition {
@@ -385,6 +392,7 @@ impl Cmd {
                     | Cmd::SnapshotKnobs { .. }
                     | Cmd::ControllerBound { .. }
                     | Cmd::AssignExpression { .. }
+                    | Cmd::SetBlockCc { .. }
                     | Cmd::ControllerCc { .. }
             )
     }
