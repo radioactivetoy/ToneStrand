@@ -1011,6 +1011,7 @@ fn loading_a_preset_reads_the_new_document_not_the_one_before_the_switch_finishe
 /// A pedal that, for `lag` after a preset is loaded, still reports the snapshot it was on before (snapshot 3) in the
 /// document it hands over, while the preset itself is the new one on snapshot 1.
 fn lagging_snapshot_pedal(lag: Duration) -> Session {
+    // The slot itself stores the preset on snapshot 1.
     let doc = |snapshot: usize| {
         let mut d = crate::devpreset::DevicePreset::parse(&tagged_document("NEW")).unwrap().with_snapshots_for_tests(3);
         d.tone_for_tests_set_current_snapshot(snapshot);
@@ -1028,6 +1029,7 @@ fn lagging_snapshot_pedal(lag: Duration) -> Session {
             (key::PRESET_INDEX, Value::int(state.lock().unwrap().0)),
             (key::NAME, Value::str("Clean Tone\0")),
         ])),
+        op::FETCH_PRESET => Reply::Ok(Value::Bin(right.clone(), 0xc4)),
         op::READ_PRESET => {
             let st = state.lock().unwrap();
             Reply::Ok(Value::Bin(if st.1.elapsed() < lag { stale.clone() } else { right.clone() }, 0xc4))
@@ -1049,6 +1051,18 @@ fn a_loaded_preset_is_not_shown_on_the_snapshot_the_pedal_was_on_before_the_load
     assert_eq!(docs.len(), 1);
     let shown = crate::devpreset::DevicePreset::parse(docs[0]).unwrap().current_snapshot();
     assert_eq!(shown, 0, "the live tab was given the snapshot from before the load");
+}
+
+#[test]
+fn when_the_pedal_keeps_the_old_snapshot_too_long_the_window_is_told_it_is_unsure() {
+    use crate::device::Cmd;
+    let mut s = lagging_snapshot_pedal(Duration::from_secs(30));
+    let events = run_one(&mut s, Cmd::Select(0, 5));
+    assert!(
+        events.iter().any(|e| matches!(e, Event::Info(t) if t.contains("stored on snapshot 1") && t.contains("reports snapshot 3"))),
+        "{:?}",
+        events.iter().filter_map(|e| if let Event::Info(t) = e { Some(t.clone()) } else { None }).collect::<Vec<_>>()
+    );
 }
 
 #[test]

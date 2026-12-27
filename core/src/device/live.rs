@@ -60,15 +60,36 @@ fn read_live_with(s: &mut Session, send: &dyn Fn(Event), purpose: Purpose, settl
         }
     };
     if settle {
-        let snapshot = |b: &[u8]| crate::devpreset::DevicePreset::parse(b).ok().map(|d| d.current_snapshot());
+        // The snapshot a load ends on is the one the slot stores. Read until the pedal says that one and says it twice
+        // in a row (or, when the slot can't be read, until the document is consistent and stable); give up after a
+        // while and say so, without treating a slot that is stored inconsistent as an error.
+        let parse = |b: &[u8]| crate::devpreset::DevicePreset::parse(b).ok();
+        let stored = s.fetch_slot(sl.max(0), idx).ok().flatten().and_then(|b| parse(&b)).map(|d| d.current_snapshot());
+        let mut prev: Option<usize> = None;
+        let mut last_ok = false;
         for _ in 0..SETTLE_READS {
-            std::thread::sleep(SETTLE_GAP);
-            let Ok(again) = s.read_current() else { break };
-            let same = snapshot(&again) == snapshot(&blob);
-            blob = again;
-            if same {
+            let doc = parse(&blob);
+            let cur = doc.as_ref().map(|d| d.current_snapshot());
+            let good = match (stored, &doc) {
+                (Some(st), _) => cur == Some(st),
+                (None, Some(d)) => d.snapshot_value_mismatches().is_empty(),
+                _ => false,
+            };
+            last_ok = good;
+            if good && prev == cur {
                 break;
             }
+            prev = cur;
+            std::thread::sleep(SETTLE_GAP);
+            let Ok(again) = s.read_current() else { break };
+            blob = again;
+        }
+        if let (false, Some(st)) = (last_ok, stored) {
+            let shown = parse(&blob).map(|d| d.current_snapshot() + 1).unwrap_or(0);
+            send(Event::Info(format!(
+                "The pedal reports snapshot {shown} but the preset is stored on snapshot {}: the snapshot shown may not be right. Pick a snapshot to be sure.",
+                st + 1
+            )));
         }
     }
     send(Event::Current(sl.max(0), idx, name));
