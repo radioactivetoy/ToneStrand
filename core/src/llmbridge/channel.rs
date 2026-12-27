@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::protocol::{parse_call, Call};
+use super::protocol::{self, parse_call, Call};
 
 /// How long a call waits for the person (or the app) before the LLM is told it timed out.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(150);
@@ -177,6 +177,13 @@ fn answer(line: &str, key: &str, tx: &Sender<Request>) -> Reply {
     if !v.get("key").and_then(Value::as_str).is_some_and(|k| same(k, key)) {
         return Reply::err("not allowed: wrong key");
     }
+    // A bridge from another build (the AI app was not restarted after an update) has another tool list: say so.
+    // A bridge too old to send its build gets no check.
+    if let Some(theirs) = v.get("build").and_then(Value::as_str) {
+        if theirs != protocol::build_id() {
+            return Reply::err(BUILD_MISMATCH);
+        }
+    }
     let tool = v.get("tool").and_then(Value::as_str).unwrap_or("");
     let call = match parse_call(tool, v.get("args").unwrap_or(&Value::Null)) {
         Ok(c) => c,
@@ -220,7 +227,7 @@ pub fn call(dir: &Path, tool: &str, args: &Value) -> Result<Reply, String> {
     if ok.as_deref() != Some(proof(key, &nonce).as_str()) {
         return Err(format!("{NOT_RUNNING} (If ToneStrand was just updated, close it and open it again.)"));
     }
-    writeln!(s, "{}", json!({"key": key, "tool": tool, "args": args})).map_err(|e| e.to_string())?;
+    writeln!(s, "{}", json!({"key": key, "tool": tool, "args": args, "build": protocol::build_id()})).map_err(|e| e.to_string())?;
     let mut line = String::new();
     reader.read_line(&mut line).map_err(|e| format!("no answer from ToneStrand: {e}"))?;
     let v: Value = serde_json::from_str(&line).map_err(|_| "ToneStrand sent something unreadable".to_owned())?;
@@ -229,6 +236,10 @@ pub fn call(dir: &Path, tool: &str, args: &Value) -> Result<Reply, String> {
         is_error: v.get("is_error").and_then(Value::as_bool).unwrap_or(true),
     })
 }
+
+/// What a call answers when the AI app's connection to ToneStrand is from another build than the window.
+pub const BUILD_MISMATCH: &str = "The AI app is still using an older or newer ToneStrand connection than the open ToneStrand window, \
+so it may not know all the tools. Close the AI app completely, open it again and start a new chat.";
 
 pub const NOT_RUNNING: &str =
     "ToneStrand is not running, or the assistant is turned off. Open ToneStrand and turn it on in Settings > Assistant.";
@@ -248,6 +259,32 @@ mod tests {
         while let Ok(r) = server.rx.recv_timeout(Duration::from_secs(3)) {
             let _ = r.reply.send(Reply::ok(r.call.tool()));
         }
+    }
+
+    #[test]
+    fn a_call_from_another_build_is_told_to_restart_and_never_reaches_the_app() {
+        let d = dir("build");
+        let server = Server::start(&d).unwrap();
+        let cfg: Value = serde_json::from_str(&std::fs::read_to_string(d.join(FILE)).unwrap()).unwrap();
+        let key = cfg["key"].as_str().unwrap().to_owned();
+        let (tx, rx) = channel();
+        let line = |build: Option<&str>| {
+            let mut v = json!({"key": key, "tool": "get_loaded_preset", "args": {}});
+            if let Some(b) = build {
+                v["build"] = json!(b);
+            }
+            v.to_string()
+        };
+        assert_eq!(answer(&line(Some("0000")), &key, &tx), Reply::err(BUILD_MISMATCH));
+        assert!(rx.try_recv().is_err());
+        // The same build, or a bridge too old to send one, gets through.
+        let t = std::thread::spawn(move || {
+            let r = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+            r.reply.send(Reply::ok("fine")).unwrap();
+        });
+        assert_eq!(answer(&line(Some(&protocol::build_id())), &key, &tx), Reply::ok("fine"));
+        t.join().unwrap();
+        drop(server);
     }
 
     #[test]
