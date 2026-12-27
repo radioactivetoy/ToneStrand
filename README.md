@@ -93,7 +93,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
 - **Pedal presets**: drag one preset onto another slot to copy, swap or move it (the slot it
   replaces is backed up first and the write is read back).
 - **Snapshots**: recall, rename, copy (on the live preset too, with the pedal's own copy and paste), duplicate, delete; per-snapshot knob values.
-- **Controllers**: footswitches, expression pedals, snapshots and MIDI CC, on files and live on the pedal.
+- **Controllers**: footswitches, expression pedals, snapshots and MIDI CC, on files and live on the pedal. An expression pedal's or MIDI CC's range has a slider between its "from" and "to" boxes, with a **Flip** switch for a reversed sweep.
 - **Command Center**: all of it in `.hlx` files; on the pedal (HX Stomp), a trigger grid with an editor for every
   command type, a Momentary switch where the command has one, values per snapshot, in a file or live on the loaded
   preset (the pedal's own requests, checked by reading back). A `.hlx` sent to the pedal carries its Command Center.
@@ -109,6 +109,7 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   keep the two together when you copy them.
 - **Updates** (Windows): when a newer version is out, "Update now" downloads and installs it. To stop the check at start,
   untick "Look for a newer version when ToneStrand starts" in Settings, About ("Check now" is there too).
+- **The preset list** on the left of the editor can be dragged shut (or hidden with the arrow at its top) and brought back with a click on the slim strip; it remembers its width.
 - **Preset library** on disk (real folders) with tags and search (names, effects, snapshot names, tags; the search box suggests names while you type), import of HX Edit backups (`.hxb`) and setlists
   (`.hls`), conversion between units with a report of what doesn't fit.
 - **IR slots in use**: "Where used..." on the IRs page lists which presets and blocks point at each User IR slot, and can point a moved slot at again (backed up, written and read back).
@@ -253,9 +254,9 @@ changes your presets. It can also be a Bluetooth MIDI device for setlist apps: t
 | [docs/EARS.md](docs/EARS.md) | Listening to the pedal: what is recorded, the measurements, drivers per system, what was tried |
 | [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
 | [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
-| [docs/archive/](docs/archive/README.md) | Historical plans, specs and the old 0.2.0 code review (out of date, kept for reference) |
+| [docs/archive/](docs/archive/README.md) | Historical plans and specs (out of date, kept for reference) |
 | [docs/HARDWARE-TEST.md](docs/HARDWARE-TEST.md) | Checklist for testing on a pedal |
-| [docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md) | The December 2026 code review (the old 0.2.0 one is in docs/archive/) |
+| [docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md) | The December 2026 code review |
 | [docs/ANDROID.md](docs/ANDROID.md) | The Android app: building, what has been tried, releasing |
 | [AGENTS.md](AGENTS.md) | Working rules and checklists for coding agents (Claude, Antigravity, ...) |
 

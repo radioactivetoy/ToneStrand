@@ -134,7 +134,7 @@ for this) and reads it back. Nothing is written to a slot. Take a spare preset, 
       expression pedal) are as before
 - [ ] Reload the preset from the pedal without saving: nothing was stored
 
-## 12. Assistant slot changes (not tried on a pedal)
+## 12. Assistant slot changes (copy, move and swap checked on an HX Stomp; rename not confirmed)
 
 Only write to slot 42B (and read from any slot). Settings > Assistant > "Rename, copy, move and swap slots" = Ask each time.
 

@@ -13,7 +13,7 @@ slow shimmer reverb"), the AI looks up the effects, builds or edits a preset, an
 2. Choose how it works:
    - **Make drafts** (the default): its changes go to a copy in a new tab. Your own preset and the pedal are not touched.
    - **Edit live**: its changes go to the preset loaded on the pedal (the pedal's edit buffer), so you hear them at once.
-     It still never saves to a slot.
+     It saves to a slot only if you turned on that ability (Settings > Assistant, Off by default).
 3. Connect your AI app: press **Add to Claude Desktop**, **Add to Google Antigravity** or **Add to OpenAI Codex / ChatGPT
    desktop** (each writes one entry into that app's own settings file, only when you click, after copying the old file
    aside), or copy the snippet into any other MCP-capable app. Restart the AI app afterwards.
