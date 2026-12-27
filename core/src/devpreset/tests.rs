@@ -1104,4 +1104,172 @@ fn a_knob_that_holds_another_snapshots_value_than_the_stored_one_is_found() {
     // Showing the snapshot makes the knob hold what is stored.
     assert!(d.show_snapshot(1));
     assert!(d.snapshot_value_mismatches().is_empty());
+/// Every knob of the blocks in a preset, as (wire number, index).
+fn test_knobs(d: &DevicePreset) -> Vec<(i64, usize)> {
+    d.slots().iter().filter(|s| s.kind == Kind::Block).flat_map(|s| (0..s.values.len()).map(move |i| (s.wire_block(), i))).collect()
+}
+
+/// A preset with `n` knobs of its first block on snapshots, over three snapshots.
+fn with_knobs_on_snapshots(n: usize) -> DevicePreset {
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+    let mut d = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true), block_slot(&cat, delay, None, true, true)])
+        .with_snapshots_for_tests(3);
+    // Every knob of both blocks that holds a number, as far as `n`.
+    let knobs = test_knobs(&d);
+    assert!(knobs.len() >= n, "the test blocks have {} knobs", knobs.len());
+    for (wire, i) in knobs.into_iter().take(n) {
+        assert!(d.put_on_snapshots(wire, i, Value::F32(0.0), Value::F32(1.0)), "knob {i} of {wire}");
+    }
+    d
+}
+
+/// Give record `at` (by order) the number `t` in the table and in every snapshot's entry for it, and leave extra
+/// entries under the numbers in `leftovers`: how a table looks after records were taken off and others put on.
+fn renumbered(mut d: DevicePreset, moves: &[(i64, i64)], leftovers: &[i64]) -> DevicePreset {
+    for (was, t) in moves.iter().copied() {
+        d = renumber_one(d, was, t);
+    }
+    add_entries(d, leftovers)
+}
+
+fn renumber_one(mut d: DevicePreset, was: i64, t: i64) -> DevicePreset {
+    if let Some(Value::Array(table, _)) = d.tone.get_mut(4) {
+        for row in table.iter_mut() {
+            if let Value::Array(recs, _) = row {
+                for r in recs.iter_mut().filter(|r| r.get(0).and_then(Value::as_i64) == Some(was)) {
+                    if let Some(x) = r.get_mut(0) {
+                        *x = Value::int(t);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(Value::Array(snaps, _)) = d.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+        for snap in snaps {
+            if let Some(Value::Array(recs, _)) = snap.get_mut(2) {
+                for r in recs.iter_mut() {
+                    if let Value::Array(items, _) = r {
+                        if items.get(1).and_then(Value::as_i64) == Some(was) {
+                            items[1] = Value::int(t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    d
+}
+
+fn add_entries(mut d: DevicePreset, leftovers: &[i64]) -> DevicePreset {
+    if let Some(Value::Array(snaps, _)) = d.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+        for snap in snaps {
+            if let Some(Value::Array(recs, _)) = snap.get_mut(2) {
+                let free = recs.iter().position(|r| r.as_array().and_then(|a| a.get(1)).and_then(Value::as_i64) == Some(64));
+                for (k, l) in leftovers.iter().enumerate() {
+                    if let Some(p) = free.map(|f| f + k) {
+                        recs[p] = Value::Array(vec![Value::Bool(false), Value::int(*l), Value::F32(0.4)], crate::msgpack::AUTO);
+                    }
+                }
+            }
+        }
+    }
+    d
+}
+
+/// How the pedal's copy of one preset looked: five knobs on snapshots, the last two numbered 5 and 6 and two entries
+/// (3 and 4) left in every snapshot that no record has, and a count of 0.
+pub(crate) fn pneuma_like() -> DevicePreset {
+    DevicePreset::table_out_of_order_for_tests()
+}
+
+#[test]
+fn a_table_in_order_has_no_problems_and_is_written_as_it_is() {
+    let d = with_knobs_on_snapshots(3);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new());
+    assert!(d.with_consistent_table().is_none(), "nothing to change");
+}
+
+#[test]
+fn records_taken_off_and_put_on_again_leave_a_table_that_is_found_and_rebuilt_keeping_the_values() {
+    // As the pedal's copy of Pneuma: records numbered 0, 1, 2, 5, 6 while the snapshots also hold entries 3 and 4.
+    let mut d = with_knobs_on_snapshots(5);
+    let before: Vec<_> = d.controllers().iter().map(|c| c.snaps.clone()).collect();
+    d = renumbered(d, &[(3, 5), (4, 6)], &[3, 4]);
+    let problems = d.controller_table_problems();
+    assert!(problems.iter().any(|p| p.contains("numbered")), "{problems:?}");
+    assert!(problems.iter().any(|p| p.contains("keeps values for record")), "{problems:?}");
+    let fixed = d.with_consistent_table().expect("inconsistent");
+    assert_eq!(fixed.controller_table_problems(), Vec::<String>::new());
+    let after: Vec<_> = fixed.controllers().iter().map(|c| c.snaps.clone()).collect();
+    assert_eq!(after, before, "no snapshot value is lost or moved");
+    assert_eq!(fixed.assignment_count_mismatch(), None);
+    // Written, it is the rebuilt one; the preset in memory is left alone.
+    assert_eq!(DevicePreset::parse(&d.encode_checked().unwrap()).unwrap().controller_table_problems(), Vec::<String>::new());
+    assert!(!d.controller_table_problems().is_empty());
+}
+
+#[test]
+fn a_wrong_count_alone_is_found_too() {
+    let mut d = with_knobs_on_snapshots(2);
+    d.tone_for_tests_set_assignment_count(0);
+    assert_eq!(d.assignment_count_mismatch(), Some((0, 2)));
+    assert_eq!(d.controller_table_problems().len(), 1);
+    assert_eq!(DevicePreset::parse(&d.encode().to_vec()).unwrap().assignment_count_mismatch(), None);
+}
+
+/// What ToneStrand's own writers do to the table never leaves it inconsistent: putting knobs on snapshots, taking a
+/// block's knobs off, emptying a slot, trading two blocks, and writing the list back in another order.
+#[test]
+fn what_the_writers_do_to_the_table_keeps_it_in_order() {
+    let mut d = with_knobs_on_snapshots(3);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new());
+    let knobs = test_knobs(&d);
+    d.drop_knob_controllers(knobs[0].0);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "knobs of a block taken off");
+    let put = knobs.iter().rev().filter(|k| d.put_on_snapshots(k.0, k.1, Value::F32(0.0), Value::F32(1.0))).count();
+    assert!(put >= 2, "knobs went back on snapshots ({put})");
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "put on again");
+    d.swap_slots(0, 0, 1);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "two blocks traded");
+    let mut list = d.controllers();
+    list.reverse();
+    d.set_controllers(&list);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "written back in another order");
+    d.clear_slot(0, 1);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new(), "a slot emptied");
+    d.clear_slot(0, 0);
+    assert_eq!(d.controller_table_problems(), Vec::<String>::new());
+    assert_eq!(d.controllers().len(), 0);
+}
+
+/// Every real preset (`HX_PRESETS_DIR`): which ones have a table that is not in order (printed), and how many of the
+/// others are not written back byte for byte. Run with `-- --nocapture`.
+#[test]
+fn real_presets_with_a_table_out_of_order_are_listed() {
+    let Ok(dir) = std::env::var("HX_PRESETS_DIR") else { return };
+    let (mut checked, mut bad, mut moved) = (0, 0, Vec::new());
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("hxpreset") {
+            continue;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let Ok(d) = DevicePreset::parse(&bytes) else { continue };
+        checked += 1;
+        let problems = d.controller_table_problems();
+        if problems.is_empty() {
+            if d.encode() != bytes {
+                moved.push(path.display().to_string());
+            }
+        } else {
+            bad += 1;
+            println!("{}: {}", path.display(), problems.join("; "));
+        }
+    }
+    println!("{checked} presets, {bad} out of order, {} in order but not written back byte for byte", moved.len());
+    for m in moved.iter().take(10) {
+        println!("  written differently: {m}");
+    }
 }

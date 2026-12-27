@@ -73,7 +73,7 @@ Routing rules (two-path units; issue #3, from Line 6's manuals; `routes::path_en
 
 `tone[10][8]` is the number of records in the controller table (below): equal in 125 of 126 presets read from an HX Stomp
 (the other had been written by ToneStrand). It must be true: with a number too high the pedal refuses every snapshot
-change (code -3). ToneStrand writes it whenever it writes the table (`count_assignments`).
+change (code -3). ToneStrand writes it whenever it writes the table (`count_assignments`). The table's records are numbered 0, 1, 2, ... (`t`, the first element of each record) and each snapshot's values (field `2`) hold one entry per number, in that order. The pedal recalls as many entries as the count says and they have to match the records one for one: a copy of one preset (read from the pedal, 2026-12-04 onwards) had records numbered 0, 1, 2, 5, 6, two leftover entries (3 and 4) in every snapshot and a count of 0; the pedal then recalled three knobs wrongly after a snapshot switch. The same copy with the count set to 5 and nothing else changed made it refuse every snapshot switch; laid out again as 0 to 4 with the entries matching and a count of 5, every switch worked and every knob recalled. `controller_table_problems()` finds these (numbering, leftover or doubled entries, count) and what ToneStrand writes to the pedal or a file is laid out again when it finds any (a preset in order is written as it is).
 
 Each snapshot entry: `4` name, `5` tempo, `2` knob values for the controller assignments
 (64 records `[footswitch on, assignment order t, value]`, unused `[false, 64, nil]`),

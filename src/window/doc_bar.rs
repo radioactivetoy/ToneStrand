@@ -276,14 +276,41 @@ impl App {
                 let mut clean = false;
                 if let Origin::Live { setlist: sl, index } = origin {
                     let btn = egui::Button::new(RichText::new("Save on pedal").strong().color(on_accent())).fill(accent_fill());
+                    // How the preset's controller table and the snapshots' values refer to each other: out of order, the pedal
+                    // recalls the wrong values on a snapshot switch, and saving keeps that.
+                    let table_problems = preset.controller_table_problems();
                     if ui
                         .add_enabled(connected, btn)
                         .on_hover_text("Keep the live changes in this preset slot (what the slot held is backed up first)")
                         .clicked()
                     {
-                        // Marked saved now; the pedal thread says so (`Event::SaveFailed`) if it did not go through.
-                        cmds.push(Cmd::SaveCurrent { setlist: *sl, index: *index, name: name.clone(), backup: backup.clone() });
-                        clean = true;
+                        let save = Cmd::SaveCurrent { setlist: *sl, index: *index, name: name.clone(), backup: backup.clone() };
+                        if table_problems.is_empty() {
+                            // Marked saved now; the pedal thread says so (`Event::SaveFailed`) if it did not go through.
+                            cmds.push(save);
+                            clean = true;
+                        } else {
+                            *confirm = Some((
+                                format!(
+                                    "This preset's controller table is out of order ({}). The pedal then recalls some knobs' values wrongly when you switch snapshots, and saving keeps it that way. Use \"Repair table\" first, or save as it is?",
+                                    table_problems.join("; ")
+                                ),
+                                save,
+                            ));
+                        }
+                    }
+                    if !table_problems.is_empty() {
+                        let tip = format!(
+                            "The controller table and the snapshots' values do not match: {}.\nThe pedal recalls some knobs' values wrongly on a snapshot switch. Repair puts them in order on the pedal; nothing is saved until you press Save on pedal.",
+                            table_problems.join("; ")
+                        );
+                        if ui
+                            .add_enabled(connected, egui::Button::new(RichText::new("Repair table").color(orange())))
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            cmds.push(Cmd::RepairTable);
+                        }
                     }
                     // Live edits have no undo: this goes back to what the pedal has stored.
                     if ui

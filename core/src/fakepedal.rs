@@ -1096,3 +1096,34 @@ fn a_failed_save_on_the_pedal_says_so_and_is_not_taken_for_a_failed_edit() {
     assert!(events.iter().any(|e| matches!(e, Event::SaveFailed)));
     assert!(!events.iter().any(|e| matches!(e, Event::EditFailed)));
 }
+
+#[test]
+fn repairing_the_table_puts_it_in_order_on_the_pedal_and_keeps_the_values() {
+    use crate::device::Cmd;
+    use crate::devpreset::DevicePreset;
+    let bad = crate::devpreset::tests::pneuma_like();
+    assert!(!bad.controller_table_problems().is_empty());
+    let values: Vec<_> = bad.controllers().iter().map(|c| c.snaps.clone()).collect();
+    let pedal = Arc::new(Mutex::new(bad));
+    let held = pedal.clone();
+    let (mut s, _) = open(move |opcode, args| match opcode {
+        // The pedal hands over what it holds, as it is.
+        op::READ_PRESET => Reply::Ok(Value::Bin(held.lock().unwrap().encode_as_is(), 0xc4)),
+        op::WRITE_EDIT_BUFFER => {
+            *held.lock().unwrap() = DevicePreset::parse(args.get(key::DOCUMENT).and_then(Value::as_bin).unwrap()).unwrap();
+            Reply::Ok(Value::Nil)
+        }
+        _ => friendly(opcode, args),
+    });
+    let events = run_one(&mut s, Cmd::RepairTable);
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.contains("in order"))), "{:?}", events.len());
+    let now = pedal.lock().unwrap().clone();
+    assert_eq!(now.controller_table_problems(), Vec::<String>::new());
+    assert_eq!(now.assignment_count_mismatch(), None);
+    assert_eq!(now.controllers().iter().map(|c| c.snaps.clone()).collect::<Vec<_>>(), values);
+    // Run again: nothing to do, nothing written.
+    let before = pedal.lock().unwrap().encode_as_is();
+    let events = run_one(&mut s, Cmd::RepairTable);
+    assert!(events.iter().any(|e| matches!(e, Event::Done(m) if m.contains("already"))));
+    assert_eq!(pedal.lock().unwrap().encode_as_is(), before);
+}

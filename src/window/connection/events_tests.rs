@@ -540,3 +540,17 @@ fn the_product_id_is_remembered_for_the_connection_only() {
     app.on_event(Event::Disconnected("gone".into()));
     assert!(app.product_id.is_none() && !app.ask_helix);
 }
+
+#[test]
+fn a_preset_loaded_by_hand_with_its_table_out_of_order_says_so_once() {
+    let bad = tonestrand_core::devpreset::DevicePreset::table_out_of_order_for_tests().encode_for_tests_as_is();
+    let mut app = app();
+    app.presets = vec!["First".into(), "Second".into()];
+    app.show_loaded = Some((0, 1));
+    app.on_event(Event::Document { setlist: 0, index: 1, live: true, purpose: Purpose::Follow, blob: Some(bad.clone()) });
+    assert!(last_log(&app).contains("controller table is out of order") && last_log(&app).contains("Repair table"), "{}", last_log(&app));
+    // Followed again (the pedal's own change, not asked for): nothing more is said.
+    let before = app.log.len();
+    app.on_event(Event::Document { setlist: 0, index: 1, live: true, purpose: Purpose::Follow, blob: Some(bad) });
+    assert_eq!(app.log.len(), before);
+}

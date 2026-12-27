@@ -139,6 +139,67 @@ impl DevicePreset {
         }
     }
 
+    /// The snapshot section's count of controller records and the real number of records, when they differ.
+    pub fn assignment_count_mismatch(&self) -> Option<(i64, usize)> {
+        let said = self.tone.at(&[key::SNAPSHOT_SECTION, SNAPSHOT_ASSIGNMENTS]).and_then(Value::as_i64)?;
+        let real = self.controllers_raw().count();
+        (said != real as i64).then_some((said, real))
+    }
+
+    /// What is inconsistent in how the controller table and the snapshots' stored values refer to each other (empty
+    /// when it is all in order). The table's records are numbered 0, 1, 2, ... (`t`); every snapshot keeps one entry
+    /// per record under that number and none for a number the table does not have; the snapshot section counts the
+    /// records. A preset that breaks this is read by the pedal differently from how this app reads it (the app finds a
+    /// value by its number; some entries the pedal does not use are not found by it).
+    pub fn controller_table_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let Some(table) = self.tone.get(4).and_then(Value::as_array) else { return problems };
+        let mut ts: Vec<i64> =
+            table.iter().filter_map(Value::as_array).flatten().filter_map(|e| e.get(0).and_then(Value::as_i64)).collect();
+        ts.sort_unstable();
+        if ts.iter().copied().ne(0..ts.len() as i64) {
+            problems.push(format!("the records are numbered {ts:?}, not 0 to {}", ts.len().saturating_sub(1)));
+        }
+        if let Some((said, real)) = self.assignment_count_mismatch() {
+            problems.push(format!("the snapshot section counts {said} records but the table holds {real}"));
+        }
+        if let Some(Value::Array(snaps, _)) = self.tone.at(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+            for (n, snap) in snaps.iter().enumerate() {
+                let used: Vec<i64> = snap
+                    .get(2)
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter().filter_map(Value::as_array).filter_map(|r| r.get(1).and_then(Value::as_i64)).filter(|t| *t != 64).collect()
+                    })
+                    .unwrap_or_default();
+                let strays: Vec<i64> = used.iter().copied().filter(|t| !ts.contains(t)).collect();
+                if !strays.is_empty() {
+                    problems.push(format!("snapshot {} keeps values for record(s) {strays:?}, which the table does not have", n + 1));
+                }
+                let mut sorted = used.clone();
+                sorted.sort_unstable();
+                sorted.dedup();
+                if sorted.len() != used.len() {
+                    problems.push(format!("snapshot {} keeps two entries for one record", n + 1));
+                }
+            }
+        }
+        problems
+    }
+
+    /// The same preset with the table numbered 0, 1, 2, ..., the snapshots' entries laid out by those numbers (values
+    /// found by the number they were stored under, entries of numbers the table does not have dropped) and the true
+    /// count: `None` when nothing is inconsistent, so a preset in order is never touched.
+    pub fn with_consistent_table(&self) -> Option<DevicePreset> {
+        if self.controller_table_problems().is_empty() {
+            return None;
+        }
+        let mut fixed = self.clone();
+        let list = fixed.controllers();
+        fixed.set_controllers(&list);
+        Some(fixed)
+    }
+
     /// The records of the controller table (tone key 4).
     fn controllers_raw(&self) -> impl Iterator<Item = &Value> {
         self.tone.get(4).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_array).flatten()
