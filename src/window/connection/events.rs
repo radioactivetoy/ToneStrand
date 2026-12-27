@@ -320,6 +320,21 @@ impl App {
                     })
                 };
                 let mut preset = preset;
+                // A preset the pedal handed over whose knobs on snapshots disagree with the snapshot it is on plays the
+                // knobs' values until another snapshot is picked: say so, so that what the window shows is not a surprise.
+                if asked {
+                    let off = preset.snapshot_value_mismatches();
+                    if !off.is_empty() {
+                        let snap = preset.snapshot_names().get(preset.current_snapshot()).cloned().unwrap_or_default();
+                        self.note(
+                            LogLevel::Info,
+                            format!(
+                                "{name}: {} knob(s) hold other values than the ones stored for snapshot \"{snap}\" (the pedal plays the knobs' values until you pick another snapshot).",
+                                off.len()
+                            ),
+                        );
+                    }
+                }
                 // A preset whose controller table and snapshot values do not fit the way the pedal reads them is recalled wrongly on a
                 // snapshot switch. Said once when it is loaded by hand; "Repair table" next to Save on pedal puts it right.
                 if asked {

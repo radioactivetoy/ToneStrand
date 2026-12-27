@@ -212,26 +212,10 @@ pub enum Cmd {
         controller: i64,
         cc: i64,
     },
-    /// An expression pedal on a knob, with its range: assign, set both ends, then read the preset back and check that
-    /// the pedal kept exactly that (a wrong range is reported, never left silently).
-    AssignExpression {
-        block: i64,
-        cab: bool,
-        index: i64,
-        controller: i64,
-        min: Value,
-        max: Value,
-    },
     UnassignController {
         block: i64,
         cab: bool,
         index: i64,
-    },
-    /// Load a whole preset document into the pedal's edit buffer to hear it (not saved to a slot; what was loaded is
-    /// gone from the edit buffer, so the caller checks for unsaved changes first). Refused when it was made for another unit.
-    Audition {
-        doc: Vec<u8>,
-        name: String,
     },
     /// Put one slot of the loaded preset back as it is in `saved` (an earlier copy of it), through the edit
     /// buffer: the effect, its knobs, controllers, footswitches and snapshot values.
@@ -384,7 +368,6 @@ impl Cmd {
                     | Cmd::SetCommand { .. }
                     | Cmd::SnapshotKnobs { .. }
                     | Cmd::ControllerBound { .. }
-                    | Cmd::AssignExpression { .. }
                     | Cmd::ControllerCc { .. }
             )
     }
@@ -402,11 +385,9 @@ impl Cmd {
                 | Cmd::Snapshot(_)
                 | Cmd::SetSetting { .. }
                 | Cmd::RestoreBlock { .. }
-                | Cmd::Audition { .. }
                 | Cmd::CopySnapshot { .. }
                 | Cmd::RepairTable
                 | Cmd::AssignController { .. }
-                | Cmd::AssignExpression { .. }
                 | Cmd::UnassignController { .. }
                 | Cmd::AssignFootswitch { .. }
                 | Cmd::UnassignFootswitch { .. }

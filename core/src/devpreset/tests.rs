@@ -1079,6 +1079,33 @@ fn writing_the_controllers_writes_how_many_there_are() {
     assert_eq!(count(&d), Some(0));
 }
 
+#[test]
+fn a_knob_that_holds_another_snapshots_value_than_the_stored_one_is_found() {
+    let cat = crate::catalog::Catalog::load(&crate::catalog::test_support::mini_hx_edit_dir()).unwrap();
+    let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+    let mut d = DevicePreset::path_for_tests(vec![block_slot(&cat, amp, None, true, true)]).with_snapshots_for_tests(2);
+    assert!(d.put_on_snapshots(0, 1, Value::F32(0.0), Value::F32(1.0)));
+    assert!(d.snapshot_value_mismatches().is_empty(), "every snapshot starts with the knob's value");
+    // Snapshot 2 stores another value, and the preset is on snapshot 2 while the knob still holds snapshot 1's.
+    let mut list = d.controllers();
+    let before = list[0].snaps[0].clone().unwrap().1;
+    let other = match &before {
+        Value::Int(..) => Value::int(before.as_i64().unwrap_or(0) + 1),
+        _ => Value::F32(before.as_f64().unwrap_or(0.0) as f32 + 0.4),
+    };
+    list[0].snaps[1] = Some((false, other));
+    d.set_controllers(&list);
+    assert!(d.snapshot_value_mismatches().is_empty(), "on snapshot 1 the knob and the stored value agree");
+    d.tone_for_tests_set_current_snapshot(1);
+    let found = d.snapshot_value_mismatches();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].0, found[0].1), (0, 1));
+    assert_eq!(found[0].3, before);
+    // Showing the snapshot makes the knob hold what is stored.
+    assert!(d.show_snapshot(1));
+    assert!(d.snapshot_value_mismatches().is_empty());
+}
+
 /// Every knob of the blocks in a preset, as (wire number, index).
 fn test_knobs(d: &DevicePreset) -> Vec<(i64, usize)> {
     d.slots().iter().filter(|s| s.kind == Kind::Block).flat_map(|s| (0..s.values.len()).map(move |i| (s.wire_block(), i))).collect()

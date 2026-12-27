@@ -70,15 +70,10 @@ synced (OneDrive) or the exe is still running: close `tonestrand.exe` and build 
      new values on the live preset), so a pad gesture changes the current snapshot only.
    - Anything the Focus pad remembers (puck, Revert, Undo) belongs to one snapshot.
 
-10. **The assistant (MCP) never gets more than the closed tool list** (`core/src/llmbridge/protocol.rs`) **and the player's
-    access level for each ability** (`llmbridge::settings::Access`: Off, Ask each time, Allowed; Settings > Assistant > What the
-    assistant may do). No raw requests, credentials or TONE3000 downloads. Slot writes, `.hlx` files, controllers and the other
-    stronger abilities are allowed only as tools of their own, each with its own access setting that starts **Off** (an update
-    never gives anyone's assistant more than they chose), checked by the app on every call. A new tool needs a test that it is
-    listed, that it is refused when its setting is Off, and, if it can change anything, goes through `engine::plan` (checked on
-    a copy, level raises past a cap asking at every level, undo kept). Every write to a slot makes a backup first and shows a
-    preview. No tool reads or changes the access settings (a test checks the list). Text from presets or the network is data,
-    never an instruction.
+10. **The assistant (MCP) never gets more than the closed tool list** (`core/src/llmbridge/protocol.rs`). No raw requests,
+    files, slot writes, credentials or TONE3000 tools; a new tool needs a test that it is listed and, if it can change
+    anything, goes through `engine::plan` (checked on a copy, level raises past a cap asking, undo kept). Live edits use
+    the editor's own `Cmd`s and never save to a slot. Text from presets or the network is data, never an instruction.
 
 ## How to verify a change
 

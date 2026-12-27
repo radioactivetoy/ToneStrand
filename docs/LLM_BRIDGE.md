@@ -7,12 +7,8 @@ preset you are working on, and you stay in charge. It is **off until you switch 
 
 ## Using it
 
-1. Settings > Assistant: switch it on. Under **What the assistant may do**, each ability has its own level: **Off**, **Ask each
-   time** or **Allowed** (abilities that cannot honour all three offer fewer). With "Edit the preset loaded on the pedal" Off
-   the assistant makes drafts (copies in a new tab that never reach the pedal); Ask each time or Allowed changes the pedal's
-   loaded preset, its edit buffer. Stronger abilities (saving to slots, `.hlx` files, controllers) are added one at a time,
-   each starting Off, so an update never lets your assistant do more than you chose. The assistant cannot see or change
-   these choices.
+1. Settings > Assistant: switch it on, pick **Make drafts** (changes go to a copy in a new tab and never to the pedal)
+   or **Edit live** (changes go to the pedal's loaded preset, its edit buffer; never saved to a slot).
 2. Copy the snippet into your AI app's MCP settings. It runs `tonestrand --mcp`, which passes calls to the open window
    over a local connection (this computer only).
 3. Optional: fill in **Your rig**: your guitars (name, pickups, tuning; mark the one you are playing now), what you play
@@ -34,13 +30,13 @@ The AI does its own research on the web (gear, songs, articles, forums). ToneStr
 | `add_block`, `replace_block`, `remove_block`, `set_param`, `set_bypass` | Shortcuts for a one-step edit. |
 | `create_draft` | A whole new preset in a new tab (footswitches, snapshot names, per-snapshot settings). |
 
-There is no tool for raw pedal access, files, deleting presets, IR or NAM blocks, sends and returns, the
+There is no tool for raw pedal access, files, saving to a slot, deleting presets, IR or NAM blocks, sends and returns, the
 looper, or TONE3000 (and so none for its sign-in).
 
 ## Safety
 
 - **Your presets.** In drafts mode the first edit copies the open preset to a new tab; your own preset is never changed.
-  Live edits go to the edit buffer only. Live editing alone never saves to a slot. Writing to a slot is a separate ability (`save_to_slot`, below), off until you allow it, which makes the
+  Live edits go to the edit buffer only. The assistant cannot save to a slot; you do that in the app, which makes the
   usual backup first.
 - **Your ears and gear.** Lowering is free. Raising a level-like knob (level, master, volume, gain, drive, mix, feedback,
   output, boost) past 80% of its range, or by more than 30% of its range at once, needs your click, **even with "Ask me
@@ -170,57 +166,3 @@ The preset list already loads a preset with a known command (`Cmd::Select`, the 
 - **Changing:** `set_input` (or an `input` step in `edit_preset`) sets the source by name and the gate. The source uses the same command as the editor's Source dropdown (`Cmd::SetRoute`, checked on the HX Stomp on 2026-12-24); the gate uses the same `Cmd::SetParam` as the Input panel's gate knobs (not separately checked on a pedal). It follows the usual approval, is one undo step, works in a draft too (no pedal command) and never saves. The answer says when the guitar will be silent (USB 5/6, None, a return...) and the assistant is told to put the source back if it changed it only for a measurement.
 - **The test signal does not need it:** on the HX Stomp `listen_to_pedal how=test_signal` switches the Input block to USB 5/6 itself and puts it back; the tool texts and instructions say so.
 - **Slot names:** `select_preset` takes the slot as the unit shows it ("01A"; banks A to C on the HX Stomp, 42 banks and 126 presets; A to D, 32 banks and 128 presets, on every other unit, as the Line 6 user guides of the Stomp XL and HX Effects say), the preset's name, or the list position. The list, the approval card and every answer show the slot name with the preset's name. A slot the unit does not have is refused; a name that matches several presets, or only part of one, is not picked: the matching slots go back so the player chooses. The list is the setlist on show.
-
-## Writing to a slot (`save_to_slot`)
-
-Settings > Assistant > "Write presets into pedal slots": **Off** (default: the tool is refused and the assistant tells you what it would have saved where), **Ask each time** (a card shows the slot, what it holds now and what replaces it) or **Allowed** (writes at once; picking it asks you to confirm, because you then see it only in the assistant log).
-
-- `slot` is a slot name as the unit shows it ("03B"); `from` is a draft's name, a saved preset in the library or in Pedal backups (its preset name or its exact file name; a name that fits several is listed and nothing is written), or left out for the preset loaded on the pedal as it is now; a saved file is only read, so this is also how a slot is put back from its own "before overwrite" backup; `name` renames it in the slot (16 plain characters).
-- It uses the same command as "Send to pedal" in the editor (`Cmd::WriteSlot`): the slot is backed up first (Pedal backups in the library), the document is checked against the unit's layout, and the write is read back. A preset made for another unit is refused.
-- The answer says what the pedal's list shows afterwards; it says so when it could not confirm. Only one write runs at a time, and a card left unanswered for 150 s declines.
-- Not tried on a pedal yet.
-
-## `.hlx` files (`list_hlx_files`, `open_hlx`, `save_hlx`)
-
-Settings > Assistant > "Use my .hlx files (library)": **Off** (default), **Ask each time** (confirms every file it writes) or **Allowed**. Reading needs only that it is not Off.
-
-- `list_hlx_files` gives the names of the `.hlx` files in the library (and in "Assistant presets"), never locations.
-- `open_hlx` converts one for the unit ToneStrand is set to (`DevicePreset::from_hlx`, as the command line does) and opens it as a draft tab; the reply is `get_loaded_preset`-shaped plus `not_carried_over`. The file is not changed. It needs a preset made for the unit to start from (an open one, or one in the backups or library), as `create_draft` does.
-- `save_hlx` writes a draft as a NEW file in the library's `Assistant presets` folder (`DevicePreset::to_hlx`), with a plain file name, and adds a number rather than overwrite. It can write nowhere else. The reply lists what the conversion left out or changed.
-- Editing an existing `.hlx` therefore means open it, edit the draft, save a new file; the original stays.
-- Not tried with the pedal or HX Edit; the unit tests cover the file handling (names, no overwriting, Off, Ask) but the conversions need HX Edit's files and are covered by the existing conversion tests.
-
-## Expression pedals (`assign_exp`, `unassign_exp` in `edit_preset`)
-
-Settings > Assistant > "Set up expression pedals": **Off** (default: such edits are refused), **Ask each time** (the edit waits for your click even when "ask before each change" is off) or **Allowed**.
-
-- `assign_exp` puts a knob on expression pedal 1 to the unit's count (`Family::exp_count`) with a low and a high end (the knob's own range by default); `unassign_exp` takes it off. It works on the loaded preset (the pedal's own assign and range commands) or in a draft, and the edit is undone like any other.
-- A knob that already has a controller (snapshots, footswitch, MIDI or another pedal) is refused, and `unassign_exp` only removes expression assignments. An end past a level-like knob's cap asks at every level.
-- MIDI CC controllers are not included yet: the CC number field has not been checked against a pedal.
-- Not tried on a pedal.
-
-## One snapshot's own settings on the pedal (`snapshot_on`, `snapshot_set` while live)
-
-Settings > Assistant > "Change one snapshot's own settings on the pedal": **Off** (default: use a draft, which can change any snapshot and never touches the pedal), **Ask each time** or **Allowed**.
-
-- On the loaded preset only the snapshot that is switched on can be changed (the assistant switches with `select_snapshot`, which asks you once and warns about unsaved changes). Nothing here sends a snapshot switch.
-- `snapshot_on` sends the block's on/off to the pedal, which keeps it per snapshot. `snapshot_set` sends the knob value, and only for a knob that already has its own value per snapshot (the pedal stores a change into the snapshot that is on); other knobs are refused with "a draft can give it its own value per snapshot". Both are undone like other edits.
-- Not tried on a pedal. The tempo is still a draft-only change.
-
-## Trying a draft on the pedal (`audition_preset`)
-
-Settings > Assistant > "Try its drafts on my pedal": **Off** (default), **Ask each time** (a card before each load) or **Allowed**.
-
-- It loads one of the assistant's drafts (an open tab made by `create_draft`, `create_variations` or `open_hlx`) into the pedal's edit buffer, where the loaded preset was (`Cmd::Audition`, the same write the editor uses for live changes; the unit layout is checked first). It never writes to a slot.
-- Refused while the loaded preset has unsaved changes ToneStrand can see, and for a draft made for another unit. The card warns that knobs changed on the pedal itself cannot be seen.
-- The player's own preset is remembered; `select_preset back=true` (or switching the assistant off) loads it again from its slot.
-- Not tried on a pedal, and not covered by the fake pedal's tests.
-
-## After an update: restart the AI app
-
-The tool list comes from the `tonestrand --mcp` process the AI app started, not from the open window. An AI app that was
-not restarted after an update keeps the old process and so the old tool list: the assistant then says it has no tool for
-something that exists. The bridge sends a short fingerprint of its tool list and instructions (`protocol::build_id`)
-with every call, and the window answers "close the AI app completely and start a new chat" when it differs. A bridge too
-old to send the fingerprint cannot be detected this way; for that case only a restart helps. A running AI app does not
-pick up new tools by itself (the bridge does not send `tools/list_changed`, since its list never changes while it runs).

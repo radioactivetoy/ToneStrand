@@ -16,7 +16,7 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last: &mut Loade
         Cmd::Select(sl, idx) => {
             send(Event::Busy("Loading preset...".into()));
             s.select_preset(sl, idx).map_err(|e| e.to_string())?;
-            *last = read_live(s, send)?;
+            *last = read_loaded(s, send)?;
             send(Event::Done("Preset loaded".into()));
         }
         Cmd::FetchSlot { setlist: sl, index, purpose } => {
@@ -62,6 +62,20 @@ pub(super) fn preset_ops(s: &mut Session, send: &dyn Fn(Event), last: &mut Loade
             // The pedal stores its own copy of the loaded preset, whatever is in it: when its controller table is one the
             // pedal cannot recall (see `controller_table_problems`), it is put in order first, or the save would keep it.
             put_table_in_order_before_saving(s, send)?;
+            // The pedal stores what it holds, not what the window shows. Say so when the loaded preset's knobs on snapshots
+            // disagree with the snapshot it is on, read twice so that a snapshot still catching up is not mistaken.
+            let held = |s: &mut Session| s.read_current().ok().and_then(|b| crate::devpreset::DevicePreset::parse(&b).ok());
+            let _ = held(s);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            if let Some(d) = held(s) {
+                let off = d.snapshot_value_mismatches().len();
+                if off > 0 {
+                    let snap = d.snapshot_names().get(d.current_snapshot()).cloned().unwrap_or_default();
+                    send(Event::Info(format!(
+                        "Warning: {off} knob(s) on snapshots hold other values than the ones stored for snapshot \"{snap}\"; saving keeps the knobs' values. If that is not what you want, load the preset again and check it."
+                    )));
+                }
+            }
             send(Event::Busy("Saving on the pedal...".into()));
             s.save_current(sl, index, &name).map_err(|e| e.to_string())?;
             note_name(send, &name, PRESET_NAME_MAX);

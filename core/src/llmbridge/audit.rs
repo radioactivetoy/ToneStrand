@@ -43,17 +43,6 @@ pub fn summarize(call: &Call) -> String {
         Call::GetToneGuide { topic } => format!("get_tone_guide {}", topic.as_deref().map(short).unwrap_or_default()),
         Call::SearchEffects { query, .. } => format!("search_effects \"{}\"", short(query)),
         Call::DescribeEffect { model } => format!("describe_effect \"{}\"", short(model)),
-        Call::Audition { from } => format!("audition_preset \"{}\"", short(from)),
-        Call::ListHlxFiles => "list_hlx_files".into(),
-        Call::OpenHlx { name } => format!("open_hlx \"{}\"", short(name)),
-        Call::SaveHlx { from, name } => format!(
-            "save_hlx {} as {}",
-            from.as_deref().map(short).unwrap_or_else(|| "the working draft".into()),
-            name.as_deref().map(short).unwrap_or_else(|| "its own name".into())
-        ),
-        Call::SaveToSlot { slot, from, .. } => {
-            format!("save_to_slot {} from {}", short(slot), from.as_deref().map(short).unwrap_or_else(|| "the loaded preset".into()))
-        }
         Call::Edit { summary, ops, sources } => {
             format!("edit_preset {} steps, {} sources \"{}\"", ops.len(), sources.len(), short(summary))
         }

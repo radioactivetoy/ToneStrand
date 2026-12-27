@@ -315,12 +315,7 @@ pub fn device_controllers(
                                                 let mut c = crate::devpreset::Ctl::knob(code, s.wire_block(), k);
                                                 c.cab = cab;
                                                 (c.min, c.max, c.cc, c.snaps) = (typed(lo), typed(hi), cc, snaps);
-                                                // The pedal's order: by controller, then slot, then knob.
-                                                let at = list
-                                                    .iter()
-                                                    .position(|x| (x.controller, x.wire, x.index) > (c.controller, c.wire, c.index))
-                                                    .unwrap_or(list.len());
-                                                list.insert(at, c);
+                                                list.push(c);
                                                 changed = true;
                                             }
                                             ui.close_menu();
