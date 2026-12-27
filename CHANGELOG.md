@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A delay's or reverb's Trails (and a cab's Mic) are kept when a preset is converted, and the Trails switch works.** The pedal stores these as one value after the knobs HX Edit lists, and only once it has been set. Converting a pedal preset to `.hlx` left them out, converting a `.hlx` to the pedal never set them (Trails came back Off on every delay and reverb), and the live Trails switch changed nothing when the pedal's copy did not have the value yet. All three are fixed; the test that compares real presets through `.hlx` now also checks how many values each block has. A `.hlx` file that ToneStrand made from a pedal preset before this has no Trails or Mic in it and can't get them back; backups and pedal presets are not affected. Found and fixed by Brock Henry in a fork (https://github.com/entropical/ToneStrand), whose change this takes.
+- **The assistant sees what each controller moves.** `get_loaded_preset` (and `read_saved_preset`) now lists the preset's expression pedals, footswitch knobs and MIDI CCs: the source, the effect and knob, and the range they sweep as shown and as stored, instead of only how many assignments are used. After an `assign_exp`, reading the preset back now shows the range the pedal actually holds. Read only. The idea is taken from the same change by Brock Henry in https://github.com/entropical/ToneStrand (commit 4049e2a) that lists controllers in its preset summaries; the code is ours.
 
 ## 1.3.0 - 2026-12-27
 
