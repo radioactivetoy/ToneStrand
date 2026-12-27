@@ -61,7 +61,8 @@ jobs:
       - name: Release notes
         shell: bash
         run: |
-          awk -v v="$VERSION" '$0 ~ "^## " v {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          # The newest versions are in CHANGELOG.md, the 1.0.0 betas and 0.3.0 in CHANGELOG-beta.md. The heading must be exactly "## <version> ..." (1.0.0 must not match 1.0.0-beta.1).
+          cat CHANGELOG.md CHANGELOG-beta.md | awk -v v="$VERSION" '$1 == "##" && $2 == v {f=1; next} /^## /{f=0} f' > notes.md
           {
             echo
             echo "### Install"

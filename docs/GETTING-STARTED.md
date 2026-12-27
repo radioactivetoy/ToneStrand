@@ -2,7 +2,7 @@
 
 From download to the first change you hear on the pedal. If something does not work, go to
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md). Everything here was checked against the code of
-ToneStrand 1.2.1 and the ToneStrand Box 1.4.2. Things marked **(next release)** are on the main branch but not in a download yet.
+ToneStrand 1.3.0 and the ToneStrand Box 1.5.0.
 
 ## What you need
 
@@ -49,7 +49,8 @@ Use the Box on a network you trust: it talks plain HTTP, and pairing proves who 
 - Click a preset in the list on the left to load it. Every knob, switch, swap and move is heard at once.
 - **Save on pedal** keeps the change in the slot. Until then it lives only in the pedal's edit buffer.
 - Before ToneStrand writes to a slot or replaces an IR it makes a backup of what was there, in `Pedal backups` inside your preset library folder. Automatic copies are trimmed (Settings > Pedal: the newest 10 of each slot, or those of a number of days you choose); backups you start yourself from the **Backups** menu are never deleted.
-- **(next release)** **Backups > Restore a backed-up preset...** (the window is titled "Restore from a backup") starts with an overview (how many presets and IRs are kept, their size, oldest and newest). **Tidy up...** lists what the rule in Settings > Pedal would remove, with the size, before anything is touched; only copies ToneStrand made by itself before a write are ever removed, each slot's newest always stays, and on Windows they go to the Recycle Bin. Writing a preset into a slot now says first what is replaced and where the old one is kept.
+- **Backups > Restore a backed-up preset...** (the window is titled "Restore from a backup") starts with an overview (how many presets and IRs are kept, their size, oldest and newest). **Tidy up...** lists what the rule in Settings > Pedal would remove, with the size, before anything is touched; only copies ToneStrand made by itself before a write are ever removed, each slot's newest always stays, and on Windows they go to the Recycle Bin. Writing a preset into a slot now says first what is replaced and where the old one is kept.
+- A preset whose snapshot values the pedal would recall wrongly (a controller table that doesn't match the snapshots, found in copies of two presets) is noticed when you load it by hand: the log says so and a **Repair table** button appears next to **Save on pedal**. **Save on pedal** puts the table in order first, keeping every stored value, and says so; if that can't be done nothing is saved. Other presets are written exactly as they were.
 - Ctrl+Z / Ctrl+Y undo and redo, F1 lists every shortcut.
 
 ## 4. Optional extras
@@ -58,17 +59,17 @@ Use the Box on a network you trust: it talks plain HTTP, and pairing proves who 
 |---|---|---|
 | **Focus mode**, a pad that moves several knobs between five named tones | the Focus button in a block's header | nothing: [FOCUS_MODE.md](FOCUS_MODE.md) |
 | **TONE3000 captures** | IRs > TONE3000 | a free TONE3000 account: [TONE3000.md](TONE3000.md) |
-| **AI assistant** | Settings > Assistant | off until you switch it on, then add it to your AI app: [ASSISTANT.md](ASSISTANT.md) |
-| **Assistant log** (**next release**) | Settings > Assistant > Assistant log | what the assistant asked and what you answered, kept between sessions; "Undo all" asks first if you changed the preset after the assistant did |
+| **AI assistant** | Settings > Assistant | off until you switch it on, then add it to your AI app: [ASSISTANT.md](ASSISTANT.md). Each ability beyond reading has its own level, **Off**, **Ask each time** or **Allowed**, and starts Off: editing the loaded preset, trying its drafts on the pedal, changing one snapshot's own settings, expression pedals, your `.hlx` files, and writing presets into pedal slots (backed up first) |
+| **Assistant log** | Settings > Assistant > Assistant log | what the assistant asked and what you answered, kept between sessions; "Undo all" asks first if you changed the preset after the assistant did |
 | **Listening** (the assistant hears loudness and a frequency curve as numbers) | Settings > Assistant > Let the assistant listen | USB: the pedal's driver on Windows. Box: Box firmware 1.4.0 or newer. See [EARS.md](EARS.md) |
 
 ## 5. Before a gig
 
 With a Box connected, the connection menu has a **Gig check** button. It asks the Box whether it is ready to play through: does the pedal answer, how strong is the Wi-Fi, has it dropped, is its memory healthy, and did it restart by itself since the last check. Run it once at the venue, and again after anything odd. A Box with the newer health report (the release after 1.4.2) can also say why it restarted.
 
-**(next release)** Beside it are **Level meter**, live bars for the pedal's output and your guitar as the Box hears them over USB (nothing is recorded; it needs a Box with audio revision 3, newer than 1.4.2), and **Update the Box**, which downloads the newest Box release, checks it and installs it over Wi-Fi. The update needs a Box that already has the update feature (planned for Box 1.5.0); a Box on 1.4.x is updated once by cable first. Disconnect from the pedal before updating.
+Beside it are **Level meter**, live bars for the pedal's output and your guitar as the Box hears them over USB (nothing is recorded; it needs Box 1.5.0 or newer), and **Update the Box**, which looks up the newest Box release, checks it against its checksum and sends it over Wi-Fi (about two minutes; disconnect from the pedal first, and don't switch the Box off). The Box accepts only a genuine release, refuses older versions and goes back to its old version by itself if the new one does not start. **The first move to 1.5.0 needs the USB cable:** a Box on 1.4.x has no update feature and a different flash layout, so install 1.5.0 once with the [web installer](https://radioactivetoy.github.io/tonestrand-box/) or `scripts/flash.sh` (its Wi-Fi, token and pairings stay; the catalog is erased). From 1.5.0 on, updates come over Wi-Fi.
 
-**(next release)** Bluetooth MIDI on the Box is now **off by default**. To use a setlist app, switch it on in Settings > Pedal, in the line for your Box (the Box restarts). While it is on, anyone within Bluetooth range can pair with it.
+Bluetooth MIDI on the Box is **off by default** (since Box 1.5.0, also on a Box updated from an older release). To use a setlist app, switch it on in Settings > Pedal, ToneStrand Boxes, in the line for your Box (the Box restarts). While it is on, anyone within Bluetooth range can pair with it.
 
 Then check the basics: a backup of the whole pedal (**Backups** > Back up the whole pedal), the Box's power, and which connection you will use (Wi-Fi at the venue, or direct mode).
 

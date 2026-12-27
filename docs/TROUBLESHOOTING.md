@@ -50,6 +50,12 @@ while ToneStrand is connected**. Then:
 After updating a Box that runs 1.4.1 or older, power-cycle it once. Details and status: the Box's
 [status page](https://github.com/radioactivetoy/tonestrand-box/blob/main/docs/status.md).
 
+### Known issues with the Box (1.5.0)
+
+- **A new connection to the Box now and then fails.** Try again; it usually works the second time.
+- **The pedal can stop answering after the Box restarts** during or right after a connection (a RESET press, a crash, an update). Switch the Box off and on, or replug the pedal's USB cable. One test on one Box saw it after five quick restarts in a row; whether it is new in 1.5.0 is not known, and a fix is being tested. Quitting ToneStrand before a restart avoids it.
+- A client that connects right after another has left now waits up to 4 seconds for the Box to close the previous session, so connecting again at once can take a moment.
+
 ### Gig check
 
 The **Gig check** button (connection menu, when a Box is connected) reads what the Box knows about itself. Its lines mean:
@@ -59,23 +65,26 @@ The **Gig check** button (connection menu, when a Box is connected) reads what t
 - **Restarts:** whether the Box restarted by itself since the last check. A restart after a crash, watchdog or power dip means check the power source and cable before playing.
 - **Memory:** the lowest free memory since start. Low means restart the Box before the gig.
 
-The reason a Box restarted needs the release after Box 1.4.2; older firmware tells that it restarted, not why.
+The reason a Box restarted needs Box 1.5.0 or newer; older firmware tells that it restarted, not why.
 
-### Level meter, Box updates and Bluetooth (next release)
+### Level meter, Box updates and Bluetooth
 
 | You see | What to do |
 |---|---|
-| Level meter says the Box cannot do it | It needs Box firmware with audio revision 3, newer than 1.4.2. Update the Box. |
-| "Update the Box" says the Box needs a cable update first | A Box on 1.4.x has no over-Wi-Fi update yet. Flash it once by cable (browser flasher or `espflash`), which also changes how its flash is laid out; after that updates go over Wi-Fi. |
+| Level meter says the Box cannot do it | It needs Box 1.5.0 or newer (audio revision 3). Update the Box. |
+| "Update the Box" says the Box can only be updated with the USB cable | A Box on 1.4.x has no over-Wi-Fi update and a different flash layout. Install 1.5.0 once by cable (the [web installer](https://radioactivetoy.github.io/tonestrand-box/) or `scripts/flash.sh`; Wi-Fi, token and pairings stay, the catalog is erased). After that updates go over Wi-Fi. |
+| "Disconnect from the pedal first" | Device menu > Disconnect, then open the update window again. |
+| The update says the Box went back to its old version | Either the new version really did not stay up, or the chip restarted by itself on its first start (a rare start-up fault; the window says which and offers **Send the update again**). After two start-up faults in a row it stops: switch the Box off and on, wait a minute, try later. Nothing is lost. |
+| The Box does not answer after the update | Wait a minute, look for it in the Device menu; if it stays away, switch it off and on. If ToneStrand then says the pedal did not answer, switch the Box off and on once more. |
 | The Box refuses an update | It checks the pairing, that the file is genuine and not older than what it runs, and that it fits. Pair again if needed, and disconnect from the pedal first. If a new version does not start, the Box goes back to the old one by itself. |
-| A setlist app no longer sees the Box over Bluetooth | Bluetooth MIDI is off by default in newer firmware, also after an update. Switch it on in Settings > Pedal, in your Box's line. |
+| A setlist app no longer sees the Box over Bluetooth | Bluetooth MIDI is off by default in newer firmware, also after an update. Switch it on in Settings > Pedal, ToneStrand Boxes, in your Box's line. |
 
 ## Listening and the AI assistant
 
 | You see | What to do |
 |---|---|
 | The assistant does not appear in your AI app | Settings > Assistant must be on, ToneStrand must be **open** (the AI app talks to the open window), and the AI app must be restarted after pressing its "Add to ..." button. |
-| Something the assistant did and you want to see again | Settings > Assistant > Assistant log (next release) keeps what it asked and what you answered, between sessions; "Show log file" opens its folder. |
+| Something the assistant did and you want to see again | Settings > Assistant > Assistant log keeps what it asked and what you answered, between sessions; "Show log file" opens its folder. |
 | A change card never goes away | Cards are declined after 2.5 minutes without an answer; ask again. |
 | Listening says the pedal's audio is missing or has too few channels (USB, Windows) | Install Line 6's **HX Stomp driver**. Without it Windows offers one channel and the test signal is refused. See [ASSISTANT.md](ASSISTANT.md#ears-listening-to-the-pedal). |
 | "the driver did not start" or "another program may be using it" | Close your DAW or other audio program that holds the pedal's driver, and make sure the pedal is connected and on. |
