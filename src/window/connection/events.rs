@@ -335,7 +335,7 @@ impl App {
                         );
                     }
                 }
-                // A preset whose controller table and snapshot values disagree is recalled wrongly by the pedal on a
+                // A preset whose controller table and snapshot values do not fit the way the pedal reads them is recalled wrongly on a
                 // snapshot switch. Said once when it is loaded by hand; "Repair table" next to Save on pedal puts it right.
                 if asked {
                     let problems = preset.controller_table_problems();
@@ -343,7 +343,7 @@ impl App {
                         self.note(
                             LogLevel::Bad,
                             format!(
-                                "{name}: its controller table is out of order ({}). The pedal recalls some knobs' values wrongly when you switch snapshots. \"Repair table\" next to Save on pedal puts it in order on the pedal, and Save on pedal does it first too.",
+                                "{name}: its controller table and snapshot values do not match the way the pedal reads them ({}). The pedal recalls some knobs' values wrongly when you switch snapshots. \"Repair table\" next to Save on pedal puts it in order on the pedal, and Save on pedal does it first too.",
                                 problems.join("; ")
                             ),
                         );
