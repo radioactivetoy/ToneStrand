@@ -2451,6 +2451,40 @@ mod tests {
         assert!(now.is_none() && a.llm.slot.ask.as_ref().is_some_and(|k| k.source_text().contains("pedal backup")));
     }
 
+    #[test]
+    fn a_name_that_is_also_the_loaded_presets_name_writes_the_saved_copy_not_the_edited_loaded_one() {
+        let (mut a, cmds) = live_app_for_slot_tests();
+        let dir = std::env::temp_dir().join(format!("tonestrand-llm-same-name-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        a.library_dir = dir.clone();
+        a.settings.llm.slot_write = Access::Allowed;
+        // The saved copy, then the loaded preset with the same name and an edit the saved copy does not have.
+        let DocKind::Device { preset, .. } = &a.docs[0].kind else { panic!() };
+        let saved = preset.encode_checked().unwrap();
+        std::fs::write(dir.join("Pneuma.hxpreset"), &saved).unwrap();
+        a.docs[0].name = "Pneuma".into();
+        a.docs[0].title = "Pneuma".into();
+        let DocKind::Device { preset, .. } = &mut a.docs[0].kind else { panic!() };
+        preset.set_value(0, 0, 0, tonestrand_core::msgpack::Value::F32(0.9));
+        let edited = preset.encode_checked().unwrap();
+        assert_ne!(saved, edited);
+        let (now, _rx) = save_from(&mut a, "Pneuma");
+        assert!(now.is_none(), "{now:?}");
+        match cmds.try_recv().unwrap() {
+            Cmd::WriteSlot { doc, .. } => assert_eq!(doc, saved, "the saved copy was written, not the loaded preset's edits"),
+            _ => panic!("expected a WriteSlot"),
+        }
+        // 'from' left out still means the loaded preset as it is now.
+        a.llm.slot.wait = None;
+        let (tx, _rx2) = std::sync::mpsc::channel();
+        assert!(a.llm_save_to_slot("01C", None, None, &tx).is_none());
+        match cmds.try_recv().unwrap() {
+            Cmd::WriteSlot { doc, .. } => assert_eq!(doc, edited),
+            _ => panic!("expected a WriteSlot"),
+        }
+    }
+
     fn app_with_library() -> App {
         let mut a = app_with_preset();
         let dir = std::env::temp_dir().join(format!("tonestrand-llm-hlx-{}-{:?}", std::process::id(), std::thread::current().id()));

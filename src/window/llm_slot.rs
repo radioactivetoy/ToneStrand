@@ -88,8 +88,12 @@ impl App {
             },
             Some(n) => {
                 let want = n.trim().to_lowercase();
+                // The preset loaded on the pedal is never matched by name: it is "the preset loaded" (leave 'from' out), and
+                // its tab usually has the same name as the saved copy, which is what a name is then meant to find.
                 let tab = self.docs.iter().position(|d| {
-                    matches!(d.kind, DocKind::Device { .. }) && (d.name.to_lowercase() == want || d.title.to_lowercase() == want)
+                    matches!(d.kind, DocKind::Device { .. })
+                        && !d.is_live()
+                        && (d.name.to_lowercase() == want || d.title.to_lowercase() == want)
                 });
                 match tab {
                     Some(i) => match self.llm_slot_tab(i, unit) {
