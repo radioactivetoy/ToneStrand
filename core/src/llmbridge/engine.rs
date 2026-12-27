@@ -593,7 +593,9 @@ impl Builder<'_, '_> {
     /// A block's effect, cab, knobs and extras, into `slot` (an empty slot for an add, the old effect's for a replace).
     fn put(&mut self, spec: &BlockSpec, target: SlotView, replacing: bool) -> Result<usize, String> {
         let cat = self.ctx.cat;
-        let model = resolve_model(cat, self.ctx.unit, &spec.model, false)?;
+        // A cab is a block of its own on the HX Stomp, and search_effects lists it with the other effects.
+        let model = resolve_model(cat, self.ctx.unit, &spec.model, false)
+            .or_else(|e| resolve_model(cat, self.ctx.unit, &spec.model, true).map_err(|_| e))?;
         let cab = match (&spec.cab, spec.with_cab) {
             (Some(c), _) => Some(resolve_model(cat, self.ctx.unit, c, true)?),
             (None, true) => {
@@ -1023,6 +1025,8 @@ pub fn draft(
     let plan = plan(summary, &ops, sources, &base, &sim_ctx).map_err(|e| format!("draft '{name}': {e}"))?;
     let mut out = base;
     apply(&plan, &mut out, &sim_ctx)?;
+    // A new preset starts on its first snapshot, whichever one the open preset was on when it was copied.
+    out.show_snapshot(0);
     let mut plan = plan;
     plan.lines.push(format!("Tempo {tempo:.0} BPM{}", if tempo_bpm.is_some() { "" } else { " (default: set tempo_bpm to the song's)" }));
     // Everything the template still carries that the call did not set, so the assistant can tell the player.
@@ -1135,6 +1139,7 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
     let snaps = preset.snapshot_names().len();
     let controlled = preset.snapshot_controlled();
     let (assign_used, room_max) = preset.assignment_room();
+    let all_controllers = preset.controllers();
     let knobs = |model: i64, vals: &[Value], wire_no: i64, cab: bool| -> Vec<Json> {
         cat.wire_params(model)
             .iter()
@@ -1161,6 +1166,15 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
                         None => e["shared"] = json!(true),
                     }
                 }
+                // A knob on an expression pedal: which pedal and between which values (heel to toe).
+                if let Some(c) = all_controllers.iter().find(|c| {
+                    c.kind == 0 && c.wire == wire_no && c.index == i && c.cab == cab && (1..=fam.exp_count).contains(&c.controller)
+                }) {
+                    if let (Some(lo), Some(hi)) = (c.min.as_f64(), c.max.as_f64()) {
+                        e["expression_pedal"] =
+                            json!({"pedal": c.controller, "heel": lo, "heel_shown": shown(&p, lo), "toe": hi, "toe_shown": shown(&p, hi)});
+                    }
+                }
                 // The ranges repeat in every knob: keep the list light by dropping the three example texts.
                 for k in ["shown_at_min", "shown_at_max", "shown_at_default", "id", "index", "kind"] {
                     e.as_object_mut().map(|o| o.remove(k));
@@ -1181,6 +1195,15 @@ pub fn preset_json(preset: &DevicePreset, ctx: &Ctx, name: &str, live: bool) -> 
                 }
                 if let Some(fs) = preset.block_footswitch(s.wire_block()) {
                     e["footswitch"] = json!(fs);
+                }
+                // On or off in each snapshot, when the snapshots differ ("on" is the state of the snapshot being shown).
+                if snaps > 1 {
+                    let states: Vec<Option<bool>> =
+                        (0..snaps).map(|n| preset.snapshot_enabled(n, s.wire_block().max(0) as usize)).collect();
+                    if states.iter().flatten().collect::<std::collections::HashSet<_>>().len() > 1 {
+                        e["on_in_snapshots"] =
+                            json!(states.iter().enumerate().map(|(n, on)| json!({"snapshot": n + 1, "on": on})).collect::<Vec<_>>());
+                    }
                 }
                 if let Some(c) = s.paired {
                     e["cab"] = json!({"effect": cat.model_name(c), "knobs": knobs(c, &preset.paired_values(s.path, s.position), 20 * s.path + s.position as i64, true)});
@@ -1783,6 +1806,17 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_starts_on_the_first_snapshot_even_when_the_open_preset_was_on_another() {
+        let c = cat();
+        let mut p = preset(&c, 3).with_snapshots_for_tests(3);
+        assert!(p.show_snapshot(2));
+        assert_eq!(p.current_snapshot(), 2);
+        let blocks = [BlockSpec { model: "Test Amp".into(), ..BlockSpec::default() }];
+        let (d, _) = draft("Mine", "", &blocks, &[], None, &[], &p, &ctx(&c, false)).unwrap();
+        assert_eq!(d.current_snapshot(), 0, "stored as snapshot 3 it would load on snapshot 3");
+    }
+
+    #[test]
     fn the_preset_the_llm_reads_has_names_and_ranges_but_no_paths() {
         let c = cat();
         let p = preset(&c, 1);
@@ -1896,5 +1930,59 @@ mod tests {
         let (summary, j) = routing(&p, &c, 0).unwrap();
         assert_eq!(j["split"], false);
         assert!(summary.starts_with("Path 1: Input → Test Amp"), "{summary}");
+    }
+
+    #[test]
+    fn a_cab_can_be_added_as_a_block_of_its_own() {
+        let c = cat();
+        let p = preset(&c, 1);
+        let add = Op::Add { spec: BlockSpec { model: "Test Cab".into(), ..BlockSpec::default() }, slot: None };
+        let pl = plan("", &[add], &[], &p, &ctx(&c, false)).unwrap();
+        assert!(pl.lines.iter().any(|l| l.contains("Test Cab")), "{:?}", pl.lines);
+    }
+
+    #[test]
+    fn the_read_out_says_which_blocks_are_off_in_which_snapshot() {
+        let c = cat();
+        let mut p = preset(&c, 1).with_snapshots_for_tests(3);
+        // Every snapshot holds a state for each place: [first, on].
+        let states = || {
+            Value::Array(
+                (0..40).map(|_| Value::Array(vec![Value::int(0), Value::Bool(true)], crate::msgpack::AUTO)).collect(),
+                crate::msgpack::AUTO,
+            )
+        };
+        if let Some(Value::Array(snaps, _)) = p.tone.at_mut(&[crate::devpreset::key::SNAPSHOT_SECTION, crate::devpreset::key::SNAPSHOTS]) {
+            for sn in snaps.iter_mut() {
+                if let Value::Map(pairs, _) = sn {
+                    pairs.push((Value::int(3), states()));
+                }
+            }
+        }
+        let j = preset_json(&p, &ctx(&c, false), "Mine", false);
+        assert!(j["slots"][0].get("on_in_snapshots").is_none(), "all alike: nothing to list");
+        let wire = p.slots().iter().find(|s| s.kind == Kind::Block).unwrap().wire_block() as usize;
+        p.set_snapshot_enabled(1, wire, false);
+        let j = preset_json(&p, &ctx(&c, false), "Mine", false);
+        let list = j["slots"][0]["on_in_snapshots"].as_array().expect("listed once they differ");
+        let on: Vec<Option<bool>> = list.iter().map(|x| x["on"].as_bool()).collect();
+        assert_eq!(on, vec![Some(true), Some(false), Some(true)], "{list:?}");
+    }
+
+    #[test]
+    fn a_knob_on_an_expression_pedal_says_which_pedal_and_the_range() {
+        let c = cat();
+        let mut p = preset(&c, 1).with_snapshots_for_tests(2);
+        let s = p.slots().into_iter().find(|s| s.kind == Kind::Block).unwrap();
+        let mut ctl = crate::devpreset::Ctl::knob(1, s.wire_block(), 0);
+        ctl.min = Value::F32(0.1);
+        ctl.max = Value::F32(0.8);
+        p.set_controllers(&[ctl]);
+        let j = preset_json(&p, &ctx(&c, false), "Mine", false);
+        let k = &j["slots"][0]["knobs"][0];
+        assert_eq!(k["expression_pedal"]["pedal"], 1, "{k}");
+        let (lo, hi) = (k["expression_pedal"]["heel"].as_f64().unwrap(), k["expression_pedal"]["toe"].as_f64().unwrap());
+        assert!((lo - 0.1).abs() < 1e-6 && (hi - 0.8).abs() < 1e-6, "{k}");
+        assert!(j["slots"][0]["knobs"][1].get("expression_pedal").is_none());
     }
 }

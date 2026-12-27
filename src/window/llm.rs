@@ -1165,8 +1165,12 @@ impl App {
                     preset: None,
                     applied: true,
                 });
-                Reply::ok(json!({"draft_opened": name, "made_for_unit": knowledge::unit_json(ctx.unit), "changes": plan.lines, "notes": plan.notes,
-                    "next": "The draft is in a new tab; nothing was sent to the pedal. Tell the player what you built, which settings are sourced and which guessed, and ask how it sounds once they load it. Further edits with edit_preset apply to this draft."}).to_string())
+                let next = if self.settings.llm.mode == Mode::Live {
+                    "The draft is in a new tab; nothing was sent to the pedal. Tell the player what you built, which settings are sourced and which guessed. The assistant is in live mode, so get_loaded_preset and edit_preset still act on the pedal's loaded preset, not on this draft: do not read the draft back or edit it with them. To work on the draft, the player switches the assistant to drafts mode in Settings > Assistant; to hear it, use audition_preset (if allowed)."
+                } else {
+                    "The draft is in a new tab; nothing was sent to the pedal. Tell the player what you built, which settings are sourced and which guessed, and ask how it sounds once they load it. Further edits with edit_preset apply to this draft."
+                };
+                Reply::ok(json!({"draft_opened": name, "made_for_unit": knowledge::unit_json(ctx.unit), "changes": plan.lines, "notes": plan.notes, "next": next}).to_string())
             }
             Err(e) => Reply::err(e),
         }
@@ -1974,6 +1978,18 @@ mod tests {
         assert_eq!(a.docs.len(), 1);
         assert_eq!(std::fs::read(&file).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_draft_made_in_live_mode_says_that_reads_and_edits_still_go_to_the_pedal() {
+        let mut a = app_with_preset();
+        a.settings.llm.mode = Mode::Live;
+        let r = ask(&mut a, draft_call(None));
+        assert!(!r.is_error, "{r:?}");
+        assert!(r.text.contains("live mode") && r.text.contains("not on this draft"), "{}", r.text);
+        a.settings.llm.mode = Mode::Drafts;
+        let r = ask(&mut a, draft_call(None));
+        assert!(r.text.contains("Further edits with edit_preset apply to this draft"), "{}", r.text);
     }
 
     fn draft_call(unit: Option<&str>) -> Call {
