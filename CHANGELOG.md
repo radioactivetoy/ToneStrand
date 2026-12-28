@@ -8,7 +8,7 @@ Fixes from a review of the whole app, and a new README and listening guide. Noth
 
 - **An edit by the assistant on the loaded preset now counts as unsaved**, as an edit in the window does. Switching to another preset or trying a draft on the pedal refuses and tells you, instead of dropping the assistant's edit. Undoing everything the assistant changed, saving, or reloading clears the mark.
 - **ToneStrand asks before it drops unsaved changes on the pedal's loaded preset.** Loading another preset from the list (Load, double-click, the right-click menu), or writing, clearing or moving over the loaded slot, now asks when the preset is marked as changed: save it first (the normal save, with its backup), go on without saving, or cancel. It is a setting, **on by default** (Settings > Ask before: "Loading another preset, or writing over the loaded one, when the loaded preset has unsaved changes"), also for existing settings files. Changes made on the pedal itself are not recognised.
-- **A new preset from the assistant starts without the open preset's Command Center commands.** (Wording to be checked against PR 127 when it is pushed.)
+- **A new preset from the assistant starts without the open preset's Command Center commands.** It used to be a copy of the open preset with its blocks cleared, so it kept that preset's MIDI, preset and snapshot commands and would send them when loaded. They are cleared now, and the assistant's plan says so. Editing a draft that is a copy of a preset, and copying a preset, keep the commands.
 - **"Forget all pairings" asks first.**
 - **The self-test never preselects a slot that holds a preset.** It offers the last empty slot that is not loaded; with no empty slot you must pick one yourself.
 - **A `.hlx` the assistant saves never replaces a file.** The free file name was chosen when the card appeared; a file made while the card was open could be replaced when you clicked. The name is now checked again at the click.
@@ -19,7 +19,7 @@ Fixes from a review of the whole app, and a new README and listening guide. Noth
 
 ### Checked on an HX Stomp
 
-Tried on an HX Stomp through a ToneStrand Box: connecting twice in a row, the self-test offering no slot when every slot holds a preset, an assistant write to a slot with its backup and log lines, a card nobody answered, a saved `.hlx` getting a number instead of replacing a file, the unsaved mark after an assistant edit (and the assistant refusing to load another preset until it is saved or undone), and the Command Center tiles, tooltip and wait limit. "Forget all pairings" was tried in the window without a Box.
+Tried on an HX Stomp through a ToneStrand Box: connecting twice in a row, the self-test offering no slot when every slot holds a preset, an assistant write to a slot with its backup and log lines, a card nobody answered, a saved `.hlx` getting a number instead of replacing a file, the unsaved mark after an assistant edit (and the assistant refusing to load another preset until it is saved or undone), the Command Center tiles, tooltip and wait limit, the question before unsaved changes are dropped (Load, double-click and the right-click menu, its three answers, "save it first" with its backup, and the setting switched off), the unsaved mark after a knob, on/off, add, remove, replace and move edit, and a new assistant preset without Command Center commands. "Forget all pairings" was tried in the window without a Box.
 
 ### Not confirmed on a pedal
 
