@@ -5,19 +5,7 @@ use super::*;
 
 /// A footswitch LED colour as the pedal stores it: lit or dim variant of the colour.
 fn led_colour(c: i64, lit: bool) -> i64 {
-    const PAIRS: [(i64, i64); 10] = [
-        (0xd0af00, 525824),
-        (0xff0003, 786434),
-        (3277055, 196619),
-        (458496, 67840),
-        (13055, 1037),
-        (0xff2d00, 1049600),
-        (8716032, 527360),
-        (65408, 3334),
-        (7077838, 462860),
-        (0xff0028, 720903),
-    ];
-    for (on, off) in PAIRS {
+    for (on, off) in LED_PAIRS {
         if c == on || c == off {
             return if lit { on } else { off };
         }
