@@ -41,6 +41,9 @@ struct Batch {
     applied: bool,
     /// What the preset looked like right after the edit (`fingerprint`), to tell later hand edits from the assistant's.
     after_print: String,
+    /// Whether the tab was already marked as changed before this edit: undoing the last live edit brings the mark back to
+    /// this, so a preset the player had changed by hand stays marked.
+    dirty_before: bool,
 }
 
 /// What matters about a preset, as text: effects, their settings (rounded, so the pedal's echo does not count as a
@@ -1049,7 +1052,10 @@ impl App {
         if live && plan.raised_db > 0.0 {
             self.llm_note_raised(plan.raised_db);
         }
-        self.docs[i].dirty = !live;
+        // A live tab is marked as changed like after an edit in the window: the pedal's edit buffer differs from its slot, and
+        // loading another preset would drop the edit (`select_preset` and `audition_preset` refuse on that mark).
+        let dirty_before = self.docs[i].dirty;
+        self.docs[i].dirty = true;
         self.track_history(i, before.clone(), None);
         let after = Arc::new(self.docs[i].kind.clone());
         let after_print = fingerprint(&after);
@@ -1088,8 +1094,14 @@ impl App {
             preset: if live { live_preset } else { None },
             applied: true,
             after_print,
+            dirty_before: live && dirty_before,
         });
         Reply::ok(result.to_string())
+    }
+
+    /// The assistant has an edit on this live tab that is still in force (not undone).
+    pub(super) fn llm_has_live_edit(&self, doc_id: u64) -> bool {
+        self.llm.batches.iter().any(|b| b.doc_id == doc_id && b.live && b.applied)
     }
 
     /// Forget the undo records of tabs that are closed: nothing can be undone there any more, and each record holds two
@@ -1265,6 +1277,7 @@ impl App {
                     live: false,
                     preset: None,
                     applied: true,
+                    dirty_before: false,
                 });
                 let next = if self.settings.llm.mode == Mode::Live {
                     "The draft is in a new tab; nothing was sent to the pedal. Tell the player what you built, which settings are sourced and which guessed. The assistant is in live mode, so get_loaded_preset and edit_preset still act on the pedal's loaded preset, not on this draft: do not read the draft back or edit it with them. To work on the draft, the player switches the assistant to drafts mode in Settings > Assistant; to hear it, use audition_preset (if allowed)."
@@ -1352,6 +1365,12 @@ impl App {
                 Ok(cmds) => {
                     *preset = changed;
                     cmds.into_iter().for_each(|c| self.send(c));
+                    // Back to before the assistant when its last live edit on this tab is undone; marked again when redone.
+                    let id = self.docs[i].id;
+                    let mut mine = self.llm.batches.iter().enumerate().filter(|(_, x)| x.doc_id == id && x.live && x.applied);
+                    let first = mine.next().map(|(_, x)| x.dirty_before);
+                    let others = self.llm.batches.iter().enumerate().any(|(n, x)| n != b && x.doc_id == id && x.live && x.applied);
+                    self.docs[i].dirty = apply || others || first.unwrap_or(false);
                 }
                 Err(e) => {
                     self.note(LogLevel::Bad, format!("Assistant: {e}"));
@@ -1997,6 +2016,46 @@ mod tests {
         let r = ask(&mut a, add("Poly Thing", &[]));
         assert!(!r.is_error, "{r:?}");
         assert!(cmds.try_recv().is_ok());
+    }
+
+    /// The live tab after an assistant edit is marked as changed, as after an edit in the window, so that loading another
+    /// preset is refused (`select_preset`) instead of dropping the edit; the mark goes with a full undo.
+    #[test]
+    fn an_assistant_edit_on_the_loaded_preset_marks_it_changed_until_undone_saved_or_reloaded() {
+        use tonestrand_core::llmbridge::protocol::PresetTarget;
+        let (mut a, cmds) = live_app();
+        a.docs[0].dirty = false;
+        let stored = encoded(&a, 0);
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        assert!(!ask(&mut a, add("Poly Thing", &[])).is_error);
+        assert!(a.docs[0].dirty, "marked changed");
+        cmds.try_iter().for_each(drop);
+        // Switching is refused and nothing is sent.
+        let r = ask(&mut a, Call::SelectPreset { target: PresetTarget::Slot(2) });
+        assert!(r.is_error && r.text.contains("not saved"), "{r:?}");
+        assert!(cmds.try_recv().is_err());
+        // The copy the pedal hands back after the edit keeps the mark.
+        let blob = encoded(&a, 0);
+        a.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(blob.clone()) });
+        assert!(a.docs[0].dirty, "still changed after the read-back");
+        // Reloaded by hand, the preset starts clean.
+        a.show_loaded = Some((0, 0));
+        a.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(stored) });
+        assert!(!a.docs[0].dirty, "a reload drops the edits and the mark");
+        // Undo all brings back the state before the assistant.
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(!r.is_error, "{r:?}");
+        assert!(a.docs[0].dirty);
+        a.llm_undo_all();
+        assert!(!a.docs[0].dirty, "nothing of the assistant's is left");
+        // A preset the player had changed by hand stays marked after the undo.
+        a.docs[0].dirty = true;
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(!r.is_error, "{r:?}");
+        a.llm_undo_all();
+        assert!(a.docs[0].dirty, "the player's own change is still unsaved");
     }
 
     #[test]
