@@ -24,6 +24,7 @@ Tried on an HX Stomp through a ToneStrand Box, with one app build holding these 
 ### For developers
 
 - **The Box network library (tungstenite) is updated from 0.24 to 0.30.** Nothing changes in how a Box is used. On the Windows GNU toolchain `.cargo/config.toml` selects a random-number backend that builds without `dlltool` (MSVC builds are not affected).
+- **The TOML library (toml_edit) is updated from 0.22 to 0.25.** ToneStrand only uses it to write the assistant's entry into Codex's `config.toml` when you add ToneStrand there; nothing else reads or writes TOML.
 - **The release workflow is split.** The Windows, Linux and Android jobs build with a read-only token and hand their files on as run artifacts; only a final `publish` job, which runs no project or dependency code, can write to the repository. It checks the installer against its `.sha256` and creates the release as a draft before making it visible. Third-party actions are pinned by commit. A run by hand builds Windows and Linux and lists what a tag would publish. See `docs/BUILDING.md`.
 
 ## 1.4.1 - 2026-12-28
