@@ -16,9 +16,9 @@ version when it starts (you can turn that off).
 
 ## Focus mode: change the character, not just the knobs
 
-![The Focus pad over the Hiwatt DR-103's photo: five named tones in the corners and the middle, a puck, and the knobs beside it with dots on the ones that moved](docs/images/focus-mode.png)
+![The Focus pad over the US Deluxe Nrm amp's photo: five named tones in the corners and the middle, a puck, and the knobs beside it with dots on the ones that moved](docs/images/focus-mode.png)
 
-*Focus on a Hiwatt DR-103 amp (block panel maximized): the effect's photo behind the pad, its five named tones, the puck, and the knobs
+*Focus on a US Deluxe Nrm amp (block panel maximized): the effect's photo behind the pad, its five named tones, the puck, and the knobs
 Focus moves listed first, with a dot on each one that has changed since the first move.*
 
 Every amp and effect that has Focus tones gets a **Focus** button in its block's header. Press it and the effect's photo
@@ -28,35 +28,41 @@ follows live. Nothing is written until you click or drag, a gesture is one undo 
 was before. On a preset with snapshots it changes only the current one: the knobs it moves are put on snapshots. It has been used on an HX Stomp (the other Helix-family pedals share the effects but have not been tried), and it is something HX Edit does not have.
 Read [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) for how to use it and where the tones come from.
 
-![Settings, Assistant: the switch, Make drafts or Edit live, the buttons that add ToneStrand to an AI app, and the optional extras](docs/images/assistant-settings.png)
+![Settings, Assistant: the switch, then each ability the assistant may have, every one with Off, Ask each time or Allowed, and the buttons that add ToneStrand to an AI app](docs/images/assistant-settings.png)
 
-*Settings > Assistant. It is off until you switch it on; here you choose between drafts and live editing and connect your AI app.*
+*Settings > Assistant. It is off until you switch it on. Each ability beyond reading has its own level (new ones start Off); below are drafts or live editing, the buttons that connect your AI app, and the optional extras.*
 
-![The ToneStrand editor connected to an HX Stomp: the pedal's presets on the left, the loaded preset's signal chain on top, the selected amp's knobs below](docs/images/editor.png)
+![The ToneStrand editor with the sample preset: the signal chain on top, the selected amp's knobs below, snapshots and the DSP meter above the chain; the preset list on the left is empty because no pedal is connected](docs/images/editor.png)
 
-*Editing the preset loaded on an HX Stomp, connected through a ToneStrand Box: the pedal's preset
-list on the left, the signal chain on top, the selected effect's knobs below, snapshots and
-the DSP meter above the chain. Every change is heard at once.*
+*The editor (here with the built-in sample preset and no pedal): the signal chain on top, the selected effect's knobs
+below, snapshots and the DSP meter above the chain. With a pedal connected its preset list fills the left side and every
+change is heard at once. Drag the list's edge in, or press the arrow at its top, to hide it; click the strip to bring it back.*
 
-![The IRs page listing the 47 User IRs on the pedal, with buttons to send, download, rename and remove them](docs/images/pedal-irs.png)
+![The editor with the preset list closed to a slim strip at the left edge](docs/images/editor-list-closed.png)
 
-*The pedal's User IRs: which of the 128 slots are in use, with download, rename, remove and
-"Send IRs or NAM captures" (the slot is backed up first).*
+The **IRs** page lists the pedal's User IRs: which of the 128 slots are in use, with download, rename, remove and
+"Send IRs or NAM captures" (the slot is backed up first).
 
 ![The Command Center tab of the Controllers card: a grid of the pedal's triggers (six instant commands, five footswitches, two expression pedals) with the selected trigger's command and values below](docs/images/command-center.png)
 
 *The Command Center of an HX Stomp preset: what each instant command, footswitch and expression pedal does,
 with the command's own fields, a Momentary switch where the command has one, and values kept per snapshot.*
 
+![An expression pedal's range: a slider between the from and to boxes, and a Flip switch for a reversed sweep](docs/images/expression-range.png)
+
+*An expression pedal's (or MIDI CC's) range has a slider between its "from" and "to" boxes; Flip keeps a reversed sweep.*
+
 ![The input block's panel: a jack picture, the source, the guitar input impedance and pad, and the noise gate](docs/images/input-panel.png)
 
 *The input and output blocks have the same layout as an effect: a picture on the left, the settings on the right.
 The guitar input impedance and pad are settings of the preset and sit here.*
 
-![The library page: preset cards with their effects and tags, folders on the left, a row of tag filters on top](docs/images/library.png)
+![The library page: preset cards with their effects and folders, a search box on top, folders on the left](docs/images/library.png)
 
 *The library: presets kept on this computer, in folders you make, searchable by name, effect, snapshot name or
-tag (right-click a preset to tag it).*
+tag (right-click a preset to tag it). While you type, a short list suggests names; the arrow keys and Enter pick one.*
+
+![The library search box with a list of suggested names under it](docs/images/library-search.png)
 
 ![The TONE3000 page: search, sort and filter chips on top, and NAM captures as picture cards with their gear, NAM and Lite pills, creator and age](docs/images/tone3000-grid.png)
 
