@@ -196,6 +196,7 @@ impl App {
             filter: String::new(),
             rename: None,
             confirm: None,
+            unsaved_ask: None,
             library_dir,
             library: Vec::new(),
             docs: Vec::new(),

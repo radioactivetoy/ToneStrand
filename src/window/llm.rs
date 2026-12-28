@@ -1099,11 +1099,6 @@ impl App {
         Reply::ok(result.to_string())
     }
 
-    /// The assistant has an edit on this live tab that is still in force (not undone).
-    pub(super) fn llm_has_live_edit(&self, doc_id: u64) -> bool {
-        self.llm.batches.iter().any(|b| b.doc_id == doc_id && b.live && b.applied)
-    }
-
     /// Forget the undo records of tabs that are closed: nothing can be undone there any more, and each record holds two
     /// copies of the whole preset.
     fn llm_prune_batches(&mut self) {

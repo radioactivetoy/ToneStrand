@@ -64,6 +64,7 @@ mod storage;
 mod t3k;
 mod t3k_images;
 mod tests_page;
+mod unsaved;
 mod update;
 
 use doc::*;

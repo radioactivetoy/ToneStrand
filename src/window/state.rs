@@ -86,6 +86,8 @@ pub struct App {
     pub(super) filter: String,
     pub(super) rename: Option<(i64, usize, String)>,
     pub(super) confirm: Option<(String, Cmd)>,
+    /// A command that would drop the loaded preset's unsaved changes, waiting for the answer (`unsaved.rs`).
+    pub(super) unsaved_ask: Option<super::unsaved::UnsavedAsk>,
 
     pub(super) library_dir: PathBuf,
     pub(super) library: Vec<PathBuf>,
