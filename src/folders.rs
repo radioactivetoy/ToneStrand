@@ -87,6 +87,8 @@ pub struct FolderPane {
 pub enum FolderEvent {
     /// Files dropped onto a folder ("" = the top).
     Dropped(Vec<PathBuf>, String),
+    /// A folder was renamed (names relative to the root): sent before `Changed`.
+    Renamed(String, String),
     /// Folders were made, renamed or removed: look again.
     Changed,
 }
@@ -187,6 +189,7 @@ pub fn pane(
                                     }
                                     _ => {}
                                 }
+                                events.push(FolderEvent::Renamed(f.clone(), format!("{parent}{new}")));
                                 events.push(FolderEvent::Changed);
                             }
                             Err(e) => pane.error = Some(format!("Could not rename: {e}")),

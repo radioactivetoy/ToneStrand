@@ -233,6 +233,9 @@ impl App {
                     if p.parent() != Some(dir.as_path()) {
                         match crate::folders::move_into(&p, &dir) {
                             Ok(to) => {
+                                if let Err(e) = self.lib.tags_moved(&p, &to) {
+                                    self.note(LogLevel::Bad, format!("Moved, but its tags could not follow: {e}"));
+                                }
                                 // A tab open on this file follows it: saving must not recreate the old file.
                                 for d in self.docs.iter_mut().filter(|d| d.path.as_deref() == Some(p.as_path())) {
                                     d.path = Some(to.clone());
@@ -248,6 +251,12 @@ impl App {
                     self.scan_library();
                 }
                 library::Action::Rescan => self.scan_library(),
+                library::Action::FolderRenamed(from, to) => {
+                    if let Err(e) = self.lib.tags_folder_renamed(&from, &to) {
+                        self.note(LogLevel::Bad, format!("Renamed, but the tags could not follow: {e}"));
+                    }
+                    self.scan_library();
+                }
                 library::Action::OpenBackups => self.open_restore(),
                 library::Action::SetTags(p, tags) => {
                     if let Err(e) = self.lib.set_tags(&p, tags) {
@@ -307,6 +316,7 @@ impl App {
     fn delete_library_file(&mut self, p: &Path) {
         match crate::files::delete_file(p) {
             Ok(_) => {
+                let _ = self.lib.tags_forget(p);
                 // A tab open on it is now an unsaved copy: saving asks where, and doesn't bring the file back.
                 for d in self.docs.iter_mut().filter(|d| d.path.as_deref() == Some(p)) {
                     d.path = None;

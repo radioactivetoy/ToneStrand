@@ -59,7 +59,7 @@ thread. Everything else is plain data structures edited in place every frame.
 | `core/src/irs.rs` | WAV ↔ pedal IR (2,048 float32 samples at 48 kHz); NAM capture detection. |
 | `core/src/nam.rs` | NAM A2 Lite support: block knob mapping and the `.nam` → IR converter. |
 | `core/src/files.rs` | Safe writes: `write_atomic` (temp file + rename) and `unique_path` / `copy_into` (never replace an existing file). |
-| `library.rs`, `folders.rs`, `tonelib.rs` | Preset library and IR/NAM library as real folders on disk; the library also keeps tags (`.tonestrand-tags.json`, by file name) and searches names, effects, snapshot names and tags. |
+| `library.rs`, `folders.rs`, `tonelib.rs` | Preset library and IR/NAM library as real folders on disk; the library also keeps tags (`tags.rs`: `.tonestrand-tags-v2.json`, by path in the library; the old by-name `.tonestrand-tags.json` is read once and left alone) and searches names, effects, snapshot names and tags. |
 | `core/src/support.rs` | What has been tried on which unit (only the HX Stomp so far): shown the first time a unit connects and put in problem reports; the report folder's date stamp. |
 | `core/src/cmdtool.rs` | The Command Center command-line tools' logic (`--commands`, `--cc-compare`). |
 | `updates.rs`, `sha256.rs` | Asking GitHub for a newer release and, on Windows, downloading its installer, which runs only if it matches the published SHA-256. |
