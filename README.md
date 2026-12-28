@@ -35,6 +35,25 @@ anywhere. It only asks GitHub for a newer version when it starts, and you can tu
 
 The full list, with pictures: [docs/FEATURES.md](docs/FEATURES.md).
 
+## Download and start
+
+Get the latest build from the [Releases](https://github.com/radioactivetoy/ToneStrand/releases) page.
+
+| System | File | Notes |
+|---|---|---|
+| Windows | `ToneStrand-Setup-<version>.exe` | Installs for your user, no administrator rights. Next to it is a `.sha256` checksum (the app's "Update now" checks it). |
+| Windows | `ToneStrand-<version>-windows.zip` | Portable: unzip anywhere and run `tonestrand.exe`. |
+| Android | `ToneStrand-<version>-android-arm64.apk` | For arm64 **tablets** (phones are not supported yet). Sideloaded, tried on one tablet. Mainly for editing through a Box. |
+| Linux | `.deb` or `.tar.gz` (64-bit) | Experimental, not tried with a pedal yet. [Linux notes](docs/GETTING-STARTED.md#linux-experimental). |
+| macOS | build from source | CI builds it; nobody has run it. |
+
+The program is not code-signed, so Windows SmartScreen may warn the first time: choose **More info**, then **Run anyway**.
+HX Edit is **not** needed; if it is installed and newer than the built-in list (made from HX Edit 3.82), ToneStrand reads effect
+names and ranges from its files instead. To build it yourself: [docs/BUILDING.md](docs/BUILDING.md).
+
+From download to the first edit: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md). If something goes wrong:
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+
 ## Focus mode
 
 ![The Focus pad over the US Deluxe Nrm amp's photo: five named tones in the corners and the middle, a puck, and the knobs beside it with dots on the ones that moved](docs/images/focus-mode.png)
@@ -89,25 +108,6 @@ It works over USB (on Windows with Line 6's HX Stomp driver) or through a Box (f
 Examples, what you do for each, and what always asks: [Listening in docs/ASSISTANT.md](docs/ASSISTANT.md#listening-what-the-assistant-can-do-with-it).
 How it works: [docs/EARS.md](docs/EARS.md) and [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md).
 
-## Download and start
-
-Get the latest build from the [Releases](https://github.com/radioactivetoy/ToneStrand/releases) page.
-
-| System | File | Notes |
-|---|---|---|
-| Windows | `ToneStrand-Setup-<version>.exe` | Installs for your user, no administrator rights. Next to it is a `.sha256` checksum (the app's "Update now" checks it). |
-| Windows | `ToneStrand-<version>-windows.zip` | Portable: unzip anywhere and run `tonestrand.exe`. |
-| Android | `ToneStrand-<version>-android-arm64.apk` | For arm64 **tablets** (phones are not supported yet). Sideloaded, tried on one tablet. Mainly for editing through a Box. |
-| Linux | `.deb` or `.tar.gz` (64-bit) | Experimental, not tried with a pedal yet. [Linux notes](docs/GETTING-STARTED.md#linux-experimental). |
-| macOS | build from source | CI builds it; nobody has run it. |
-
-The program is not code-signed, so Windows SmartScreen may warn the first time: choose **More info**, then **Run anyway**.
-HX Edit is **not** needed; if it is installed and newer than the built-in list (made from HX Edit 3.82), ToneStrand reads effect
-names and ranges from its files instead. To build it yourself: [docs/BUILDING.md](docs/BUILDING.md).
-
-From download to the first edit: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md). If something goes wrong:
-[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
-
 ## Your presets are backed up
 
 - Every write to a preset slot ("Save on pedal" included), and every IR upload or removal, backs up what was there first, then
@@ -119,54 +119,46 @@ From download to the first edit: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.
 
 ## Your settings file
 
-ToneStrand keeps its settings in `%APPDATA%\ToneStrand\settings.json` (on macOS and Linux, in
-the system's config folder). When you pair a ToneStrand Box, the secret **pairing token** the box
-gives this computer is stored in that file as plain text. Anyone who has a copy can control
-that box from the same network, for example to send presets to the pedal.
-
-**Don't share `settings.json`**, in bug reports, screenshots, chat or a public repository.
-"Forget" next to a box under Settings removes its token from this computer only; it does not
-necessarily make the box reject that token. If a copy may have leaked, also reset the box's
-pairings as the box's own documentation describes, then pair again.
+`settings.json` holds the secret pairing token of your ToneStrand Box in plain text. **Don't share it**, in bug reports, screenshots,
+chat or a public repository. Details and what to do if a copy leaked: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#library-backups-and-settings).
 
 ## The ToneStrand Box (wireless)
 
-A small box (a Waveshare ESP32-P4-NANO) that you plug the pedal into by USB. It puts the pedal on your Wi-Fi, so ToneStrand edits
-it with no cable to the computer. Where there is no Wi-Fi, hold BOOT for a few seconds and the box makes its own network (**direct
-mode**). It only passes the pedal's USB traffic along; it never reads or changes your presets. It can also be a Bluetooth MIDI
-device for setlist apps, off until you switch it on (Settings, ToneStrand Boxes; needs Box 1.5.0 or newer).
+A small box (a Waveshare ESP32-P4-NANO) that you plug the pedal into by USB. It puts the pedal on your Wi-Fi, so ToneStrand edits it
+with no cable to the computer. It only passes the pedal's USB traffic along; it never reads or changes your presets.
 
-- Firmware, browser flasher (desktop Chrome or Edge), build and setup guides: **[radioactivetoy/tonestrand-box](https://github.com/radioactivetoy/tonestrand-box)**
-  (flash it from https://radioactivetoy.github.io/tonestrand-box/).
-- In the app, pick the box in the **Connect** menu. The first time, press **Pair**, then press **BOOT** on the box once.
-- The box talks plain HTTP: use it on networks you trust, or in direct mode. A paired box that turns up at a new address is not
-  followed without asking you first.
-- Known issues (an occasional failed connection, a pedal that stops answering after a box restart): [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#known-issues-with-the-box-150).
-- It is a fork of the [Helrig Box](https://github.com/maveric1977/helrig-box) by maveric1977, whose firmware is
-  [ToneRelay](https://github.com/maveric1977/ToneRelay) by Mark Peskett and maveric1977. The box repository says what is theirs and what we changed
-  (`PROVENANCE.md`). ToneStrand also still works with a Helrig Box.
-- Tested on one board with an HX Stomp (Wi-Fi, direct mode and listening). What is and is not verified: the box repository's `docs/status.md`.
+- **Pair it** once: pick the box in the **Connect** menu, press **Pair**, then press **BOOT** on the box.
+- **Use it only on networks you trust.** It talks plain HTTP. Anywhere else, use direct mode (hold BOOT for a few seconds; the box makes its own network).
+- Firmware, browser flasher, setup and the known issues: **[radioactivetoy/tonestrand-box](https://github.com/radioactivetoy/tonestrand-box)** and [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md#through-a-tonestrand-box).
+- A fork of the [Helrig Box](https://github.com/maveric1977/helrig-box) by maveric1977, whose firmware is [ToneRelay](https://github.com/maveric1977/ToneRelay) by Mark Peskett and maveric1977 (`PROVENANCE.md` in the box repository says what is theirs). ToneStrand also works with a Helrig Box.
 
 ## Documentation
+
+### Guides for players
 
 | File | For |
 |---|---|
 | [docs/FEATURES.md](docs/FEATURES.md) | Everything ToneStrand does, with pictures |
 | [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) | From download to the first edit: install, connect over USB or a Box, backups, Gig check |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | The messages ToneStrand shows, what they mean and what to do |
+| [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
+| [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
+| [docs/TONE3000.md](docs/TONE3000.md) | The TONE3000 capture browser: sign-in, search, download, what the API gives and what was checked live |
+| [docs/ASSISTANT.md](docs/ASSISTANT.md) | The AI assistant in plain words: switching it on, what it can and cannot do, what always asks, listening to the pedal |
+| [docs/EARS.md](docs/EARS.md) | Listening to the pedal: what is recorded, the measurements, drivers per system, what was tried |
+| [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
+| [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
+
+### For developers and testers
+
+| File | For |
+|---|---|
 | [docs/BUILDING.md](docs/BUILDING.md) | Toolchains, platform requirements, build and test commands |
 | [docs/INSPECTION.md](docs/INSPECTION.md) | Test builds that an assistant can see and click through (never in a release) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the program is organised: modules, threads, data flow, UI |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The pedal's USB protocol and the box relay (ToneRelay) |
 | [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md) | Preset documents, `.hlx`, `.hxb`/`.hls`, IR `.wav`, NAM conversion |
-| [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
-| [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
-| [docs/TONE3000.md](docs/TONE3000.md) | The TONE3000 capture browser: sign-in, search, download, what the API gives and what was checked live |
-| [docs/ASSISTANT.md](docs/ASSISTANT.md) | The AI assistant in plain words: switching it on, what it can and cannot do, what always asks, listening to the pedal |
 | [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md) | The AI assistant (MCP): what it can do, the safety rules, how to connect it |
-| [docs/EARS.md](docs/EARS.md) | Listening to the pedal: what is recorded, the measurements, drivers per system, what was tried |
-| [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
-| [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
 | [docs/archive/](docs/archive/README.md) | Historical plans and specs (out of date, kept for reference) |
 | [docs/HARDWARE-TEST.md](docs/HARDWARE-TEST.md) | Checklist for testing on a pedal |
 | [docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md) | The December 2026 code review |

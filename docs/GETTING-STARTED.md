@@ -44,7 +44,7 @@ The Box is set up once, then it just shows up in the menu. The steps for the Box
 
 A box that appears at a **new address** is not followed by itself once it is paired: the app asks ("Box ... is now at ... Use this address?") before it sends that address the saved pairing token. Anywhere you do not trust the network, use direct mode (hold BOOT for 2 to 4 seconds, address 192.168.4.1).
 
-Use the Box on a network you trust: it talks plain HTTP, and pairing proves who may connect but does not encrypt. Don't share your `settings.json` (it holds the pairing token; see [Your settings file](../README.md#your-settings-file)).
+Use the Box on a network you trust: it talks plain HTTP, and pairing proves who may connect but does not encrypt. Don't share your `settings.json` (it holds the pairing token; see [Your settings file](TROUBLESHOOTING.md#library-backups-and-settings)).
 
 ## 3. Edit
 

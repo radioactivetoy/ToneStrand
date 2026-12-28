@@ -145,4 +145,4 @@ The effect pictures and names come from Line 6; see "Third-party material" below
   at start-up (`Helix.sym`, `*.models`, `HelixControls.json`, ...) instead. If HX Edit is in an
   unusual place, set its folder in Settings.
 - A Helix-family pedal on USB, or a paired ToneStrand Box with the pedal plugged into it.
-- To build: Rust (stable). See [docs/BUILDING.md](docs/BUILDING.md).
+- To build: Rust (stable). See [BUILDING.md](BUILDING.md).
