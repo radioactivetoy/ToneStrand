@@ -1343,6 +1343,12 @@ pub fn draft(
             base.clear_slot(s.path, s.position);
         }
     }
+    // The open preset's Command Center commands are its own (MIDI messages, preset and snapshot jumps): a new preset starts with
+    // none, so loading it sends nothing it was not asked to.
+    let commands_dropped = base.command_count() > 0 && (0..base.command_count()).any(|i| base.command(i).is_some());
+    for slot in 0..base.command_count() {
+        base.set_command(slot, 0, &[]);
+    }
     let mut ops: Vec<Op> = blocks.iter().map(|spec| Op::Add { spec: spec.clone(), slot: None }).collect();
     for (i, n) in snapshot_names.iter().enumerate().take(base.snapshot_names().len()) {
         ops.push(Op::RenameSnapshot { snapshot: i + 1, name: n.clone() });
@@ -1357,7 +1363,6 @@ pub fn draft(
     plan.lines.push(format!("Tempo {tempo:.0} BPM{}", if tempo_bpm.is_some() { "" } else { " (default: set tempo_bpm to the song's)" }));
     // Everything the template still carries that the call did not set, so the assistant can tell the player.
     let kept: Vec<String> = [
-        (out.command_count() > 0).then(|| format!("{} Command Center command(s)", out.command_count())),
         (snapshot_names.len() < out.snapshot_names().len()).then(|| "the names of the snapshots not renamed".to_owned()),
         Some("input impedance / pad settings".to_owned()),
     ]
@@ -1365,6 +1370,9 @@ pub fn draft(
     .flatten()
     .collect();
     plan.notes.push(format!("Copied from the open preset because the call did not set them: {}.", kept.join(", ")));
+    if commands_dropped {
+        plan.notes.push("The open preset's Command Center commands were not copied: the new preset has none.".to_owned());
+    }
     Ok((out, plan))
 }
 
@@ -2205,6 +2213,30 @@ mod tests {
             assert_eq!(t, 84.0, "the song's tempo, not the template's");
         }
         assert!(plan.notes.iter().any(|n| n.contains("Copied from the open preset")));
+    }
+
+    /// A new preset does not inherit the open preset's Command Center commands (they would send MIDI or jump presets when
+    /// it is loaded); the open preset itself is untouched.
+    #[test]
+    fn a_draft_starts_without_the_open_presets_command_center_commands() {
+        let c = cat();
+        let mut p = preset(&c, 3).with_commands_for_tests(13);
+        // The command table as the pedal keeps it: the list of ids and one row of seven numbers per slot.
+        let zeros = |n: usize| crate::msgpack::Value::Array((0..n).map(|_| crate::msgpack::Value::int(0)).collect(), crate::msgpack::AUTO);
+        let rows = crate::msgpack::Value::Array((0..13).map(|_| zeros(7)).collect(), crate::msgpack::AUTO);
+        if let Some(v) = p.tone.at_mut(&[crate::devpreset::key::COMMANDS]) {
+            *v = crate::msgpack::Value::map(vec![(0, zeros(13)), (1, rows)]);
+        }
+        assert_eq!(p.command_count(), 13);
+        assert!(p.set_command(0, 18, &[1, 80, 127, 0]));
+        assert!(p.command(0).is_some());
+        let blocks = [BlockSpec { model: "Test Amp".into(), with_cab: true, ..BlockSpec::default() }];
+        let (d, plan) = draft("Mine", "", &blocks, &[], None, &[], &p, &ctx(&c, false)).unwrap();
+        assert!((0..d.command_count()).all(|i| d.command(i).is_none()), "no command in the new preset");
+        assert!(p.command(0).is_some(), "the open preset keeps its own");
+        assert!(plan.notes.iter().any(|n| n.contains("Command Center commands were not copied")), "{:?}", plan.notes);
+        assert!(!plan.notes.iter().any(|n| n.contains("Command Center command(s)")));
+        assert!(d.encode_checked().is_ok());
     }
 
     #[test]

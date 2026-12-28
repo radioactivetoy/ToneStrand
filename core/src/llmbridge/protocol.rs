@@ -373,7 +373,7 @@ knob's range. Use only effects and knobs these tools return; values are in the u
 click), or build a whole preset with create_draft (a new tab; nothing reaches the pedal). Explain in plain words what \
 you changed and why, and which parts are sourced and which guessed. For a song, set tempo_bpm in create_draft \
 to its real tempo (get_loaded_preset shows the open preset's tempo_bpm, which is not the song's) and read the \
-'Copied from the open preset' note in the reply.
+'Copied from the open preset' note in the reply (the open preset's Command Center commands are not copied).
 5. To compare snapshots, select_snapshot switches the pedal between them (one approval per session; finish a round with back=true). If the player allowed it, listen_to_pedal measures the pedal's sound as numbers (loudness, frequency curve; never audio). \
 When you report a measurement, always say what it was recorded from (recorded_from, path and any note in the answer) and \
 include any comparison with the dry guitar. To judge whether one snapshot is louder than another, use loudness_vs_dry_lu \
