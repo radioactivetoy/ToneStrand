@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.4.1 - 2026-12-28
+
+Fixes from a review of the whole app, and a new README and listening guide. Nothing here adds a pedal feature; it makes what is there safer and clearer.
+
+### What you will notice
+
+- **An edit by the assistant on the loaded preset now counts as unsaved**, as an edit in the window does. Switching to another preset or trying a draft on the pedal refuses and tells you, instead of dropping the assistant's edit. Undoing everything the assistant changed, saving, or reloading clears the mark.
+- **"Forget all pairings" asks first.**
+- **The self-test never preselects a slot that holds a preset.** It offers the last empty slot that is not loaded; with no empty slot you must pick one yourself.
+- **A `.hlx` the assistant saves never replaces a file.** The free file name was chosen when the card appeared; a file made while the card was open could be replaced when you clicked. The name is now checked again at the click.
+- **The assistant log says what happened.** A slot write or slot change is logged as "approved" at your click and as written, or "not confirmed", when the pedal's list answers. A card nobody answered in time is logged as such.
+- **Command Center:** the two explaining lines under the page are now a tooltip on the snapshot badge, the marker above each trigger is drawn (it showed as an empty box), the arrow on the assistant's review card no longer shows as an empty box either, and the wait is limited to 0 to 20 everywhere (the pedal holds a larger wait to 20 anyway).
+- **An importing note:** a block's on/off assigned to an expression pedal in a `.hlx` was dropped without a word; the import now says so.
+- **New documentation:** the README is shorter and starts from what you can do, the full feature list and the pictures are in `docs/FEATURES.md`, and `docs/ASSISTANT.md` has a plain-words guide to what the assistant can do with listening, with example requests. The README pictures show the current look.
+
+### Not confirmed on a pedal
+
+- Everything in this release is covered by tests against the simulated pedal. [Result of the check on an HX Stomp to be added before release.]
+
+### Fixed (internal)
+
+- The assistant's local channel closes a connection that sends nothing for 60 s (16 idle connections used to keep every real call out until the program was restarted); the assistant's edits and their undo run on a copy that replaces the tab's preset only when all of it applied; undo records and draft entries of closed tabs are dropped (each held two copies of the preset).
+- Reading, renaming and deleting an IR slot refuse a slot number the pedal does not have; renaming a library folder to nothing or dots is refused; a Box recording length far past what was asked is refused; the Box link's hello wait has an overall limit (10 s); the TONE3000 sign-in file is created private (0600 on Unix).
+- The tests no longer append to the real assistant log of whoever runs them, and a made-up preset now runs the `.hlx` round trip in CI.
+
 ## 1.4.0 - 2026-12-27
 
 The assistant can do more with controllers and preset slots, the editor and library get small conveniences, the window library moves to a new version, and opening a connection to the Box and writing over a damaged slot are more robust.
