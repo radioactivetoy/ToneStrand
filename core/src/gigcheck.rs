@@ -193,7 +193,7 @@ pub fn run(http: &mut dyn BoxHttp, ctx: &Context) -> Report {
     Report { lines, seen: Some(seen) }
 }
 
-const STUCK: &str = "The pedal does not answer ToneStrand. Unplug the pedal's USB cable and plug it back in, or switch the Box off and on.";
+const STUCK: &str = "The pedal does not answer ToneStrand. Unplug the pedal's USB cable, wait 5 seconds, and plug it back in, or switch the Box off and on.";
 
 fn pedal_line(http: &mut dyn BoxHttp, ctx: &Context, relay: &Value, has_audio: bool, diag: Option<&Diag>, lines: &mut Vec<Line>) {
     if relay["pedal"]["present"] != true {
@@ -398,7 +398,7 @@ mod tests {
             Fake::new(vec![("/api/relay", 200, relay_new()), ("/api/diag", 200, diag_ok()), ("/api/audio/probe", 200, probe(false))]);
         let r = run(&mut h, &ctx(None));
         assert_eq!(find(&r, "Pedal").level, Level::Bad);
-        assert!(find(&r, "Pedal").says.contains("Unplug the pedal's USB cable"));
+        assert!(find(&r, "Pedal").says.contains("wait 5 seconds"));
         assert_eq!(r.verdict(), Level::Bad);
     }
 

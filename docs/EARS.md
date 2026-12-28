@@ -237,4 +237,4 @@ JSON lines (`{"progress":{...}}`) before its answer; `core/src/ears/progress.rs`
 
 **Tried** (HX Stomp, Windows, ToneStrand Box 1.4.0): a played riff, a quiet test sweep (-40 dBFS) and a before-and-after comparison through the Box, with live fetching; Wi-Fi stayed up. The unit tests use a fake Box that follows the protocol.
 
-**Known issue (Box firmware):** after a Box restart that leaves the pedal powered, the pedal's editing channel can stop answering (ToneStrand: "did not answer the opening handshake"). Switch the Box's power off and on, or replug the pedal's USB cable. Listening itself is not affected.
+**Known issue (Box firmware):** after a Box restart that leaves the pedal powered, the pedal's editing channel can stop answering (ToneStrand: "did not answer the opening handshake"). Switch the Box's power off and on, or unplug the pedal's USB cable, wait at least 5 seconds and plug it back in. Listening itself is not affected.

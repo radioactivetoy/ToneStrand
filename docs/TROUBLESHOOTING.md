@@ -14,7 +14,7 @@ version, the unit and what has been checked on it. Nothing is sent anywhere; att
 |---|---|
 | The pedal is not in the connection menu | Check the cable (a data cable), switch the pedal on, try another USB port. Close HX Edit or any other editor that uses the pedal. |
 | "could not open the pedal (...); is another editor running?" | Another program holds the pedal. Close HX Edit, a second ToneStrand window, or a leftover `tonestrand.exe` (Task Manager), then connect again. On Linux this is usually the missing udev rule: see below. |
-| "the pedal did not answer the opening handshake - try unplugging it for a moment" | The pedal's editing channel is stuck, often because a program left without closing its session. Unplug the pedal's USB cable and plug it in again (or switch the pedal off and on), then connect. |
+| "the pedal did not answer the opening handshake. Unplug its USB cable, wait 5 seconds, and plug it back in" | The pedal's editing channel is stuck, often because a program left without closing its session. Unplug the pedal's USB cable, **wait at least 5 seconds**, and plug it in again (or switch the pedal off and on), then connect. A cable that is out for only a second or two does not reset it. |
 | "the pedal did not confirm the channel" while connecting | It is the rare failure of the opening steps seen in long tests with a Box. ToneStrand already tries once more on a new link; if the message still comes, connect again. Nothing was written. |
 | "the pedal did not answer in time" | The pedal stopped replying mid-job. Nothing is written half way on purpose; connect again and check the preset before saving. |
 | The menu names the wrong unit (Helix LT shown as "Helix Floor") | ToneStrand names the unit from the USB product name. Pick the right one in the Unit menu. |
@@ -45,7 +45,7 @@ This is the known stuck-pedal case. Since Box 1.4.2 the Box closes the editing s
 ToneStrand, updating, and restarts the Box makes itself no longer cause it. It can still happen after a **RESET press or a crash
 while ToneStrand is connected**. Then:
 
-1. Unplug the pedal's USB cable from the Box and plug it in again, or
+1. Unplug the pedal's USB cable from the Box, wait at least 5 seconds (a shorter pause does not reset it), and plug it in again, or
 2. take all power off the Box (its USB port loses power too), wait about 10 seconds and power it on.
 
 After updating a Box that runs 1.4.1 or older, power-cycle it once. Details and status: the Box's

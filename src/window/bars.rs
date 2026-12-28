@@ -200,11 +200,15 @@ impl App {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 4.5, dot);
                     let label = RichText::new(text.clone()).color(if self.connected.is_some() { ink() } else { muted() });
-                    let r = ui.menu_button(label, |ui| {
-                        ui.set_min_width(340.0);
-                        self.devices_card(ui, ctx);
-                    });
-                    r.response.on_hover_text("Connect to the pedal (USB or ToneStrand Box)");
+                    // A click inside does not close it: pairing a box shows its question and its answer in this same window.
+                    // The buttons that leave it (Connect, Disconnect, Gig check...) close it themselves.
+                    let (response, _) = egui::containers::menu::MenuButton::new(label)
+                        .config(egui::containers::menu::MenuConfig::default().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                        .ui(ui, |ui| {
+                            ui.set_min_width(340.0);
+                            self.devices_card(ui, ctx);
+                        });
+                    response.on_hover_text("Connect to the pedal (USB or ToneStrand Box)");
                     // The pill only when there is room left for it and the controls on the right.
                     if let (Some((_, idx, name)), true) = (&self.current, ui.available_width() > 620.0) {
                         ui.add_space(8.0);

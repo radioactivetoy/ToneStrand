@@ -230,6 +230,7 @@ impl App {
             close_ask: None,
             quit_ok: false,
             last_error: None,
+            pair_note: None,
             unit: 2162694,
             unit_report: None,
             unit_undo: None,
