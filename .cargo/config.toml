@@ -1,0 +1,6 @@
+# getrandom 0.4 (through tungstenite 0.30 -> rand 0.10) asks for `ProcessPrng` with `raw-dylib`, which on the GNU Windows
+# toolchain makes rustc run `dlltool` (and that runs `as`); the self-contained MinGW folder of rustup has no `as`, so such a PC
+# cannot build. This picks getrandom's other Windows backend (`RtlGenRandom` from advapi32, a plain import library), only for
+# the GNU target. MSVC builds (the GitHub release) are not touched. See docs/BUILDING.md (getrandom).
+[target.x86_64-pc-windows-gnu]
+rustflags = ["--cfg", 'getrandom_backend="windows_legacy"']

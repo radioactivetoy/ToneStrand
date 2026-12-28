@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Internal:** the WebSocket library behind every Box connection (tungstenite) is updated from 0.24 to 0.30. Nothing changes in how a Box is used. Needs a test on a Box before it is merged.
 - **The "new tag" box in a preset's Tags menu can be clicked.** The menu closed on any click inside it, including a click in the box, so a new tag could not be typed (only ticking an existing tag worked). It now closes on a click outside, or when a tag is chosen.
 - **Each preset has its own tags.** Tags used to belong to a file name, so two presets called `Lead.hlx` in different folders shared their tags. They are now kept per file (by its place in the library, in `.tonestrand-tags-v2.json`). Nobody loses tags: the first time, every file that shared a name keeps those tags, and from the first change on they are separate. Tags follow a preset that ToneStrand moves, and a folder it renames; deleting a preset in ToneStrand deletes its tags. A file moved by hand in the file manager keeps its tags when it is clear (one file gone and one new file with that name); otherwise nothing is guessed and nothing is thrown away, so tags of files that are only missing (an unplugged drive) come back with them. The old `.tonestrand-tags.json` is left as it was: an older ToneStrand keeps working with it, but tags changed in the new version do not show there and the other way round.
 

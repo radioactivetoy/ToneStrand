@@ -51,6 +51,12 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
   `dlltool` and no `as` on the path: it has the same imported DLLs as the 0.31 build. **When it can go:** when the
   GNU toolchain no longer needs `dlltool` for `raw-dylib`, or on a machine that has MinGW binutils everywhere; remove the
   `windows-link` line under `[patch.crates-io]` and delete the folder. The MSVC toolchain (and the release builds on GitHub) never use it.
+- `.cargo/config.toml` (getrandom): getrandom 0.4 (reached through tungstenite 0.30 and rand 0.10, the Box's WebSocket library) calls
+  `ProcessPrng` with `raw-dylib`, which on the GNU toolchain again needs `dlltool` and `as`. The file selects getrandom's other Windows
+  backend (`RtlGenRandom` from advapi32, a plain import library) for `x86_64-pc-windows-gnu` only; MSVC builds (the GitHub release)
+  keep the default. Checked: without the file the core crate fails with "error calling dlltool", with it the crate compiles. An
+  environment `RUSTFLAGS` replaces the file's flags, so add `--cfg getrandom_backend="windows_legacy"` to it on a GNU PC that sets one.
+  **When it can go:** with the `windows-link` entry above, when the GNU toolchain no longer needs `dlltool` for `raw-dylib`.
 - `vendor/accesskit_unix`: an empty stand-in for the Linux screen reader link (accesskit_unix 0.24.2). `accesskit` is off for Linux in
   `Cargo.toml` because the real crate needs zbus 5 (RUSTSEC-2026-0724, fixed from zbus 6.9); `accesskit_winit` still lists it as
   an optional Linux dependency, which would keep zbus in `Cargo.lock`, so this empty crate takes its place. **When it can go:**
