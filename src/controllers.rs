@@ -394,12 +394,8 @@ fn command_center_ui(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: &mu
     };
 
     ui.horizontal_wrapped(|ui| {
-        theme::pill(ui, &snap_badge, accent());
-        ui.label(
-            RichText::new("A command's values are kept per snapshot, as on the pedal: these are the selected snapshot's.")
-                .small()
-                .color(muted()),
-        );
+        theme::pill_response(ui, &snap_badge, accent())
+            .on_hover_text("A command's values are kept per snapshot, as on the pedal: these are the selected snapshot's.");
     });
     ui.add_space(8.0);
 
@@ -640,16 +636,12 @@ pub fn device_command_center(
         let snap = preset.current_snapshot().min(names.len().saturating_sub(1));
         let snap_name = names.get(snap).map(|n| n.trim()).unwrap_or("");
         ui.horizontal_wrapped(|ui| {
-            theme::pill(
+            theme::pill_response(
                 ui,
                 &if snap_name.is_empty() { format!("Snapshot {}", snap + 1) } else { format!("Snapshot {} · {snap_name}", snap + 1) },
                 accent(),
-            );
-            ui.label(
-                RichText::new("Values are per snapshot: change the snapshot with the snapshot bar. HX Preset is the same in all.")
-                    .small()
-                    .color(muted()),
-            );
+            )
+            .on_hover_text("Values are per snapshot: change the snapshot with the snapshot bar. HX Preset is the same in all.");
             theme::help(
                 ui,
                 "What the footswitches, expression pedals and instant commands do when this preset loads or they are pressed. The names are the Command Center's own: FS 1 to FS 5, whatever is printed on the pedal.\nOn the loaded preset a change goes to the pedal at once, and Save on pedal keeps it.\nThe wait is 0 to 20 (the pedal's own limit). Each snapshot keeps its own copy of a command's values.",
