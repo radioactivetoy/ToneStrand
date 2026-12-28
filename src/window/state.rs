@@ -145,6 +145,8 @@ pub struct App {
     /// The person chose to quit even with unsaved changes.
     pub(super) quit_ok: bool,
     pub(super) last_error: Option<String>,
+    /// How the last pairing with a box ended (its address, how it went, what to say), shown in the box's details.
+    pub(super) pair_note: Option<(String, LogLevel, String)>,
     /// The unit presets are made and converted for: detected from the pedal,
     /// or picked by the person when none is connected.
     pub(super) unit: i64,

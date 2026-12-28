@@ -31,6 +31,7 @@ impl App {
             })();
             let _ = tx.send(r);
         });
+        self.pair_note = None;
         self.pairing = Some(Pairing { host: b.host.clone(), key: boxes::box_key(b), rx, started: Instant::now() });
     }
 
@@ -59,6 +60,7 @@ impl App {
                 if let Some(crate::device::Target::Box { host, token, label }) = self.last_target.clone() {
                     if ui.button("Gig check").on_hover_text("Is the Box ready to play through: pedal, Wi-Fi, memory, restarts").clicked() {
                         self.open_gig_check(label.clone(), host.clone(), token.clone());
+                        ui.close();
                     }
                     if ui
                         .button("Level meter")
@@ -66,9 +68,11 @@ impl App {
                         .clicked()
                     {
                         self.open_meter(label.clone(), host.clone(), token.clone());
+                        ui.close();
                     }
                     if ui.button("Update the Box").on_hover_text("Look for newer Box software and install it over Wi-Fi").clicked() {
                         self.open_box_update(label, host, token);
+                        ui.close();
                     }
                 }
                 ui.horizontal(|ui| {
@@ -234,6 +238,7 @@ impl App {
                     });
                 }
             }
+            let mut cancel = false;
             ui.horizontal_wrapped(|ui| {
                 if ui.small_button("Check again").clicked() {
                     self.check_box(b.host.clone());
@@ -245,6 +250,9 @@ impl App {
                     let left = boxes::PAIR_WINDOW_SECS.saturating_sub(p.started.elapsed().as_secs());
                     ui.add(egui::Spinner::new().size(12.0).color(orange()));
                     ui.label(RichText::new(format!("Press BOOT on the box now ({left}s)")).color(orange()).strong());
+                    if p.host == b.host && ui.small_button("Cancel").on_hover_text("Stop waiting for the button").clicked() {
+                        cancel = true;
+                    }
                 } else if ui
                     .small_button(if self.settings.token_for(b).is_some() { "Pair again" } else { "Pair" })
                     .on_hover_text("Then press the BOOT button on the box once")
@@ -259,6 +267,7 @@ impl App {
                         .clicked()
                     {
                         self.open_gig_check(b.name.clone(), b.host.clone(), tok.clone());
+                        ui.close();
                     }
                     if ui
                         .small_button("Level meter")
@@ -266,17 +275,35 @@ impl App {
                         .clicked()
                     {
                         self.open_meter(b.name.clone(), b.host.clone(), tok.clone());
+                        ui.close();
                     }
                     if ui.small_button("Update").on_hover_text("Look for newer Box software and install it over Wi-Fi").clicked() {
                         self.open_box_update(b.name.clone(), b.host.clone(), tok);
+                        ui.close();
                     }
                 }
                 if self.settings.saved.iter().any(|s| s.host == b.host) && ui.small_button("Forget").clicked() {
                     self.settings.saved.retain(|s| s.host != b.host);
                     self.settings.tokens.remove(&boxes::box_key(b));
                     self.settings.save();
+                    self.pair_note = None;
                 }
             });
+            if cancel {
+                self.pairing = None;
+                self.pair_note = Some((b.host.clone(), LogLevel::Info, "Pairing cancelled.".into()));
+            }
+            // How the last pairing ended, in the same place as the question: done, not in time, closed, or cancelled.
+            if let Some((host, level, text)) = &self.pair_note {
+                if *host == b.host && self.pairing.is_none() {
+                    let colour = match level {
+                        LogLevel::Good => good(),
+                        LogLevel::Bad => bad(),
+                        _ => muted(),
+                    };
+                    ui.label(RichText::new(text).small().color(colour));
+                }
+            }
         });
     }
 }

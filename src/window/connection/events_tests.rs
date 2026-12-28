@@ -748,3 +748,16 @@ fn the_pedals_reread_after_a_structural_edit_keeps_the_unsaved_mark() {
     app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Reread, blob: Some(blob()) });
     assert!(!app.docs[0].dirty);
 }
+
+#[test]
+fn a_pairing_that_runs_out_of_time_says_so_in_the_boxes_own_details() {
+    let mut app = app();
+    let (tx, rx) = channel();
+    app.pairing = Some(Pairing { host: "10.0.0.5".into(), key: "k".into(), rx, started: Instant::now() });
+    tx.send(Err("the button on the box was not pressed in time".to_string())).unwrap();
+    app.poll(&egui::Context::default());
+    assert!(app.pairing.is_none());
+    let (host, level, text) = app.pair_note.clone().expect("the result is kept for the box's details");
+    assert_eq!(host, "10.0.0.5");
+    assert!(level == LogLevel::Bad && text.contains("not pressed in time"), "{text}");
+}
