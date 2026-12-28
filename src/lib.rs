@@ -20,6 +20,7 @@ pub mod platform;
 pub mod refaudio;
 pub use tonestrand_core::sha256;
 pub mod suggest;
+pub mod tags;
 pub mod theme;
 pub mod tonelib;
 pub mod touch_text;
