@@ -247,6 +247,8 @@ jobs:
   # account), in a zip. The Intel runner is used because it gets a machine at once, while the Apple-silicon runners often
   # leave a job waiting; it builds both processor types and joins them. This job is NOT a dependency of "publish", so a
   # missing or failed Mac machine never holds a release back: "publish-mac" below adds the file to the release afterwards.
+  # GitHub's Mac runners are often short (a job can wait 15 minutes and be dropped). If so, open the run in the Actions tab
+  # and choose "Re-run failed jobs": only this job and "publish-mac" run again, and the file is added to the existing release.
   macos:
     runs-on: macos-15-intel
     timeout-minutes: 60
