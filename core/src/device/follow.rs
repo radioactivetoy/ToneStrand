@@ -135,7 +135,7 @@ impl LinkState {
         }
         if self.reread_at.is_some_and(|t| t <= std::time::Instant::now()) {
             self.reread_at = None;
-            if let Ok(i) = read_followed(s, send) {
+            if let Ok(i) = read_reread(s, send) {
                 self.last = i;
             }
         }

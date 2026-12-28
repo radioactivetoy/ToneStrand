@@ -724,3 +724,27 @@ fn every_edit_of_the_loaded_preset_marks_it_unsaved_and_a_snapshot_switch_does_n
     app.send(Cmd::ClearBlock { block: 3 });
     assert!(!app.docs[0].dirty, "nothing was sent without a pedal");
 }
+
+/// The real sequence after a block is added, moved, replaced or removed in the window (seen on a pedal): the edit is sent, the
+/// pedal's copy comes back, and a few seconds later the pedal's own "chain changed" message makes the pedal thread read the
+/// loaded preset again, which reaches the window as one more copy. That copy must not clear the unsaved mark (it is the same
+/// preset with the edit still in it); a preset reloaded on the pedal itself (a `Follow` copy) still does.
+#[test]
+fn the_pedals_reread_after_a_structural_edit_keeps_the_unsaved_mark() {
+    let (mut app, _rx) = live_app_with_edit();
+    app.send(Cmd::ClearBlock { block: 3 });
+    assert!(app.docs[0].dirty);
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(blob()) });
+    assert!(app.docs[0].dirty, "after the copy the edit brings back");
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Reread, blob: Some(blob()) });
+    assert!(app.docs[0].dirty, "after the pedal's re-read of the chain");
+    app.send_replacing(Cmd::Select(0, 3));
+    assert!(app.unsaved_ask.is_some(), "so loading another preset asks");
+    // The loaded preset picked again on the pedal drops its edits there: the tab follows, clean.
+    app.unsaved_ask = None;
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Follow, blob: Some(blob()) });
+    assert!(!app.docs[0].dirty);
+    // A re-read when nothing was edited marks nothing.
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Reread, blob: Some(blob()) });
+    assert!(!app.docs[0].dirty);
+}
