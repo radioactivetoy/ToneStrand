@@ -450,7 +450,9 @@ impl DevicePreset {
                 for (key, n) in blocks {
                     let Some(n) = n.as_object() else { continue };
                     if n.get("@fs_label").and_then(serde_json::Value::as_str).is_none() {
-                        continue; // bypass on an expression pedal: not carried yet
+                        // A block's on/off on an expression pedal: not carried yet, and said so.
+                        notes.push(format!("{key}'s on/off on an expression pedal isn't carried over yet; left out."));
+                        continue;
                     }
                     let Some((_, _, slot, _, _)) = placed.iter().find(|p| p.0 == d && &p.1 == key && !p.4) else { continue };
                     let Some(index) = n.get("@fs_index").and_then(serde_json::Value::as_i64) else { continue };
