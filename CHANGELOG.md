@@ -15,9 +15,13 @@ Fixes from a review of the whole app, and a new README and listening guide. Noth
 - **An importing note:** a block's on/off assigned to an expression pedal in a `.hlx` was dropped without a word; the import now says so.
 - **New documentation:** the README is shorter and starts from what you can do, the full feature list and the pictures are in `docs/FEATURES.md`, and `docs/ASSISTANT.md` has a plain-words guide to what the assistant can do with listening, with example requests. The README pictures show the current look.
 
+### Checked on an HX Stomp
+
+Tried on an HX Stomp through a ToneStrand Box: connecting twice in a row, the self-test offering no slot when every slot holds a preset, an assistant write to a slot with its backup and log lines, a card nobody answered, a saved `.hlx` getting a number instead of replacing a file, the unsaved mark after an assistant edit (and the assistant refusing to load another preset until it is saved or undone), and the Command Center tiles, tooltip and wait limit. "Forget all pairings" was tried in the window without a Box.
+
 ### Not confirmed on a pedal
 
-- Everything in this release is covered by tests against the simulated pedal. [Result of the check on an HX Stomp to be added before release.]
+- The idle-connection limit on the assistant's channel, the checks on IR slot numbers, folder names and the Box's recording length, the Box hello limit, and the `.hlx` import note are covered by tests only.
 
 ### Fixed (internal)
 
