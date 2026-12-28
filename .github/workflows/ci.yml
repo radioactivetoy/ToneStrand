@@ -69,6 +69,10 @@ jobs:
         run: cargo build --workspace --all-targets
       - name: Tests
         run: cargo test --workspace
+      - name: Cross-compile for Apple silicon
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo build --workspace --all-targets --target aarch64-apple-darwin
 
   # Linux (x86_64): builds, tests and packs the tarball and .deb (packaging/linux/), which are uploaded so a build can be
   # tried. ubuntu-22.04 on purpose: the program then runs on any distribution with glibc 2.35 or newer. Informational
