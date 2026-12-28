@@ -67,7 +67,7 @@ ditto -x -k "$OUT/$Z.zip" "$CHECK"
 codesign --verify --deep --strict --verbose=2 "$CHECK/$Z/ToneStrand.app"
 codesign -dvv "$CHECK/$Z/ToneStrand.app" 2>&1 | grep -E "Identifier|Signature|Format|flags"
 codesign -dvv "$CHECK/$Z/ToneStrand.app" 2>&1 | grep -q "Signature=adhoc" || { echo "The app is not ad-hoc signed" >&2; exit 1; }
-lipo -verify_arch "$CHECK/$Z/ToneStrand.app/Contents/MacOS/tonestrand" arm64
+lipo "$CHECK/$Z/ToneStrand.app/Contents/MacOS/tonestrand" -verify_arch arm64
 rm -rf "$CHECK"
 echo "The unpacked zip passed codesign --verify --deep --strict (ad-hoc signature)"
 ls -l "$OUT"
