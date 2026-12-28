@@ -86,6 +86,8 @@ pub struct App {
     pub(super) filter: String,
     pub(super) rename: Option<(i64, usize, String)>,
     pub(super) confirm: Option<(String, Cmd)>,
+    /// A command that would drop the loaded preset's unsaved changes, waiting for the answer (`unsaved.rs`).
+    pub(super) unsaved_ask: Option<super::unsaved::UnsavedAsk>,
 
     pub(super) library_dir: PathBuf,
     pub(super) library: Vec<PathBuf>,
@@ -143,6 +145,8 @@ pub struct App {
     /// The person chose to quit even with unsaved changes.
     pub(super) quit_ok: bool,
     pub(super) last_error: Option<String>,
+    /// How the last pairing with a box ended (its address, how it went, what to say), shown in the box's details.
+    pub(super) pair_note: Option<(String, LogLevel, String)>,
     /// The unit presets are made and converted for: detected from the pedal,
     /// or picked by the person when none is connected.
     pub(super) unit: i64,
@@ -284,6 +288,13 @@ impl App {
         ) && self.link.is_some()
         {
             self.long_op = true;
+        }
+        // Every edit of the loaded preset leaves it unsaved on the pedal (its edit buffer differs from its slot), whichever
+        // editor made it: the mark is set here so that none can forget it. Switching snapshot only moves the pedal.
+        if self.link.is_some() && cmd.is_live_edit() && !matches!(cmd, Cmd::Snapshot(_) | Cmd::Audition { .. }) {
+            if let Some(d) = self.docs.iter_mut().find(|d| d.is_live()) {
+                d.dirty = true;
+            }
         }
         if let Some(l) = &self.link {
             if matches!(

@@ -1,276 +1,179 @@
 # ToneStrand
 
-A desktop preset editor for Line 6 Helix-family pedals (HX Stomp, HX Stomp XL, HX Effects,
-Helix Floor / LT / Rack), connected over **USB** or wirelessly through a [**ToneStrand Box**](https://github.com/radioactivetoy/tonestrand-box).
-Besides editing every knob, you can steer an effect's character on a **Focus** pad, and, if you switch it on, ask an
-**AI assistant** such as Claude to build and tweak presets with you (see below).
+A desktop editor for Line 6 Helix-family pedals (HX Stomp, HX Stomp XL, HX Effects, Helix Floor / LT / Rack).
+Connect over **USB**, or wirelessly through a [**ToneStrand Box**](https://github.com/radioactivetoy/tonestrand-box).
+Edit every knob, steer an effect's character on a **Focus** pad, and, if you switch it on, ask an **AI assistant** such as
+Claude to build, tweak and level presets with you.
 
-Written in Rust with [egui](https://github.com/emilk/egui) / eframe. One self-contained
-program; no account, no cloud, and your presets are not sent to any online service. It does ask GitHub for a newer
-version when it starts (you can turn that off).
+One self-contained program (Rust, [egui](https://github.com/emilk/egui)). No account, no cloud: your presets are not sent
+anywhere. It only asks GitHub for a newer version when it starts, and you can turn that off.
 
-> **HX Edit is optional.** If Line 6's [HX Edit](https://line6.com/software/) is installed on
-> the same computer and newer than the built-in list, ToneStrand reads the effect names, knob
-> names and ranges, and categories from HX Edit's own files. If not, it uses the list built
-> into the program, made from HX Edit 3.82 (see "Third-party material and trademarks").
+![The ToneStrand editor with the sample preset: the signal chain on top, the selected amp's knobs below, snapshots and the DSP meter above the chain; the preset list on the left is empty because no pedal is connected](docs/images/editor.png)
 
-## Focus mode: change the character, not just the knobs
+*The editor, here with the built-in sample preset and no pedal. With a pedal connected its preset list fills the left side and every change is heard at once.*
 
-![The Focus pad over the Hiwatt DR-103's photo: five named tones in the corners and the middle, a puck, and the knobs beside it with dots on the ones that moved](docs/images/focus-mode.png)
+## What you can do
 
-*Focus on a Hiwatt DR-103 amp (block panel maximized): the effect's photo behind the pad, its five named tones, the puck, and the knobs
-Focus moves listed first, with a dot on each one that has changed since the first move.*
+**Edit**
+- Change the preset loaded on the pedal and hear it at once; **Save on pedal** keeps it.
+- Draw and edit the signal chain: drag blocks, split and merge paths, add effects, FX loops, sends and returns.
+- Work on `.hlx` files and the pedal's own presets without a pedal, with undo and redo, then send them to any slot.
+- Set footswitches, expression pedals (with a range slider), snapshots, MIDI CC and the whole Command Center.
+- Compare two presets or two snapshots.
 
-Every amp and effect that has Focus tones gets a **Focus** button in its block's header. Press it and the effect's photo
-becomes a pad with five named tones (a centre and four corners; the names come from Line 6's Helix Stadium). Drag or tap on
-the pad and several parameters move together, blended between the tones; the knobs beside it turn with the puck and the pedal
-follows live. Nothing is written until you click or drag, a gesture is one undo step, and Revert goes back to how the effect
-was before. On a preset with snapshots it changes only the current one: the knobs it moves are put on snapshots. It has been used on an HX Stomp (the other Helix-family pedals share the effects but have not been tried), and it is something HX Edit does not have.
-Read [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) for how to use it and where the tones come from.
+**Shape the sound**
+- **Focus mode**: a pad over an effect's photo that moves several knobs at once between five named tones.
+- **Follows the pedal**: what you change on the pedal shows on the screen.
+- Try effects and amps one after another, and go back to what was there.
 
-![Settings, Assistant: the switch, Make drafts or Edit live, the buttons that add ToneStrand to an AI app, and the optional extras](docs/images/assistant-settings.png)
+**Keep things in order**
+- A library of presets on your computer, in folders, with tags and search.
+- IRs and NAM captures: list, upload, download and rename them, and browse **TONE3000**.
+- Backups before every write, and a restore with a list of what it holds.
 
-*Settings > Assistant. It is off until you switch it on; here you choose between drafts and live editing and connect your AI app.*
+**Ask an assistant** (optional, off until you switch it on): see [below](#the-ai-assistant).
 
-![The ToneStrand editor connected to an HX Stomp: the pedal's presets on the left, the loaded preset's signal chain on top, the selected amp's knobs below](docs/images/editor.png)
+The full list, with pictures: [docs/FEATURES.md](docs/FEATURES.md).
 
-*Editing the preset loaded on an HX Stomp, connected through a ToneStrand Box: the pedal's preset
-list on the left, the signal chain on top, the selected effect's knobs below, snapshots and
-the DSP meter above the chain. Every change is heard at once.*
+## Download and start
 
-![The IRs page listing the 47 User IRs on the pedal, with buttons to send, download, rename and remove them](docs/images/pedal-irs.png)
+Get the latest build from the [Releases](https://github.com/radioactivetoy/ToneStrand/releases) page.
 
-*The pedal's User IRs: which of the 128 slots are in use, with download, rename, remove and
-"Send IRs or NAM captures" (the slot is backed up first).*
+| System | File | Notes |
+|---|---|---|
+| Windows | `ToneStrand-Setup-<version>.exe` | Installs for your user, no administrator rights. Next to it is a `.sha256` checksum (the app's "Update now" checks it). |
+| Windows | `ToneStrand-<version>-windows.zip` | Portable: unzip anywhere and run `tonestrand.exe`. |
+| Android | `ToneStrand-<version>-android-arm64.apk` | For arm64 **tablets** (phones are not supported yet). Sideloaded, tried on one tablet. Mainly for editing through a Box. |
+| Linux | `.deb` or `.tar.gz` (64-bit) | Experimental, not tried with a pedal yet. [Linux notes](docs/GETTING-STARTED.md#linux-experimental). |
+| macOS | build from source | CI builds it; nobody has run it. |
 
-![The Command Center tab of the Controllers card: a grid of the pedal's triggers (six instant commands, five footswitches, two expression pedals) with the selected trigger's command and values below](docs/images/command-center.png)
+The program is not code-signed, so Windows SmartScreen may warn the first time: choose **More info**, then **Run anyway**.
+HX Edit is **not** needed; if it is installed and newer than the built-in list (made from HX Edit 3.82), ToneStrand reads effect
+names and ranges from its files instead. To build it yourself: [docs/BUILDING.md](docs/BUILDING.md).
 
-*The Command Center of an HX Stomp preset: what each instant command, footswitch and expression pedal does,
-with the command's own fields, a Momentary switch where the command has one, and values kept per snapshot.*
+From download to the first edit: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md). If something goes wrong:
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
-![The input block's panel: a jack picture, the source, the guitar input impedance and pad, and the noise gate](docs/images/input-panel.png)
+## Focus mode
 
-*The input and output blocks have the same layout as an effect: a picture on the left, the settings on the right.
-The guitar input impedance and pad are settings of the preset and sit here.*
+![The Focus pad over the US Deluxe Nrm amp's photo: five named tones in the corners and the middle, a puck, and the knobs beside it with dots on the ones that moved](docs/images/focus-mode.png)
 
-![The library page: preset cards with their effects and tags, folders on the left, a row of tag filters on top](docs/images/library.png)
+Press **Focus** in an amp's or effect's header. Its photo becomes a pad with five named tones. Drag on it and several knobs move
+together; the pedal follows live. Nothing is written until you click or drag, and Revert goes back. Used on an HX Stomp; the
+other units have not been tried. How it works: [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md).
 
-*The library: presets kept on this computer, in folders you make, searchable by name, effect, snapshot name or
-tag (right-click a preset to tag it).*
+## The library
 
-![The TONE3000 page: search, sort and filter chips on top, and NAM captures as picture cards with their gear, NAM and Lite pills, creator and age](docs/images/tone3000-grid.png)
+![The library page: preset cards with their effects and folders, a search box on top, folders on the left](docs/images/library.png)
 
-*TONE3000 captures (IRs > TONE3000): search NAM captures as picture cards or a list, sort and filter them, and see which of
-the ones you downloaded have a newer version. The picture shows made-up demo data.*
+Presets kept on this computer, in folders you make, searchable by name, effect, snapshot name or tag. It also imports HX Edit
+backups and setlists, and converts between units with a report of what does not fit.
 
-![A capture's detail panel on the TONE3000 page: its pictures, creator, license, counts and models, with a Download button](docs/images/tone3000-detail.png)
+## Controllers and the Command Center
 
-*Click a card for its details and models. A download goes to your IR and NAM library with its creator, license and TONE3000
-page beside it, and is checked for the NAM A2 Lite block.*
+![The Command Center tab of the Controllers card: a grid of the pedal's triggers with the selected trigger's command and values below](docs/images/command-center.png)
 
-![Settings, Libraries: the preset library, the IR and NAM library and the TONE3000 card showing that you are signed in](docs/images/settings-tone3000.png)
+On an HX Stomp, a grid of the pedal's triggers (instant commands, footswitches, expression pedals) with an editor for every
+command type. Values are kept per snapshot and checked by reading them back. More: [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md).
 
-*Settings > Libraries holds the library folders and the TONE3000 sign-in (the card in this picture).*
+## TONE3000 captures
 
-The effect pictures and names come from Line 6; see "Third-party material" below.
+![The TONE3000 page: search and filter chips on top, and NAM captures as picture cards (made-up demo data)](docs/images/tone3000-grid.png)
 
-## What it does
+Under IRs > TONE3000 (sign in with your TONE3000 account) you can search NAM captures, sort and filter them, and download one to
+your library with its creator, licence and page beside it. More: [docs/TONE3000.md](docs/TONE3000.md).
 
-- **Focus mode**: a pad over the effect's photo that moves several parameters at once between five named tones, with the knobs following ([docs/FOCUS_MODE.md](docs/FOCUS_MODE.md)).
-- **Follows the unit**: footswitches, knobs, effect changes, moves, snapshots, tempo and preset changes made on
-  the pedal show on the screen ([docs/FOLLOWING.md](docs/FOLLOWING.md)).
-- **Live editing** of the preset loaded on the pedal: every knob, switch, effect swap, move,
-  split/merge and snapshot change is heard at once; "Save on pedal" keeps it. A new name is the exception: Enter renames the preset on the pedal at once.
-- **Try effects and amps one after another**: pin the effects list beside the editor, click or step
-  with Up and Down, and "Back to ..." returns what was there, with its knobs and assignments.
-- **Offline editing** of `.hlx` files (the JSON format Helix editors export) and of the pedal's
-  own documents (`.hxpreset`), with undo/redo, and sending them to any slot (the slot is backed
-  up first). A pedal preset can be made into a `.hlx` ("Make .hlx"), also fitted to another unit (a Stomp preset for a Helix gets its second path to fill).
-- **Signal chain** drawn as a diagram: drag to move, click the line between effects to split
-  there or add an effect / FX loop / send / return, right-click menus, keyboard shortcuts
-  (Space on/off, Enter change, Delete remove, arrows to select); Ctrl+O / N / W, Ctrl+Tab for
-  presets, F2 to rename, Ctrl+S to save, Ctrl+Z / Y for undo and redo; F1 lists them all.
-- **Pedal presets**: drag one preset onto another slot to copy, swap or move it (the slot it
-  replaces is backed up first and the write is read back).
-- **Snapshots**: recall, rename, copy (on the live preset too, with the pedal's own copy and paste), duplicate, delete; per-snapshot knob values.
-- **Controllers**: footswitches, expression pedals, snapshots and MIDI CC, on files and live on the pedal.
-- **Command Center**: all of it in `.hlx` files; on the pedal (HX Stomp), a trigger grid with an editor for every
-  command type, a Momentary switch where the command has one, values per snapshot, in a file or live on the loaded
-  preset (the pedal's own requests, checked by reading back). A `.hlx` sent to the pedal carries its Command Center.
-  The other units' layouts come from the documentation and are marked as not checked.
-- **Compare two presets** (files, open tabs or a slot's preset) or **two snapshots of one preset**, and **restore** a backed-up preset or a
-  whole-pedal backup, after a list of what it holds.
-- **Backups**: the **Backups** menu of the pedal's preset list has "Back up this setlist..." and "Back up the whole
-  pedal..." (every setlist and all User IRs). Writing to a preset slot ("Save on pedal" included) or replacing or
-  removing an IR backs up what was there first. Of those automatic copies, ToneStrand keeps the newest 10 of each slot
-  or those of the last 30 days (Settings, Pedal); older ones go to the Recycle Bin on Windows and are deleted for good
-  on Android and macOS. Backups you start yourself are never deleted.
-  A backed-up preset is a `.hxpreset` file with a small `X.hxpreset.name` beside it that holds the exact preset name:
-  keep the two together when you copy them.
-- **Updates** (Windows): when a newer version is out, "Update now" downloads and installs it. To stop the check at start,
-  untick "Look for a newer version when ToneStrand starts" in Settings, About ("Check now" is there too).
-- **Preset library** on disk (real folders) with tags and search (names, effects, snapshot names, tags), import of HX Edit backups (`.hxb`) and setlists
-  (`.hls`), conversion between units with a report of what doesn't fit.
-- **IR slots in use**: "Where used..." on the IRs page lists which presets and blocks point at each User IR slot, and can point a moved slot at again (backed up, written and read back).
-- **Mic placement pad** on cabs that model a microphone: drag across for Position and down for Distance, over the cab's photo.
-- **User IRs**: list, upload (any `.wav`, resampled to the pedal's format), download, rename,
-  remove; IRs and NAM captures are told apart.
-- **NAM A2 Lite** (optional community firmware for HX Stomp / XL / HX Effects): the block's
-  knobs and capture picker, and a converter from `.nam` captures to the `.wav` the block loads.
-- **TONE3000 captures** (IRs > TONE3000; sign in with your TONE3000 account): search NAM captures as big picture cards or a list,
-  sort by trending, popular, newest, oldest or most liked, filter by gear, make, tag, creator, verified creators and calibrated, see
-  pictures and details, like captures, and download one to your library on request. Each download keeps its creator, license and
-  TONE3000 page beside it, is checked for the A2 Lite block, and can be checked later for a newer version. Powered by TONE3000
-  ([docs/TONE3000.md](docs/TONE3000.md)).
-- **AI assistant** (optional, off until you switch it on): an AI app such as Claude looks up effects, builds presets and variations
-  of a sound, and edits the open preset, as a draft copy or live on the pedal. It knows your rig (guitars, pickups, tuning) and the
-  unit's limits. Every change is checked as a whole first, asks where it matters (a big level, gain, mix or feedback raise always
-  asks), can be undone, and it never saves to a slot ([docs/ASSISTANT.md](docs/ASSISTANT.md), [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md)).
-- **Ears** (optional, part of the assistant, off until you switch it on): the assistant can record you playing or play a quiet test
-  signal through the pedal, over USB or through a ToneStrand Box (firmware 1.4.0 or newer), and gets loudness, a frequency curve,
-  dynamics, noise and distortion as numbers, never the audio. It is used to level snapshots and presets, compare two takes, check a
-  preset for muddy or harsh sound, and match a tone to a recording. Every recording waits for your click, and a panel shows what is
-  happening. It has been tried on an HX Stomp on Windows, over USB and through a Box ([docs/EARS.md](docs/EARS.md)).
-- **HXtra** (optional community firmware for HX Stomp): its snapshots 4-6 shown read only ([docs/HXTRA.md](docs/HXTRA.md)).
-- Effect photos and descriptions, real-gear names (optional), effect-type icons, DSP estimate
-  per path, a dark or light look (or follow the computer), and a choice of accent colour in Settings.
-- **Problem report** (Activity menu): a folder in Downloads with the log, version, unit and what has been checked on it,
-  and optionally the open preset; nothing is sent anywhere. The first time a unit connects, a notice says what has
-  been tried on it (only the HX Stomp so far).
-- A hidden **self-test** page (Ctrl+Shift+T) that exercises every pedal operation on one slot
-  and one IR slot, with backups and automatic restore.
+## The AI assistant
 
-## Requirements
+![Settings, Assistant: the switch, then each ability the assistant may have, every one with Off, Ask each time or Allowed, and the buttons that add ToneStrand to an AI app](docs/images/assistant-settings.png)
 
-- **HX Edit** is optional. ToneStrand has a built-in effects list (from HX Edit 3.82). If HX Edit is
-  installed and newer, ToneStrand reads effect names, knob names and ranges from its resource files
-  at start-up (`Helix.sym`, `*.models`, `HelixControls.json`, ...) instead. If HX Edit is in an
-  unusual place, set its folder in Settings.
-- A Helix-family pedal on USB, or a paired ToneStrand Box with the pedal plugged into it.
-- To build: Rust (stable). See [docs/BUILDING.md](docs/BUILDING.md).
+Off until you switch it on in **Settings > Assistant**. An AI app such as Claude then looks up effects, builds presets and
+variations, and edits the open preset, as a draft copy or live on the pedal. It knows your rig and the unit's limits.
 
-## Download
+- Each ability beyond reading has its own level: **Off**, **Ask each time** or **Allowed**. New ones start Off.
+- Every change is checked first, can be undone, and asks where it matters (a big level raise always asks).
+- It saves to a slot only if you turned that on, and the slot is backed up first.
 
-Get the latest build (a beta is marked as a pre-release) from the [Releases](https://github.com/radioactivetoy/ToneStrand/releases)
-page. For Windows, in either form:
+### Listening
 
-- **`ToneStrand-Setup-<version>.exe`**: the installer. It installs for your user by default (no
-  administrator rights needed), adds a Start menu entry and an uninstaller. Beside it is
-  `ToneStrand-Setup-<version>.exe.sha256`, its SHA-256 checksum (the app's "Update now" checks it for you).
-- **`ToneStrand-<version>-windows.zip`**: portable. Unzip anywhere and run `tonestrand.exe`.
-- **`ToneStrand-<version>-android-arm64.apk`**: the Android app, a work in progress for arm64 **tablets** (phones are not supported yet: some pages are cut off, and the app says so). The
-  author has tried it on one tablet only; its main use is editing through the ToneStrand Box. It is not on the Play
-  Store: sideload it (allow installing unknown apps for your browser or file manager, then open the file). Google Play
-  Protect may warn because the app comes from outside the Play Store. If you have a debug test build installed,
-  uninstall it first.
-- **`ToneStrand-<version>-linux-x86_64.tar.gz`** and **`tonestrand_<version>_amd64.deb`**: Linux (64-bit, experimental).
-  See [Linux](#linux) below.
+With **Let the assistant listen to my pedal** on, the assistant can measure what the pedal sounds like. It gets **numbers**
+(loudness, peak, a frequency curve), never the audio. Every listening waits for your click. Things you can ask:
 
-HX Edit is not needed (see above). The program isn't
-code-signed, so Windows SmartScreen may warn the first time: choose **More info**, then
-**Run anyway**. Windows, and the Android app on one tablet, are what has been tried. On a Mac you can build from source (CI builds it; nobody has run it). The Linux build is new and has not yet been tried with a pedal.
+- "Level my snapshots so the solo is a little louder." You play the same phrase on each, or allow the quiet test signal.
+- "Check this preset for harshness, noise or clipping." You play a riff and keep quiet for a few seconds.
+- "Make the lead brighter, then tell me what changed." It measures before and after.
+- "Make it sound more like this recording." You pick the file yourself; the assistant never sees which.
 
-## Linux
+It works over USB (on Windows with Line 6's HX Stomp driver) or through a Box (firmware 1.4.0 or newer). Tried on an HX Stomp only.
+Examples, what you do for each, and what always asks: [Listening in docs/ASSISTANT.md](docs/ASSISTANT.md#listening-what-the-assistant-can-do-with-it).
+How it works: [docs/EARS.md](docs/EARS.md) and [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md).
 
-The Linux build is **experimental**: it builds and passes its tests on Linux, but it has not been tried with a pedal yet.
-Please report what happens. It is 64-bit (x86_64) and needs a desktop with X11 or Wayland and OpenGL, and glibc 2.35 or newer
-(Ubuntu 22.04, Debian 12, Fedora 36 or later). It has no other requirements.
+## Your presets are backed up
 
-- **.deb (Debian, Ubuntu, Mint, Pop!_OS):** `sudo apt install ./tonestrand_<version>_amd64.deb`. This installs the program, a menu
-  entry and the udev rule below, so there is nothing more to do. Plug the pedal in (or unplug it and plug it in again) after installing.
-- **Tarball (any distribution):** unpack it, run `./tonestrand`, and install the udev rule once with `sudo ./install-udev.sh`
-  (`sudo ./install-udev.sh remove` takes it out again).
-
-**Why a udev rule?** Linux does not let an ordinary user open a USB device. Without the rule ToneStrand says it "could not open
-the pedal". The rule is one line, and it gives access to whoever is logged in at the computer, for Line 6 devices only
-(vendor id `0e41`):
-
-```
-SUBSYSTEM=="usb", ATTR{idVendor}=="0e41", TAG+="uaccess"
-```
-
-To add it by hand, save that line as `/etc/udev/rules.d/70-tonestrand.rules`, then run
-`sudo udevadm control --reload-rules && sudo udevadm trigger` and replug the pedal.
-
-The rule is **only for the USB cable**. A ToneStrand Box over Wi-Fi (a network connection) needs no rule and no special rights.
-"Update now" in the program works on Windows only. On Linux the program still tells you when a newer version is out, with a button that opens the .deb (or the tarball, if you did not install from the .deb) in your browser; install it yourself.
-
-## Quick start (build from source)
-
-```sh
-cargo run --release
-```
-
-The release binary is `target/release/tonestrand(.exe)`.
+- Every write to a preset slot ("Save on pedal" included), and every IR upload or removal, backs up what was there first, then
+  reads the write back. If no backup can be made, nothing is written.
+- Backups are in `Pedal backups` in your library folder. ToneStrand keeps the newest 10 of each slot, or those of the last 30
+  days (Settings > Pedal). Older ones go to the Recycle Bin on Windows and are deleted for good on Android and macOS.
+  Backups you start yourself (the **Backups** menu) are never deleted.
+- A backed-up preset is a `.hxpreset` file with a small `.name` file beside it holding the exact name: keep the two together.
 
 ## Your settings file
 
-ToneStrand keeps its settings in `%APPDATA%\ToneStrand\settings.json` (on macOS and Linux, in
-the system's config folder). When you pair a ToneStrand Box, the secret **pairing token** the box
-gives this computer is stored in that file as plain text. Anyone who has a copy can control
-that box from the same network, for example to send presets to the pedal.
-
-**Don't share `settings.json`**, in bug reports, screenshots, chat or a public repository.
-"Forget" next to a box under Settings removes its token from this computer only; it does not
-necessarily make the box reject that token. If a copy may have leaked, also reset the box's
-pairings as the box's own documentation describes, then pair again.
+`settings.json` holds the secret pairing token of your ToneStrand Box in plain text. **Don't share it**, in bug reports, screenshots,
+chat or a public repository. Details and what to do if a copy leaked: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#library-backups-and-settings).
 
 ## The ToneStrand Box (wireless)
 
 A small box (a Waveshare ESP32-P4-NANO) that you plug the pedal into by USB. It puts the pedal on your Wi-Fi, so ToneStrand edits it
-with no cable to the computer. Where there is no Wi-Fi, hold BOOT on the box for a few seconds and it makes its own network
-(**direct mode**) that the computer joins instead. For editing, the box only passes the pedal's USB traffic along; it never reads or
-changes your presets. It can also be a Bluetooth MIDI device for setlist apps: that is off until you switch it on (Settings, ToneStrand Boxes; needs Box 1.5.0 or newer).
+with no cable to the computer. It only passes the pedal's USB traffic along; it never reads or changes your presets.
 
-- Firmware, browser flasher (desktop Chrome or Edge), build and setup guides: **[radioactivetoy/tonestrand-box](https://github.com/radioactivetoy/tonestrand-box)**
-  (flash it from https://radioactivetoy.github.io/tonestrand-box/).
-- In the app: pick the box in the **Connect** menu; it is found automatically. The first time, press **Pair** and then press **BOOT** on the box once.
-- It is a fork: it starts from the [Helrig Box](https://github.com/maveric1977/helrig-box) by maveric1977, whose firmware is
-  [ToneRelay](https://github.com/maveric1977/ToneRelay) by Mark Peskett and maveric1977. The box repository says what is theirs and what we changed
-  (`PROVENANCE.md`). ToneStrand also still works with a Helrig Box.
-- A box that appears at a **new address** is not followed by itself once it is paired: the app asks ("Box ... is now at ... Use this address?")
-  before it sends that address the saved pairing token. The box talks plain HTTP, so use it on **trusted networks only** (home, studio).
-  Anywhere else, use the direct connection: the box's own network (hold BOOT for 2 to 4 seconds), address 192.168.4.1.
-- **Known issues:** now and then a new connection to the box fails (trying again usually helps), and after a restart of the box during or right after a connection (a RESET press, a crash, an update) the pedal can stop answering ToneStrand ("did not answer the opening handshake") until the box's power is switched off and on, or the pedal's USB cable is replugged. See [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#known-issues-with-the-box-150).
-- Tested so far on one board with an HX Stomp (Wi-Fi, direct mode and listening). See the box repository's `docs/status.md` for what is and is not verified.
+- **Pair it** once: pick the box in the **Connect** menu, press **Pair**, then press **BOOT** on the box.
+- **Use it only on networks you trust.** It talks plain HTTP. Anywhere else, use direct mode (hold BOOT for a few seconds; the box makes its own network).
+- Firmware, browser flasher, setup and the known issues: **[radioactivetoy/tonestrand-box](https://github.com/radioactivetoy/tonestrand-box)** and [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md#through-a-tonestrand-box).
+- A fork of the [Helrig Box](https://github.com/maveric1977/helrig-box) by maveric1977, whose firmware is [ToneRelay](https://github.com/maveric1977/ToneRelay) by Mark Peskett and maveric1977 (`PROVENANCE.md` in the box repository says what is theirs). ToneStrand also works with a Helrig Box.
 
 ## Documentation
 
+### Guides for players
+
 | File | For |
 |---|---|
+| [docs/FEATURES.md](docs/FEATURES.md) | Everything ToneStrand does, with pictures |
 | [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md) | From download to the first edit: install, connect over USB or a Box, backups, Gig check |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | The messages ToneStrand shows, what they mean and what to do |
+| [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
+| [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
+| [docs/TONE3000.md](docs/TONE3000.md) | The TONE3000 capture browser: sign-in, search, download, what the API gives and what was checked live |
+| [docs/ASSISTANT.md](docs/ASSISTANT.md) | The AI assistant in plain words: switching it on, what it can and cannot do, what always asks, listening to the pedal |
+| [docs/EARS.md](docs/EARS.md) | Listening to the pedal: what is recorded, the measurements, drivers per system, what was tried |
+| [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
+| [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
+
+### For developers and testers
+
+| File | For |
+|---|---|
 | [docs/BUILDING.md](docs/BUILDING.md) | Toolchains, platform requirements, build and test commands |
 | [docs/INSPECTION.md](docs/INSPECTION.md) | Test builds that an assistant can see and click through (never in a release) |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the program is organised: modules, threads, data flow, UI |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | The pedal's USB protocol and the box relay (ToneRelay) |
 | [docs/FILE_FORMATS.md](docs/FILE_FORMATS.md) | Preset documents, `.hlx`, `.hxb`/`.hls`, IR `.wav`, NAM conversion |
-| [docs/COMMAND_CENTER.md](docs/COMMAND_CENTER.md) | Command Center: slots, command types, document layout, live editing |
-| [docs/FOCUS_MODE.md](docs/FOCUS_MODE.md) | Focus mode: what it is, how to use it, where the tones come from, how the pack is made |
-| [docs/TONE3000.md](docs/TONE3000.md) | The TONE3000 capture browser: sign-in, search, download, what the API gives and what was checked live |
-| [docs/ASSISTANT.md](docs/ASSISTANT.md) | The AI assistant in plain words: switching it on, what it can and cannot do, what always asks, listening to the pedal |
 | [docs/LLM_BRIDGE.md](docs/LLM_BRIDGE.md) | The AI assistant (MCP): what it can do, the safety rules, how to connect it |
-| [docs/EARS.md](docs/EARS.md) | Listening to the pedal: what is recorded, the measurements, drivers per system, what was tried |
-| [docs/HXTRA.md](docs/HXTRA.md) | HXtra firmware: how its snapshots 4-6 are stored and what ToneStrand shows |
-| [docs/FOLLOWING.md](docs/FOLLOWING.md) | Which changes made on the pedal show on the screen |
-| [docs/archive/](docs/archive/README.md) | Historical plans, specs and the old 0.2.0 code review (out of date, kept for reference) |
+| [docs/archive/](docs/archive/README.md) | Historical plans and specs (out of date, kept for reference) |
 | [docs/HARDWARE-TEST.md](docs/HARDWARE-TEST.md) | Checklist for testing on a pedal |
-| [docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md) | The December 2026 code review (the old 0.2.0 one is in docs/archive/) |
+| [docs/REVIEW-2026-12.md](docs/REVIEW-2026-12.md) | The December 2026 code review |
 | [docs/ANDROID.md](docs/ANDROID.md) | The Android app: building, what has been tried, releasing |
 | [AGENTS.md](AGENTS.md) | Working rules and checklists for coding agents (Claude, Antigravity, ...) |
 
 ## Status
 
-**Version 1.3.** Built and checked on an HX Stomp; the other units are supported from their documented layouts
-and have not been tried on real hardware, so back up before writing to them.
+**Version 1.4.** Built and checked on an HX Stomp. The other units follow their documented layouts and have not been tried on real
+hardware, so back up before writing to them. Used daily on an HX Stomp over USB and through a ToneStrand Box. The assistant and
+its listening were tried on an HX Stomp on Windows only. Windows, and the Android app on one tablet, are what has been tried; the Linux build is new. What is not yet tried on hardware:
+[AGENTS.md](AGENTS.md#known-gaps-and-unverified-areas).
 
-Used daily on an HX Stomp, over USB and through a ToneStrand Box (live editing, IR upload and
-preset writes have been exercised with the self-test). The AI assistant and its ears were tried on an HX Stomp on Windows only. Things not yet tried on real hardware
-are listed in [AGENTS.md](AGENTS.md#known-gaps-and-unverified-areas).
-
-**Helix LT (a user report, not tried by the author):** a user reported a Helix LT working over USB: connecting, presets,
-paths, swapping effects, switching blocks on and off and editing parameters. The unit menu showed "Helix Floor" for it
-(ToneStrand names the unit from the USB product name); pick Helix LT in the Unit menu.
+A user reported a Helix LT working over USB (connecting, presets, paths, swapping effects, switching blocks, editing parameters;
+not tried by the author). The unit menu showed "Helix Floor" for it: pick Helix LT in the Unit menu.
 
 ## Third-party material and trademarks
 

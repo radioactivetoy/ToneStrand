@@ -1,9 +1,8 @@
 //! TONE3000 (tone3000.com) API client: sign in, search NAM captures, download a model.
 //!
 //! Everything here is plain code with no UI. The network goes through the small [`http::Http`] trait so the tests
-//! use a fake. The shapes of the API's answers were read from the public docs and are NOT yet checked against the
-//! live service (see `docs/TONE3000.md`): every field is optional, so a changed answer shows up as a missing value,
-//! not as a parse failure.
+//! use a fake. The shapes of the API's answers were checked against the live service with a real key on 2026-12-17 (see
+//! `docs/TONE3000.md`); every field is optional, so a changed answer shows up as a missing value, not as a parse failure.
 //!
 //! Rules from the API terms that this module keeps: only the publishable `client_id` is ever used (never the secret
 //! key); a model is downloaded only when the caller asks for it; nothing is cached or prefetched.

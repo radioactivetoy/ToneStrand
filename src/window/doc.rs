@@ -91,6 +91,25 @@ pub(super) struct Doc {
 }
 
 impl Doc {
+    /// A new tab holding `kind`, with no history and nothing selected. The place where a tab's fields are listed: the callers
+    /// say only what differs.
+    pub(super) fn new(title: impl Into<String>, name: impl Into<String>, path: Option<PathBuf>, kind: DocKind, dirty: bool) -> Doc {
+        Doc {
+            id: next_doc_id(),
+            title: title.into(),
+            name: name.into(),
+            path,
+            kind,
+            dirty,
+            selected: None,
+            example: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            last_edit: None,
+            snap: None,
+        }
+    }
+
     /// The preset as it is now, for undo: the copy kept from an earlier frame when it is still exactly the same,
     /// else a fresh one (kept for the next call). Costs a comparison, not a clone, on a frame with no edits.
     pub(super) fn before_edit(&mut self) -> Arc<DocKind> {
@@ -203,20 +222,7 @@ mod tests {
     use super::*;
 
     fn hlx_doc(json: serde_json::Value) -> Doc {
-        Doc {
-            id: 1,
-            title: String::new(),
-            name: String::new(),
-            path: None,
-            kind: DocKind::Hlx { json },
-            dirty: false,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        }
+        Doc { id: 1, ..Doc::new(String::new(), String::new(), None, DocKind::Hlx { json }, false) }
     }
 
     #[test]

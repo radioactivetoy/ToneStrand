@@ -49,6 +49,21 @@ pub mod key {
 /// The tone key after the snapshot section that the offset table's end leaves out when it is present.
 const KEY_AFTER_SNAPSHOTS: i64 = 12;
 
+/// The footswitch LED colours the pedal uses, as (lit, dim) pairs. The `.hlx` has the lit one; the pedal stores the dim one for a
+/// switch that is off. Both directions of the conversion read this one table.
+pub(crate) const LED_PAIRS: [(i64, i64); 10] = [
+    (0xd0af00, 525824),
+    (0xff0003, 786434),
+    (3277055, 196619),
+    (458496, 67840),
+    (13055, 1037),
+    (0xff2d00, 1049600),
+    (8716032, 527360),
+    (65408, 3334),
+    (7077838, 462860),
+    (0xff0028, 720903),
+];
+
 const TABLE_ORDER: [i64; 9] = [0, 1, 3, 4, 2, 5, 6, 7, 10];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

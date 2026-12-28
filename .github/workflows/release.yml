@@ -1,26 +1,35 @@
 name: Release
 
 # Push a tag like v1.0.0 (or v1.0.0-beta.1, published as a pre-release) to build the Windows installer
-# and zip, the Linux tarball and .deb, and publish a GitHub release.
-# "Run workflow" (workflow_dispatch) does the Windows and Linux builds without publishing, to try them out:
-# the files are attached to the run (the Android job needs a tag).
+# and zip, the Linux tarball and .deb and the Android APK, and publish a GitHub release.
+# "Run workflow" (workflow_dispatch) does the Windows and Linux builds and the whole "publish" job up to, but not
+# including, creating the release, to try the workflow out: the files are attached to the run and the log lists what
+# a tag would publish. The Android job needs a tag (its signing secrets are only open to "v*" tags).
+#
+# Why it is split: the build jobs run code from many outside sources (every crate's build script, third-party
+# actions), so they only get a read-only token and hand their files on as run artifacts. Only the last job, "publish",
+# holds a token that can write to the repository. It checks out nothing and runs no project or dependency code: it
+# downloads the artifacts, checks them against the installer's .sha256 and creates the release with the gh CLI.
+# Third-party actions are pinned by commit (the comment is the tag it was taken from; Dependabot keeps both current).
 on:
   push:
     tags: ["v*", "!v*-keycheck"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.97.0
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Version
         shell: bash
@@ -73,37 +82,36 @@ jobs:
             echo "- Windows SmartScreen may warn because the program is not code-signed: choose More info, then Run anyway."
           } >> notes.md
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ToneStrand-${{ env.VERSION }}-windows
-          path: |
-            ToneStrand-${{ env.VERSION }}-windows.zip
-            installer/Output/ToneStrand-Setup-${{ env.VERSION }}.exe
-            installer/Output/ToneStrand-Setup-${{ env.VERSION }}.exe.sha256
-
-      - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      # The files of one platform sit at the top of their artifact; the "publish" job merges the "release-files-*" ones.
+      - name: Collect the release files
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          PRE=""
-          # A version with a dash (1.0.0-beta.1) is published as a pre-release; the final "promote" job makes it the latest release.
-          if [[ "$VERSION" == *-* ]]; then PRE="--prerelease"; fi
-          gh release create "$GITHUB_REF_NAME" --title "ToneStrand $VERSION" --notes-file notes.md $PRE \
-            "ToneStrand-$VERSION-windows.zip" "installer/Output/ToneStrand-Setup-$VERSION.exe" "installer/Output/ToneStrand-Setup-$VERSION.exe.sha256"
+          mkdir out
+          cp "ToneStrand-$VERSION-windows.zip" "installer/Output/ToneStrand-Setup-$VERSION.exe" "installer/Output/ToneStrand-Setup-$VERSION.exe.sha256" out/
 
-  # Linux x86_64 (experimental, see packaging/linux/): a tarball and a .deb, attached to the release the Windows job
-  # created. ubuntu-22.04 so that the program runs on any distribution with glibc 2.35 or newer.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-files-windows
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-notes
+          path: notes.md
+          if-no-files-found: error
+
+  # Linux x86_64 (experimental, see packaging/linux/): a tarball and a .deb. ubuntu-22.04 so that the program runs on
+  # any distribution with glibc 2.35 or newer.
   linux:
-    needs: windows
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.97.0
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Version
         shell: bash
@@ -120,33 +128,27 @@ jobs:
       - name: Pack the tarball and the .deb
         run: packaging/linux/build-linux.sh "$VERSION"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ToneStrand-${{ env.VERSION }}-linux
+          name: release-files-linux
           path: dist/*
+          if-no-files-found: error
 
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber
-
-  # The Android app (android/, see docs/ANDROID.md): a signed arm64 release APK, attached to the release the
-  # Windows job created. The four signing secrets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
-  # ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) live in the "android-signing" Environment, which GitHub only opens to
-  # "v*" tags, so a changed copy of this file on a branch cannot read them. For the same reason the job only runs on
-  # a tag push. Without the secrets the APK is built unsigned and only kept as a run artifact.
+  # The Android app (android/, see docs/ANDROID.md): a signed arm64 release APK. The four signing secrets
+  # (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD) live in the
+  # "android-signing" Environment, which GitHub only opens to "v*" tags, so a changed copy of this file on a branch
+  # cannot read them. For the same reason the job only runs on a tag push. Without the secrets the APK is built
+  # unsigned and only kept as the run artifact "android-unsigned" (the "publish" job takes only a signed one).
   android:
-    needs: windows
     if: startsWith(github.ref, 'refs/tags/v')
     environment: android-signing
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     env:
       NDK_VERSION: 27.2.12479018
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Version
         shell: bash
@@ -158,18 +160,18 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: 1.97.0
           targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: android
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
           # Only platform-tools here; the NDK, platform and build tools come from the next step.
           packages: platform-tools
@@ -177,7 +179,7 @@ jobs:
         run: sdkmanager "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0"
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@34200a0beec884c862797c4cb3a7f0a9a0ce5c28 # v6
         with:
           gradle-version: 8.9
 
@@ -221,49 +223,35 @@ jobs:
         shell: bash
         run: |
           OUT=android/app/app/build/outputs/apk/release
+          mkdir out
           if [ "$SIGNED" = "true" ]; then
             "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$OUT/app-release.apk"
-            cp "$OUT/app-release.apk" "ToneStrand-$VERSION-android-arm64.apk"
-            echo "APK_FILE=ToneStrand-$VERSION-android-arm64.apk" >> "$GITHUB_ENV"
+            cp "$OUT/app-release.apk" "out/ToneStrand-$VERSION-android-arm64.apk"
           else
-            cp "$OUT/app-release-unsigned.apk" "ToneStrand-$VERSION-android-arm64-unsigned.apk"
-            echo "APK_FILE=ToneStrand-$VERSION-android-arm64-unsigned.apk" >> "$GITHUB_ENV"
+            cp "$OUT/app-release-unsigned.apk" "out/ToneStrand-$VERSION-android-arm64-unsigned.apk"
           fi
 
-      - uses: actions/upload-artifact@v7
+      # Only the signed APK goes into an artifact the "publish" job picks up (its name starts with "release-files-").
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ToneStrand-${{ env.VERSION }}-android
-          path: ${{ env.APK_FILE }}
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNED == 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release upload "$GITHUB_REF_NAME" "$APK_FILE" --clobber
-          gh release view "$GITHUB_REF_NAME" --json body -q .body > notes.md
-          {
-            echo
-            echo "### Android (work in progress)"
-            echo "- **$APK_FILE**: arm64 devices only. Sideload it: allow installing unknown apps for your browser or file manager, then open the file; Google Play Protect may warn because the app is not from the Play Store."
-            echo "- Tested by the author on one tablet. The main use is editing presets through the ToneStrand Box, not a Play Store app."
-            echo "- If you installed a debug-signed test build before, uninstall it first: the release is signed with a different key, so Android will not update over it."
-          } >> notes.md
-          gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          name: ${{ env.SIGNED == 'true' && 'release-files-android' || 'android-unsigned' }}
+          path: out/*
+          if-no-files-found: error
 
       - name: Remove the signing key
         if: always()
         shell: bash
         run: rm -f "$RUNNER_TEMP/tonestrand-release.keystore"
 
+  # The only job that can write to the repository. It checks out nothing and runs no project or dependency code.
   # GitHub's repository page and the app's update check (releases/latest) list only the newest full release, so a
-  # pre-release is never seen there. The release goes out as a pre-release while it is being built; this last job makes
-  # it the latest once the Windows files are attached, whether or not the Android app made it (it must not depend on
-  # the Android job, which can fail or be skipped). If no APK is attached, the notes say so.
-  promote:
-    needs: [windows, android, linux]
-    if: ${{ always() && needs.windows.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
+  # pre-release is never seen there. The release is created as a draft, gets all its files, and only then becomes
+  # visible, as the latest release (a pre-release of a later version stays a pre-release, see below). It is made
+  # whether or not the Linux or Android files made it (those jobs can fail); the notes then say so. On a run by hand
+  # (workflow_dispatch) it stops before creating anything and lists what it would have published.
+  publish:
+    needs: [windows, linux, android]
+    if: ${{ always() && needs.windows.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -271,25 +259,86 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Make it the latest release
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Check the files and write the notes
         shell: bash
         run: |
-          # Only the beta series that leads to 1.0.0 (and anything before it) is made the latest release while no
-          # stable one exists. Once 1.0.0 is out, a later pre-release (v1.1.0-beta.1) stays a pre-release, so the
-          # app's update check (releases/latest) never offers it to people on the stable version.
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ "$VERSION" == *-* && "$VERSION" != 1.0.0-* && "$VERSION" != 0.* ]]; then
-            echo "$GITHUB_REF_NAME is a pre-release of a later version: left as a pre-release."
-            exit 0
+          set -euo pipefail
+          shopt -s nullglob
+          cd dist
+          zips=(ToneStrand-*-windows.zip)
+          [ "${#zips[@]}" -eq 1 ] || { echo "Expected exactly one Windows zip, found ${#zips[@]}." >&2; exit 1; }
+          VERSION="${zips[0]#ToneStrand-}"; VERSION="${VERSION%-windows.zip}"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$VERSION" ]]; then
+            echo "The tag $GITHUB_REF_NAME does not match the built version $VERSION" >&2
+            exit 1
           fi
-          if ! gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' | grep -q -- '-android-arm64\.apk$'; then
-            gh release view "$GITHUB_REF_NAME" --json body -q .body > notes.md
-            printf '\nThe Android app was not attached to this release.\n' >> notes.md
-            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          for f in "ToneStrand-Setup-$VERSION.exe" "ToneStrand-Setup-$VERSION.exe.sha256" notes.md; do
+            [ -s "$f" ] || { echo "Missing or empty: $f" >&2; exit 1; }
+          done
+          # The installer must still match the checksum the Windows job computed (the app's "Update now" checks it too).
+          sha256sum -c "ToneStrand-Setup-$VERSION.exe.sha256"
+          mv notes.md "$RUNNER_TEMP/notes.md"
+          NOTES="$RUNNER_TEMP/notes.md"
+          # A version with a dash (1.0.0-beta.1) is a pre-release. Only the beta series that leads to 1.0.0 (and
+          # anything before it) is made the latest release while no stable one exists. Once 1.0.0 is out, a later
+          # pre-release (v1.1.0-beta.1) stays a pre-release, so the app's update check (releases/latest) never offers
+          # it to people on the stable version.
+          STAYS_PRE=false
+          if [[ "$VERSION" == *-* && "$VERSION" != 1.0.0-* && "$VERSION" != 0.* ]]; then STAYS_PRE=true; fi
+          apks=(*-android-arm64.apk)
+          debs=(*.deb)
+          if [ "${#apks[@]}" -gt 0 ]; then
+            {
+              echo
+              echo "### Android (work in progress)"
+              echo "- **${apks[0]}**: arm64 devices only. Sideload it: allow installing unknown apps for your browser or file manager, then open the file; Google Play Protect may warn because the app is not from the Play Store."
+              echo "- Tested by the author on one tablet. The main use is editing presets through the ToneStrand Box, not a Play Store app."
+              echo "- If you installed a debug-signed test build before, uninstall it first: the release is signed with a different key, so Android will not update over it."
+            } >> "$NOTES"
+          elif [ "$STAYS_PRE" = false ]; then
+            printf '\nThe Android app was not attached to this release.\n' >> "$NOTES"
           fi
-          if ! gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' | grep -q -- '\.deb$'; then
-            gh release view "$GITHUB_REF_NAME" --json body -q .body > notes.md
-            printf '\nThe Linux files were not attached to this release.\n' >> notes.md
-            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          if [ "${#debs[@]}" -eq 0 ] && [ "$STAYS_PRE" = false ]; then
+            printf '\nThe Linux files were not attached to this release.\n' >> "$NOTES"
           fi
-          gh release edit "$GITHUB_REF_NAME" --prerelease=false --latest
+          {
+            echo "VERSION=$VERSION"
+            echo "STAYS_PRE=$STAYS_PRE"
+            echo "NOTES=$NOTES"
+          } >> "$GITHUB_ENV"
+          echo "Files to publish:"; ls -l
+
+      - name: Dry run (nothing is published)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        shell: bash
+        run: |
+          echo "Run by hand: no release is created. A tag would publish ToneStrand $VERSION (stays a pre-release: $STAYS_PRE) with:"
+          ls -l dist
+          echo "--- notes ---"
+          cat "$NOTES"
+          echo "--- is there already a release for v$VERSION? ---"
+          gh release view "v$VERSION" --json isDraft,isPrerelease,url || echo "no"
+
+      - name: Publish the release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A draft left behind by an earlier failed run of this job is replaced; a published release is never touched.
+          if gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2>/dev/null | grep -qx true; then
+            gh release delete "$GITHUB_REF_NAME" --yes
+          fi
+          FLAGS=()
+          if [[ "$VERSION" == *-* ]]; then FLAGS+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "ToneStrand $VERSION" --notes-file "$NOTES" "${FLAGS[@]}" dist/*
+          if [ "$STAYS_PRE" = true ]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease
+          else
+            gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
+          fi

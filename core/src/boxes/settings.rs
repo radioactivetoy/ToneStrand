@@ -19,6 +19,9 @@ pub struct Settings {
     pub helix_model: Option<i64>,
     /// Ask before writing to or clearing a slot on the pedal.
     pub confirm_pedal: bool,
+    /// Ask before loading another preset, or writing over the loaded one, while the loaded preset has changes that are not
+    /// saved to its slot (they would be lost).
+    pub confirm_unsaved_switch: bool,
     /// Ask before deleting a preset file from the library.
     pub confirm_delete: bool,
     /// Which old copies made before a write are cleared out: by age (`backup_days`) when true, else all but the
@@ -110,6 +113,7 @@ impl Default for Settings {
             unit: None,
             helix_model: None,
             confirm_pedal: true,
+            confirm_unsaved_switch: true,
             confirm_delete: true,
             backup_by_age: false,
             backup_per_slot: 10,
@@ -281,6 +285,14 @@ mod tests {
         assert_eq!(s.token_for_address("10.0.0.1"), None);
         s.tokens.insert("10.0.0.1".into(), "by address".into());
         assert_eq!(s.token_for_address("10.0.0.1").as_deref(), Some("by address"));
+    }
+
+    #[test]
+    fn asking_before_losing_unsaved_changes_is_on_in_an_old_file_and_can_be_switched_off() {
+        let s: Settings = serde_json::from_str(r#"{"confirm_pedal": false}"#).unwrap();
+        assert!(s.confirm_unsaved_switch);
+        let s: Settings = serde_json::from_str(r#"{"confirm_unsaved_switch": false}"#).unwrap();
+        assert!(!s.confirm_unsaved_switch);
     }
 
     #[test]

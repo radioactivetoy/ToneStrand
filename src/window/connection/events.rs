@@ -140,6 +140,7 @@ impl App {
         // Whatever was waiting for an answer, or built for this pedal, must not outlive the link: it could be
         // accepted after connecting another pedal.
         self.confirm = None;
+        self.unsaved_ask = None;
         self.picker = None;
         self.slot_drop = None;
         self.setlist_asked = None;
@@ -357,8 +358,11 @@ impl App {
                 if let Some(i) = existing {
                     // The pedal keeps its running tempo outside the preset it hands over, so a copy read after our own edit says
                     // the saved tempo. The same preset, still loaded, keeps the tempo the unit reported.
-                    if let (true, Purpose::Edit, DocKind::Device { preset: old, origin: Origin::Live { setlist: osl, index: oi } }) =
-                        (live, purpose, &self.docs[i].kind)
+                    if let (
+                        true,
+                        Purpose::Edit | Purpose::Reread,
+                        DocKind::Device { preset: old, origin: Origin::Live { setlist: osl, index: oi } },
+                    ) = (live, purpose, &self.docs[i].kind)
                     {
                         if (*osl, *oi) == (setlist, index) {
                             if let Some(t) = old.tempo() {
@@ -371,9 +375,13 @@ impl App {
                         self.docs[i].redo.clear();
                     }
                     let keep = self.docs[i].selected.filter(|_| self.docs[i].name == name);
+                    let same = matches!(&self.docs[i].kind, DocKind::Device { origin: Origin::Live { setlist: s, index: x }, .. } if (*s, *x) == (setlist, index));
                     self.docs[i].kind = DocKind::Device { preset, origin };
                     self.docs[i].path = None;
-                    self.docs[i].dirty = false;
+                    // The copy read back after an edit of the same loaded preset (a window edit or the assistant's) is still unsaved
+                    // until it is saved or reloaded; a preset loaded or reloaded by hand, or another one, starts clean.
+                    let keep_mark = live && matches!(purpose, Purpose::Edit | Purpose::Reread) && !asked && same && self.docs[i].dirty;
+                    self.docs[i].dirty = keep_mark;
                     self.docs[i].title = title;
                     self.docs[i].name = name;
                     self.docs[i].selected = keep;
@@ -395,20 +403,7 @@ impl App {
                             self.close_tab(i);
                         }
                     }
-                    self.docs.push(Doc {
-                        id: next_doc_id(),
-                        title,
-                        name,
-                        path: None,
-                        kind: DocKind::Device { preset, origin },
-                        dirty: false,
-                        selected: None,
-                        example: false,
-                        undo: Vec::new(),
-                        redo: Vec::new(),
-                        last_edit: None,
-                        snap: None,
-                    });
+                    self.docs.push(Doc::new(title, name, None, DocKind::Device { preset, origin }, false));
                     // A live tab that comes back (it was closed, or the link was made again) does not pull the
                     // person off a tab with changes they have not saved.
                     let elsewhere = self.docs.get(self.active).is_some_and(|d| !d.is_live() && d.dirty) && self.view == View::Editor;

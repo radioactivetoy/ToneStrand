@@ -109,7 +109,10 @@ struct Diag {
     last_reason: i64,
     last_s_ago: u64,
     internal_min: Option<u64>,
+    /// Older arrivals-plus-departures counter of the pedal on the Box's USB port (every Box with /api/diag).
     appeared: Option<u64>,
+    /// How often the pedal left the Box's USB port since the Box started (Box 1.6.1 and later).
+    gone: Option<u64>,
     /// The last check of the pedal's editing channel: whether it answered, and when (seconds of Box uptime).
     probe: Option<(bool, u64)>,
 }
@@ -128,6 +131,7 @@ fn read_diag(v: &Value) -> Diag {
         last_s_ago: wifi["last_s_ago"].as_u64().unwrap_or(0),
         internal_min: v["memory"]["internal_min"].as_u64().or_else(|| v["heap"]["internal_min"].as_u64()),
         appeared: v["pedal"]["appeared"].as_u64(),
+        gone: v["pedal"]["gone"].as_u64(),
         probe,
     }
 }
@@ -193,14 +197,14 @@ pub fn run(http: &mut dyn BoxHttp, ctx: &Context) -> Report {
     Report { lines, seen: Some(seen) }
 }
 
-const STUCK: &str = "The pedal does not answer ToneStrand. Unplug the pedal's USB cable and plug it back in, or switch the Box off and on.";
+const STUCK: &str = "The pedal does not answer ToneStrand. Unplug the pedal's USB cable, wait 5 seconds, and plug it back in, or switch the Box off and on.";
 
 fn pedal_line(http: &mut dyn BoxHttp, ctx: &Context, relay: &Value, has_audio: bool, diag: Option<&Diag>, lines: &mut Vec<Line>) {
     if relay["pedal"]["present"] != true {
         lines.push(line("Pedal", Level::Bad, "The Box sees no pedal on its USB port. Check the cable between the pedal and the Box."));
         return;
     }
-    let appeared_again = diag.and_then(|d| d.appeared).is_some_and(|n| n > 1);
+    let drops = diag.and_then(cable_drops);
     if ctx.connected_here {
         lines.push(line("Pedal", Level::Good, "Connected and answering right now."));
     } else if relay["client"] == true {
@@ -232,14 +236,31 @@ fn pedal_line(http: &mut dyn BoxHttp, ctx: &Context, relay: &Value, has_audio: b
     } else {
         lines.push(line("Pedal", Level::Unknown, "Attached, but this Box is too old to test it. Connect to the pedal to find out."));
     }
-    if appeared_again {
-        let n = diag.and_then(|d| d.appeared).unwrap_or(0);
+    if let Some((n, exact)) = drops {
+        let times = match (n, exact) {
+            (1, true) => "once".to_owned(),
+            (n, true) => format!("{n} times"),
+            (1, false) => "at least once".to_owned(),
+            (n, false) => format!("at least {n} times"),
+        };
         lines.push(line(
             "Pedal cable",
             Level::Warn,
-            format!("The pedal dropped off the Box's USB port {} times since the Box started. Check the cable and the connectors.", n - 1),
+            format!("The pedal dropped off the Box's USB port {times} since the Box started. Check the cable and the connectors. Ignore this if you unplugged it on purpose."),
         ));
     }
+}
+
+/// How often the pedal left the Box's USB port since the Box started, and whether that number is exact.
+/// A Box with the `gone` counter knows. An older one only has `appeared`, which counts an arrival and a departure each as one (so a drop adds 1 or 2,
+/// and the pedal reported twice at start-up can add 1 without any drop); all that is certain then is a lower bound.
+fn cable_drops(d: &Diag) -> Option<(u64, bool)> {
+    let n = match (d.gone, d.appeared) {
+        (Some(g), _) => (g, true),
+        (None, Some(a)) => (a.saturating_sub(2).div_ceil(2), false),
+        _ => return None,
+    };
+    (n.0 > 0).then_some(n)
 }
 
 fn wifi_line(d: &Diag, relay: &Value, lines: &mut Vec<Line>) {
@@ -398,7 +419,7 @@ mod tests {
             Fake::new(vec![("/api/relay", 200, relay_new()), ("/api/diag", 200, diag_ok()), ("/api/audio/probe", 200, probe(false))]);
         let r = run(&mut h, &ctx(None));
         assert_eq!(find(&r, "Pedal").level, Level::Bad);
-        assert!(find(&r, "Pedal").says.contains("Unplug the pedal's USB cable"));
+        assert!(find(&r, "Pedal").says.contains("wait 5 seconds"));
         assert_eq!(r.verdict(), Level::Bad);
     }
 
@@ -494,14 +515,41 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pedal_dropping_off_the_port_is_reported() {
+    fn cable_line(pedal: Value) -> Option<String> {
         let mut d = diag_ok();
-        d["pedal"]["appeared"] = json!(3);
+        d["pedal"] = pedal;
         let mut h = Fake::new(vec![("/api/relay", 200, relay_new()), ("/api/diag", 200, d), ("/api/audio/probe", 200, probe(true))]);
         let r = run(&mut h, &ctx(None));
-        assert_eq!(find(&r, "Pedal cable").level, Level::Warn);
-        assert!(find(&r, "Pedal cable").says.contains("2 times"));
+        r.lines.iter().find(|l| l.what == "Pedal cable").map(|l| {
+            assert_eq!(l.level, Level::Warn);
+            l.says.clone()
+        })
+    }
+
+    #[test]
+    fn pedal_dropping_off_the_port_is_reported_exactly_with_the_gone_counter() {
+        // appeared would say 3 (one drop = departure + arrival); the exact counters say once, and twice.
+        let once = cable_line(json!({"present": true, "claimed": false, "appeared": 3, "attached": 2, "gone": 1, "usb_drops": 0})).unwrap();
+        assert!(once.contains("USB port once since"), "{once}");
+        assert!(!once.contains("at least"));
+        let twice =
+            cable_line(json!({"present": true, "claimed": false, "appeared": 5, "attached": 3, "gone": 2, "usb_drops": 0})).unwrap();
+        assert!(twice.contains("2 times"), "{twice}");
+        assert!(twice.contains("on purpose"));
+        assert!(cable_line(json!({"present": true, "claimed": false, "appeared": 1, "attached": 1, "gone": 0, "usb_drops": 0})).is_none());
+    }
+
+    #[test]
+    fn older_box_only_gives_a_lower_bound() {
+        // appeared 1: normal. 2: could be the pedal reported twice at start-up, so nothing is said.
+        for a in [1, 2] {
+            assert!(cable_line(json!({"present": true, "appeared": a, "usb_drops": 0})).is_none(), "{a}");
+        }
+        // 3: one drop with a session open (departure + arrival), or an idle drop plus the start-up repeat: at least once.
+        assert!(cable_line(json!({"present": true, "appeared": 3, "usb_drops": 0})).unwrap().contains("at least once"));
+        // 5: two drops with a session (4) + start-up repeat, at least 2 (never 4).
+        assert!(cable_line(json!({"present": true, "appeared": 5, "usb_drops": 0})).unwrap().contains("at least 2 times"));
+        assert!(cable_line(json!({"present": true, "appeared": 7, "usb_drops": 0})).unwrap().contains("at least 3 times"));
     }
 
     // A Box 1.4.0 to 1.4.2: no /api/diag, the numbers are in the audio status, no reset reason and no boot id.

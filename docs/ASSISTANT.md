@@ -13,7 +13,7 @@ slow shimmer reverb"), the AI looks up the effects, builds or edits a preset, an
 2. Choose how it works:
    - **Make drafts** (the default): its changes go to a copy in a new tab. Your own preset and the pedal are not touched.
    - **Edit live**: its changes go to the preset loaded on the pedal (the pedal's edit buffer), so you hear them at once.
-     It still never saves to a slot.
+     It saves to a slot only if you turned on that ability (Settings > Assistant, Off by default).
 3. Connect your AI app: press **Add to Claude Desktop**, **Add to Google Antigravity** or **Add to OpenAI Codex / ChatGPT
    desktop** (each writes one entry into that app's own settings file, only when you click, after copying the old file
    aside), or copy the snippet into any other MCP-capable app. Restart the AI app afterwards.
@@ -22,7 +22,7 @@ slow shimmer reverb"), the AI looks up the effects, builds or edits a preset, an
 Optional, each its own switch (all off by default): **Your rig** (your guitars, pickups, what you play through, so it
 builds for the guitar in your hands), **read my saved presets** (read only, so it can learn from your own sounds),
 **remember my taste** (short notes you can edit), **look for NAM captures on TONE3000** (search only; you download),
-**let the assistant listen to my pedal** (see Ears below).
+**let the assistant listen to my pedal** (see "Listening" below).
 
 ## What it can do
 
@@ -32,6 +32,11 @@ builds for the guitar in your hands), **read my saved presets** (read only, so i
 - Edit the open preset in one step: add, replace, remove or move effects, set knobs, bypass, assign footswitches, rename
   snapshots, change the Input source and noise gate. A change is checked as a whole first; if one part is wrong, nothing
   is applied. Every change can be flipped between before and after, undone, or all undone at once.
+- Put a knob on an expression pedal (`assign_exp`, `unassign_exp`), put a knob or a block's on/off on a MIDI CC
+  (`assign_cc`, `unassign_cc`, `on_off_cc`), and see in `get_loaded_preset` what each expression pedal, footswitch and MIDI CC
+  moves, with its range. Each of these has its own level in Settings > Assistant, starting Off.
+- Rename, copy, move and swap preset slots (`change_slots`, Off by default, always asks with a card that names every slot; each
+  replaced slot is backed up first and the loaded preset is never replaced or emptied).
 - Give knobs different values per snapshot (in drafts) and plan the knob moves that make your snapshots equally loud.
 - Switch the pedal to one of the preset's snapshots, or to another preset, to compare or level them, and go back.
 - With ears on: listen to you playing, or to a test signal through the pedal, and get loudness and a frequency curve as
@@ -69,7 +74,49 @@ settings folder). What the AI reads goes to the company running it: effect names
 them on, your rig, saved-preset names and values, taste notes. It does not get file paths, your TONE3000 sign-in or audio.
 Every call is written to `assistant-log.txt` and shown in Settings > Assistant. If privacy matters, use a local model.
 
-## Ears: listening to the pedal
+## Listening: what the assistant can do with it
+
+The assistant cannot hear. With listening switched on it asks ToneStrand to measure the pedal and gets **numbers**: loudness
+(LUFS), peak, brightness, and a frequency curve in third-octave steps from 100 Hz to 12.5 kHz. It never gets the audio, a file
+name or a folder, and nothing is saved. It uses the numbers to help you decide; the final judgement of how it sounds stays with
+you, and it will ask you.
+
+Switch it on in **Settings > Assistant > Let the assistant listen to my pedal**, with the pedal connected over USB or through a
+ToneStrand Box. **Every listening waits for your click** on a card; nothing is recorded before that, and a panel shows while it
+happens. What you need to set up (drivers, Box firmware) is in the next section.
+
+### Things you can ask
+
+| You want | Type something like | What you do | What you get back |
+|---|---|---|---|
+| **Snapshots equally loud** | "Level my snapshots so the solo is a little louder than the rhythm." | Play the same short phrase on each snapshot when asked (the assistant switches snapshots for you; the first switch asks once). Or let it use the test signal and play nothing. | How far each snapshot is from the others, which level knob to move and by how much. It sets the knob, measures again and repeats until they match, then you hear it. Edits ask first; raising a level past the safe limit always asks. |
+| **The same for a whole setlist** | "Level these presets to my usual volume." | Play the same phrase on each preset it switches to. Save or undo your own unsaved changes first. | The same step for each preset, against the loudness target in your rig notes. Nothing is written to a slot unless you allowed that ability. |
+| **A check-up for harshness, noise and clipping** | "Check this preset for harshness, noise or clipping." | Play a riff for a few seconds, and when asked, keep quiet for a few seconds so it can hear hiss or hum. | Findings in plain words: clipping or little headroom, a muddy, boomy, harsh or fizzy curve, hum or hiss, blocks that are off in every snapshot or do nothing. They are rules of thumb. It changes nothing without asking. |
+| **Before and after a change** | "Make the lead brighter, then tell me what changed." | Play the same material before and after. | Loudness and the curve of both takes, and, with the pedal's multichannel driver or a Box, what the preset did to your own playing (`loudness_vs_dry`), which is the figure to compare. It changes one thing at a time. |
+| **How much the preset squashes or distorts** | "Is this too compressed?" "How noisy is it?" | Play a riff (and pause for the noise figure). | Dynamics (how lively or squashed the playing is, compared with the dry guitar), noise in the pauses (hiss or hum), and how much sound the preset added where the dry guitar had none (distortion). A short riff is not a lab test, and each answer says so. |
+| **Sound like a recording** | "Make it sound more like this recording." | Play through the pedal first, then **pick the audio file yourself** in the window that opens (WAV, FLAC, MP3, OGG or M4A). The assistant never sees which file. | The broad differences between the two curves (the overall level is left out). It suggests EQ, cab or amp changes; you play again and it compares again. |
+| **Measure without playing** | "Check the response of this preset with the test signal." | Allow the test signal (a card; "Allow for 5 minutes" lets it repeat). Turn the pedal's VOLUME knob down first. | The preset's own response: gain per band, the level change and the loudness of what came back. |
+
+### What always asks first
+
+- **Each listening**, whether it records you or plays the test signal.
+- **The test signal**: a quiet sweep (default -34 dBFS, never above -24 dBFS) goes through the pedal; **your guitar is silent
+  while it plays**. On an HX Stomp ToneStrand sets the Input block to USB 5/6 for a few seconds and puts your own source back
+  afterwards (edit buffer only, never saved). Other units get a check and a message telling you what to set by hand. "Allow for
+  5 minutes" on that card lets later test signals go without a click, with a countdown and a "Stop allowing" button.
+- **Switching snapshots or presets** on the pedal (once per session), and any change it makes to a preset.
+- **Picking the recording** for a tone match: you choose the file, and it stays on your computer.
+
+A recording is 2 to 15 seconds (at most 10 through a Box). A run that cannot be trusted (for example a test signal that did
+not come through the preset) gives no figures and says why, instead of a wrong number with a warning.
+
+### What it cannot do
+
+It cannot judge feel, the character of a distortion, how an amp reacts to your picking, reverb tails, or stereo width. Curves are
+relative: use them to compare two takes of the same playing, not as absolute measurements. A full mix as a reference gives only
+a rough hint. A gate or an amp that expects a guitar's level may not respond to the quiet test signal as it would to your playing.
+
+## Ears: what to set up for listening
 
 Needs the pedal connected over USB and **Settings > Assistant > Let the assistant listen**. Windows, macOS and Linux
 differ:
@@ -93,8 +140,5 @@ Tried by the author on **one HX Stomp, on Windows, with Claude Desktop**: buildi
 processed and dry sound over the Line 6 driver, the test signal and the Input switch, snapshot switching, and a
 measure-edit-measure round.
 
-**Not tried yet:** the Input source, snapshot and preset coming back by themselves after a test signal or a comparison, stopping in the middle of a round, variations, the loudness reference, other units (Stomp XL, HX Effects, Helix), macOS and Linux listening, the safety limits on a real
-sound (the 80% / 30% caps are from knob ranges, not measured), the Antigravity and OpenAI buttons, the noise gate
-settings, comparing with MP3 or other non-WAV recordings (only generated WAV files were tried), whether the pedal's volume knob changes the recorded loudness,
-and long sessions through the Box. Use "Make drafts" first, keep your presets backed up, and report what you see with
+**Not tried yet:** the Input source, snapshot and preset coming back by themselves after a test signal or a comparison, stopping in the middle of a round, variations, the loudness reference and the measured loudness limit, other units (Stomp XL, HX Effects, Helix), macOS and Linux listening, the safety limits on a real sound (the 80% / 30% caps are from knob ranges, not measured), the Antigravity and OpenAI buttons, the noise gate settings, comparing with MP3 or other non-WAV recordings (only generated WAV files were tried), the dynamics, noise and distortion figures on real playing (only generated signals), and long sessions through the Box. The pedal's VOLUME knob was tried on one HX Stomp: it does not change what is recorded over USB, so turn it down by hand before a test signal. Listening through a Box (a played riff, the quiet test sweep, a before-and-after comparison) was tried on one Box with an HX Stomp. Use "Make drafts" first, keep your presets backed up, and report what you see with
 Activity > Problem report.

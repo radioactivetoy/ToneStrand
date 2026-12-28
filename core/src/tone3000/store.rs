@@ -19,13 +19,8 @@ pub fn save_to(p: &Path, t: &Tokens) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let s = serde_json::to_string(t).map_err(|e| e.to_string())?;
-    crate::files::write_atomic(p, s.as_bytes()).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    // Private from the moment the file exists (mode 0600 on Unix), not changed afterwards.
+    crate::files::write_atomic_private(p, s.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub fn load() -> Option<Tokens> {

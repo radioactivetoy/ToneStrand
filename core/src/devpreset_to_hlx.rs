@@ -54,19 +54,7 @@ fn text(v: Option<&Value>) -> String {
 
 /// A footswitch LED colour in the `.hlx` numbering (the reverse of `led_colour`).
 fn led_to_hlx(c: i64) -> i64 {
-    const PAIRS: [(i64, i64); 10] = [
-        (0xd0af00, 525824),
-        (0xff0003, 786434),
-        (3277055, 196619),
-        (458496, 67840),
-        (13055, 1037),
-        (0xff2d00, 1049600),
-        (8716032, 527360),
-        (65408, 3334),
-        (7077838, 462860),
-        (0xff0028, 720903),
-    ];
-    PAIRS.iter().find(|(on, off)| c == *on || c == *off).map(|p| p.0).unwrap_or(c)
+    LED_PAIRS.iter().find(|(on, off)| c == *on || c == *off).map(|p| p.0).unwrap_or(c)
 }
 
 /// A block put in the `.hlx`: its slot's wire number, where it is (dsp section and key), its model, and the cab riding

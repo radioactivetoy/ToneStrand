@@ -125,8 +125,12 @@ impl App {
                         }
                         self.settings.save();
                         self.note(LogLevel::Good, "Paired with the box. You can connect now.");
+                        self.pair_note = Some((host, LogLevel::Good, "Paired. You can connect now.".into()));
                     }
-                    Err(e) => self.note(LogLevel::Bad, format!("Pairing failed: {e}")),
+                    Err(e) => {
+                        self.note(LogLevel::Bad, format!("Pairing failed: {e}"));
+                        self.pair_note = Some((host, LogLevel::Bad, format!("Pairing failed: {e}")));
+                    }
                 }
             }
         }

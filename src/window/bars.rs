@@ -72,20 +72,7 @@ impl App {
             }
             title = format!("{name} ({})", crate::units::unit_name(unit));
         }
-        self.docs.push(Doc {
-            id: next_doc_id(),
-            title,
-            name: String::new(),
-            path: None,
-            kind: DocKind::Hlx { json },
-            dirty: true,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        });
+        self.docs.push(Doc::new(title, String::new(), None, DocKind::Hlx { json }, true));
         self.active = self.docs.len() - 1;
         let shown: Vec<String> = lines.into_iter().filter(|l| !l.trim().is_empty()).map(|l| format!("   • {l}")).collect();
         if !shown.is_empty() {
@@ -96,20 +83,7 @@ impl App {
     /// A new, empty preset for the current unit, in a new tab.
     pub(super) fn new_preset(&mut self) {
         let json = hlx::blank_for("New Preset", self.unit);
-        self.docs.push(Doc {
-            id: next_doc_id(),
-            title: "New Preset".into(),
-            name: String::new(),
-            path: None,
-            kind: DocKind::Hlx { json },
-            dirty: true,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        });
+        self.docs.push(Doc::new("New Preset", String::new(), None, DocKind::Hlx { json }, true));
         self.active = self.docs.len() - 1;
     }
 
@@ -226,11 +200,15 @@ impl App {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 4.5, dot);
                     let label = RichText::new(text.clone()).color(if self.connected.is_some() { ink() } else { muted() });
-                    let r = ui.menu_button(label, |ui| {
-                        ui.set_min_width(340.0);
-                        self.devices_card(ui, ctx);
-                    });
-                    r.response.on_hover_text("Connect to the pedal (USB or ToneStrand Box)");
+                    // A click inside does not close it: pairing a box shows its question and its answer in this same window.
+                    // The buttons that leave it (Connect, Disconnect, Gig check...) close it themselves.
+                    let (response, _) = egui::containers::menu::MenuButton::new(label)
+                        .config(egui::containers::menu::MenuConfig::default().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
+                        .ui(ui, |ui| {
+                            ui.set_min_width(340.0);
+                            self.devices_card(ui, ctx);
+                        });
+                    response.on_hover_text("Connect to the pedal (USB or ToneStrand Box)");
                     // The pill only when there is room left for it and the controls on the right.
                     if let (Some((_, idx, name)), true) = (&self.current, ui.available_width() > 620.0) {
                         ui.add_space(8.0);

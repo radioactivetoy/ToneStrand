@@ -10,6 +10,7 @@ use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke, Vec2};
 use crate::catalog::Catalog;
 use crate::devpreset::{DevicePreset, Kind};
 use crate::hlx;
+use crate::tags;
 use crate::theme::{self, *};
 
 #[derive(Clone)]
@@ -105,6 +106,8 @@ pub enum Action {
     Import,
     /// Folders changed on disk: look again.
     Rescan,
+    /// A folder was renamed (names relative to the library): its presets' tags follow.
+    FolderRenamed(String, String),
     /// Give a preset these tags.
     SetTags(PathBuf, Vec<String>),
     /// Open the list of the pedal's slot backups (kept apart from the library's presets).
@@ -210,9 +213,11 @@ fn blocks_of(path: &Path, pedal_file: bool, cat: Option<&Catalog>) -> Scanned {
     }
 }
 
-/// The key a preset's tags are kept under: its file name, so they follow it when it moves to another folder.
-fn tag_key(p: &Path) -> String {
-    p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase()
+/// An id the tests use to read a rectangle back out of the window.
+#[cfg(test)]
+#[allow(deprecated)]
+fn test_id(name: &str) -> egui::Id {
+    egui::Id::new(name)
 }
 
 /// A tag as typed, tidied: no leading `#`, no surrounding spaces, at most 24 characters.
@@ -225,24 +230,20 @@ impl Library {
         Library { root, grid: true, ..Default::default() }
     }
 
-    fn tags_path(&self) -> PathBuf {
-        self.root.join(".tonestrand-tags.json")
-    }
-
-    /// The tags kept in the library folder, by file name. A missing file is no tags; one that can't be read or
+    /// Read one of the tag files in the library folder. A missing file is the empty one; one that can't be read or
     /// understood is moved aside (`.bad`, never overwritten) before anything can write over it, and the
     /// person is told through `notice`. Err when it could not be moved aside: then nothing may be written.
-    fn load_tags(&mut self) -> Result<std::collections::BTreeMap<String, Vec<String>>, String> {
-        let path = self.tags_path();
+    fn load_tag_file<T: serde::de::DeserializeOwned + Default>(&mut self, name: &str) -> Result<T, String> {
+        let path = self.root.join(name);
         let why = match std::fs::read_to_string(&path) {
             Ok(t) => match serde_json::from_str(&t) {
-                Ok(map) => return Ok(map),
+                Ok(v) => return Ok(v),
                 Err(e) => format!("couldn't be understood ({e})"),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
             Err(e) => format!("couldn't be read ({e})"),
         };
-        let kept = crate::files::unique_path(&self.root, ".tonestrand-tags.json.bad");
+        let kept = crate::files::unique_path(&self.root, &format!("{name}.bad"));
         match std::fs::rename(&path, &kept) {
             Ok(()) => {
                 self.notice = Some(format!("The tags file {why}; its tags are not shown. The old file was kept as {}", kept.display()));
@@ -250,6 +251,47 @@ impl Library {
             }
             Err(e) => Err(format!("the tags file {why} and couldn't be moved aside ({e}); the tags were left alone")),
         }
+    }
+
+    /// The tags of this library: by path (`tags.rs`), and the older by-name file until it has been taken over.
+    fn load_tags(&mut self) -> Result<(tags::Store, tags::Map), String> {
+        let store: tags::Store = self.load_tag_file(tags::FILE)?;
+        let legacy = if store.legacy_done { Default::default() } else { self.load_tag_file(tags::LEGACY_FILE)? };
+        Ok((store, legacy))
+    }
+
+    fn save_tags(&self, store: &tags::Store) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(store).map_err(|e| e.to_string())?;
+        crate::files::write_atomic(&self.root.join(tags::FILE), text.as_bytes()).map_err(|e| e.to_string())
+    }
+
+    fn present_keys(&self) -> Vec<String> {
+        self.entries.iter().map(|e| tags::key(&self.root, &e.path)).collect()
+    }
+
+    /// A preset was moved or renamed by the app: its tags go with it. Tags are kept per file, so without this
+    /// they would stay behind under the old place.
+    pub fn tags_moved(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let (store, legacy) = self.load_tags()?;
+        let mut store = tags::settle(&store, &legacy, &self.present_keys());
+        tags::rekey(&mut store, &tags::key(&self.root, from), &tags::key(&self.root, to));
+        self.save_tags(&store)
+    }
+
+    /// A folder of the library was renamed by the app (names relative to the library): what is tagged inside follows.
+    pub fn tags_folder_renamed(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let (store, legacy) = self.load_tags()?;
+        let mut store = tags::settle(&store, &legacy, &self.present_keys());
+        tags::rekey_folder(&mut store, &tags::folder_key(from), &tags::folder_key(to));
+        self.save_tags(&store)
+    }
+
+    /// A preset was deleted by the app: its tags go too (a file that is only missing keeps them).
+    pub fn tags_forget(&mut self, path: &Path) -> Result<(), String> {
+        let (store, legacy) = self.load_tags()?;
+        let mut store = tags::settle(&store, &legacy, &self.present_keys());
+        store.files.remove(&tags::key(&self.root, path));
+        self.save_tags(&store)
     }
 
     /// Every tag in use, sorted.
@@ -268,19 +310,25 @@ impl Library {
                 clean.push(t);
             }
         }
-        let key = tag_key(path);
-        let mut map = self.load_tags()?;
+        let key = tags::key(&self.root, path);
+        let (store, legacy) = self.load_tags()?;
+        let mut store = tags::settle(&store, &legacy, &self.present_keys());
         if clean.is_empty() {
-            map.remove(&key);
+            store.files.remove(&key);
         } else {
-            map.insert(key.clone(), clean.clone());
+            store.files.insert(key, clean);
         }
-        let text = serde_json::to_string_pretty(&map).map_err(|e| e.to_string())?;
-        crate::files::write_atomic(&self.tags_path(), text.as_bytes()).map_err(|e| e.to_string())?;
-        for e in self.entries.iter_mut().filter(|e| tag_key(&e.path) == key) {
-            e.tags = clean.clone();
-        }
+        self.save_tags(&store)?;
+        self.apply_tags(&store);
         Ok(())
+    }
+
+    fn apply_tags(&mut self, store: &tags::Store) {
+        let keys = self.present_keys();
+        let mut shown = tags::resolve(store, &Default::default(), &keys).tags;
+        for (e, k) in self.entries.iter_mut().zip(&keys) {
+            e.tags = shown.remove(k).unwrap_or_default();
+        }
     }
 
     pub fn folder(&self) -> PathBuf {
@@ -315,7 +363,7 @@ impl Library {
 
     fn scan_entries(&mut self, cat: Option<&Catalog>) {
         let mut entries = Vec::new();
-        let tag_map = self.load_tags().unwrap_or_else(|e| {
+        let (tag_store, tag_legacy) = self.load_tags().unwrap_or_else(|e| {
             self.notice = Some(e);
             Default::default()
         });
@@ -343,7 +391,6 @@ impl Library {
                     }
                 };
                 let (name, blocks, snapshots, hxtra) = read;
-                let tags = tag_map.get(&tag_key(&p)).cloned().unwrap_or_default();
                 let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("Preset").to_owned();
                 // A pedal preset has no name inside: the one kept next to it is exact, the file name is not.
                 let name = name.or_else(|| pedal_file.then(|| crate::files::read_name_sidecar(&p)).flatten());
@@ -353,7 +400,7 @@ impl Library {
                     pedal_file,
                     blocks,
                     snapshots,
-                    tags,
+                    tags: Vec::new(),
                     hxtra,
                     modified,
                     path: p,
@@ -366,6 +413,11 @@ impl Library {
         }
         cache.put_all(fresh, &seen);
         entries.sort_by_key(|e| e.name.to_lowercase());
+        let keys: Vec<String> = entries.iter().map(|e| tags::key(&self.root, &e.path)).collect();
+        let mut shown = tags::resolve(&tag_store, &tag_legacy, &keys).tags;
+        for (e, k) in entries.iter_mut().zip(&keys) {
+            e.tags = shown.remove(k).unwrap_or_default();
+        }
         self.entries = entries;
         self.setlists = setlists;
     }
@@ -514,6 +566,7 @@ impl Library {
                                 actions.push(Action::MoveTo(f, to.clone()));
                             }
                         }
+                        crate::folders::FolderEvent::Renamed(from, to) => actions.push(Action::FolderRenamed(from, to)),
                         crate::folders::FolderEvent::Changed => actions.push(Action::Rescan),
                     }
                 }
@@ -588,6 +641,44 @@ impl Library {
         actions
     }
 
+    /// The "Tags" submenu of a preset's menu: tags in use to tick, and a box for a new one.
+    /// A click inside must not close it (the default for a menu is to close on any click, which shut it as soon
+    /// as the box was clicked, so no new tag could be typed); it closes on a click outside, or when a tag is chosen.
+    fn tags_menu(&self, ui: &mut egui::Ui, e: &Entry, actions: &mut Vec<Action>) {
+        let config = egui::containers::menu::MenuConfig::default().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let (button, _) = egui::containers::menu::SubMenuButton::new("Tags").config(config).ui(ui, |ui| {
+            // Tags in use (tick one to give it to this preset or take it away), and a box for a new one.
+            for t in self.all_tags() {
+                let mut on = e.tags.iter().any(|x| x.eq_ignore_ascii_case(&t));
+                if crate::theme::checkbox(ui, &mut on, &t).changed() {
+                    let mut next: Vec<String> = e.tags.iter().filter(|x| !x.eq_ignore_ascii_case(&t)).cloned().collect();
+                    if on {
+                        next.push(t.clone());
+                    }
+                    actions.push(Action::SetTags(e.path.clone(), next));
+                    ui.close();
+                }
+            }
+            let id = ui.scope_id().with(("new-tag", &e.path));
+            let mut text: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
+            let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text("New tag, then Enter").desired_width(150.0));
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(test_id("test-tags-field"), resp.rect));
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !clean_tag(&text).is_empty() {
+                let mut next = e.tags.clone();
+                next.push(text.clone());
+                actions.push(Action::SetTags(e.path.clone(), next));
+                text.clear();
+                ui.close();
+            }
+            ui.data_mut(|d| d.insert_temp(id, text));
+        });
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(test_id("test-tags-button"), button.rect));
+        #[cfg(not(test))]
+        let _ = button;
+    }
+
     fn menu(&self, ui: &mut egui::Ui, e: &Entry, can_send: bool, actions: &mut Vec<Action>) {
         if ui.button("Open in editor").clicked() {
             actions.push(Action::Open(e.path.clone()));
@@ -617,31 +708,7 @@ impl Library {
                 }
             }
         });
-        ui.menu_button("Tags", |ui| {
-            // Tags in use (tick one to give it to this preset or take it away), and a box for a new one.
-            for t in self.all_tags() {
-                let mut on = e.tags.iter().any(|x| x.eq_ignore_ascii_case(&t));
-                if crate::theme::checkbox(ui, &mut on, &t).changed() {
-                    let mut next: Vec<String> = e.tags.iter().filter(|x| !x.eq_ignore_ascii_case(&t)).cloned().collect();
-                    if on {
-                        next.push(t.clone());
-                    }
-                    actions.push(Action::SetTags(e.path.clone(), next));
-                    ui.close();
-                }
-            }
-            let id = ui.scope_id().with(("new-tag", &e.path));
-            let mut text: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
-            let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text("New tag, then Enter").desired_width(150.0));
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !clean_tag(&text).is_empty() {
-                let mut next = e.tags.clone();
-                next.push(text.clone());
-                actions.push(Action::SetTags(e.path.clone(), next));
-                text.clear();
-                ui.close();
-            }
-            ui.data_mut(|d| d.insert_temp(id, text));
-        });
+        self.tags_menu(ui, e, actions);
         ui.separator();
         if ui.button(RichText::new("Delete...").color(bad())).clicked() {
             actions.push(Action::Delete(e.path.clone()));
@@ -809,11 +876,9 @@ mod tests {
         lib.search = "solo".into();
         assert!(!lib.matches(&lib.entries[0]) && lib.matches(&lib.entries[1]));
         // They survive a new scan of the folder, and follow the file when it moves.
-        assert_eq!(lib.load_tags().unwrap().get("blues.hlx").map(Vec::len), Some(2));
-        std::fs::create_dir_all(dir.join("Gigs")).unwrap();
-        assert_eq!(tag_key(&dir.join("Gigs").join("Blues.hlx")), tag_key(&a));
+        assert_eq!(lib.load_tags().unwrap().0.files.get("blues.hlx").map(Vec::len), Some(2));
         lib.set_tags(&a, Vec::new()).unwrap();
-        assert!(lib.load_tags().unwrap().is_empty() && lib.entries[0].tags.is_empty());
+        assert!(!lib.load_tags().unwrap().0.files.contains_key("blues.hlx") && lib.entries[0].tags.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -824,8 +889,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut lib = Library::new(dir.clone());
         // No file at all is just no tags, quietly.
-        assert!(lib.load_tags().unwrap().is_empty() && lib.notice.is_none());
-        std::fs::write(lib.tags_path(), b"{ not json").unwrap();
+        assert!(lib.load_tags().unwrap().1.is_empty() && lib.notice.is_none());
+        std::fs::write(dir.join(tags::LEGACY_FILE), b"{ not json").unwrap();
         let a = dir.join("Blues.hlx");
         lib.entries = vec![entry(&a, "Blues", &[])];
         lib.set_tags(&a, vec!["Gig".into()]).unwrap();
@@ -833,13 +898,178 @@ mod tests {
         let kept = dir.join(".tonestrand-tags.json.bad");
         assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json");
         assert!(lib.notice.take().is_some_and(|n| n.contains(".tonestrand-tags.json.bad")));
-        assert_eq!(lib.load_tags().unwrap().get("blues.hlx").map(Vec::len), Some(1));
-        // A second damaged file does not replace the first one.
-        std::fs::write(lib.tags_path(), b"[1,2").unwrap();
+        assert_eq!(lib.load_tags().unwrap().0.files.get("blues.hlx").map(Vec::len), Some(1));
+        // A damaged file of the new kind is kept aside the same way, and a second one does not replace the first.
+        std::fs::write(dir.join(tags::FILE), b"[1,2").unwrap();
         lib.set_tags(&a, vec!["Gig".into()]).unwrap();
         assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json");
-        assert_eq!(std::fs::read(dir.join(".tonestrand-tags.json (2).bad")).unwrap(), b"[1,2");
+        assert_eq!(std::fs::read(dir.join(".tonestrand-tags-v2.json.bad")).unwrap(), b"[1,2");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A library with `Gig/Lead.hlx` and `Lead.hlx` (two different presets that share a file name), scanned.
+    fn two_leads(tag: &str) -> (PathBuf, Library) {
+        let dir = std::env::temp_dir().join(format!("tonestrand-own-tags-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Gig")).unwrap();
+        let named = |n: &str| format!(r#"{{"version":6,"data":{{"meta":{{"name":"{n}"}},"device":0,"tone":{{}}}}}}"#);
+        std::fs::write(dir.join("Lead.hlx"), named("Top")).unwrap();
+        std::fs::write(dir.join("Gig").join("Lead.hlx"), named("InGig")).unwrap();
+        let mut lib = Library::new(dir.clone());
+        lib.scan(None);
+        (dir, lib)
+    }
+
+    fn tags_of(lib: &Library, name: &str) -> Vec<String> {
+        lib.entries.iter().find(|e| e.name == name).map(|e| e.tags.clone()).unwrap()
+    }
+
+    #[test]
+    fn presets_with_the_same_file_name_have_their_own_tags() {
+        let (dir, mut lib) = two_leads("own");
+        let top = dir.join("Lead.hlx");
+        lib.set_tags(&top, vec!["Clean".into()]).unwrap();
+        lib.scan(None);
+        assert_eq!(tags_of(&lib, "Top"), vec!["Clean"]);
+        assert!(tags_of(&lib, "InGig").is_empty(), "the other Lead.hlx is not tagged");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_older_tags_file_is_taken_over_without_losing_anything_and_left_as_it_was() {
+        let (dir, mut lib) = two_leads("legacy");
+        let old = r#"{"lead.hlx":["Gig"],"away.hlx":["Church"]}"#;
+        std::fs::write(dir.join(tags::LEGACY_FILE), old).unwrap();
+        lib.scan(None);
+        // Both files that shared the name keep what they had.
+        assert_eq!(tags_of(&lib, "Top"), vec!["Gig"]);
+        assert_eq!(tags_of(&lib, "InGig"), vec!["Gig"]);
+        // From the first change on they are separate; a file that is not there now keeps its tags.
+        lib.set_tags(&dir.join("Gig").join("Lead.hlx"), vec!["Solo".into()]).unwrap();
+        lib.scan(None);
+        assert_eq!(tags_of(&lib, "Top"), vec!["Gig"]);
+        assert_eq!(tags_of(&lib, "InGig"), vec!["Solo"]);
+        let (store, _) = lib.load_tags().unwrap();
+        assert_eq!(store.files.get("away.hlx"), Some(&vec!["Church".to_owned()]));
+        // An older ToneStrand finds its file as it was.
+        assert_eq!(std::fs::read_to_string(dir.join(tags::LEGACY_FILE)).unwrap(), old);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tags_follow_a_file_the_app_moves_and_a_folder_it_renames_and_go_when_it_is_deleted() {
+        let (dir, mut lib) = two_leads("moves");
+        let (top, ingig) = (dir.join("Lead.hlx"), dir.join("Gig").join("Lead.hlx"));
+        lib.set_tags(&top, vec!["A".into()]).unwrap();
+        lib.set_tags(&ingig, vec!["B".into()]).unwrap();
+        std::fs::create_dir_all(dir.join("Band")).unwrap();
+        let to = crate::folders::move_into(&top, &dir.join("Band")).unwrap();
+        lib.tags_moved(&top, &to).unwrap();
+        lib.scan(None);
+        assert_eq!(tags_of(&lib, "Top"), vec!["A"]);
+        assert_eq!(tags_of(&lib, "InGig"), vec!["B"]);
+        std::fs::rename(dir.join("Band"), dir.join("Live")).unwrap();
+        lib.tags_folder_renamed("Band", "Live").unwrap();
+        lib.scan(None);
+        assert_eq!(tags_of(&lib, "Top"), vec!["A"]);
+        let (store, _) = lib.load_tags().unwrap();
+        assert!(store.files.contains_key("live/lead.hlx") && !store.files.contains_key("band/lead.hlx"));
+        lib.tags_forget(&dir.join("Live").join("Lead.hlx")).unwrap();
+        assert!(!lib.load_tags().unwrap().0.files.contains_key("live/lead.hlx"));
+        assert!(lib.load_tags().unwrap().0.files.contains_key("gig/lead.hlx"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_moved_by_hand_keeps_its_tags_and_one_that_is_only_missing_keeps_them_too() {
+        let (dir, mut lib) = two_leads("hand");
+        let ingig = dir.join("Gig").join("Lead.hlx");
+        lib.set_tags(&ingig, vec!["B".into()]).unwrap();
+        lib.set_tags(&dir.join("Lead.hlx"), vec!["A".into()]).unwrap();
+        // Moved in the file manager: the new place is not known, but the file name and the gap are clear...
+        std::fs::create_dir_all(dir.join("Other")).unwrap();
+        std::fs::rename(&ingig, dir.join("Other").join("Lead.hlx")).unwrap();
+        lib.scan(None);
+        assert_eq!(tags_of(&lib, "InGig"), vec!["B"]);
+        assert_eq!(tags_of(&lib, "Top"), vec!["A"]);
+        // ... and gone altogether (an unplugged drive): nothing is thrown away.
+        std::fs::remove_file(dir.join("Other").join("Lead.hlx")).unwrap();
+        lib.scan(None);
+        lib.set_tags(&dir.join("Lead.hlx"), vec!["A2".into()]).unwrap();
+        let (store, _) = lib.load_tags().unwrap();
+        assert!(store.files.values().any(|t| t == &vec!["B".to_owned()]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Clicking the box for a new tag must not close the menu it is in (the menu's default closes on any click inside).
+    #[test]
+    fn the_new_tag_box_can_be_clicked_and_typed_in() {
+        use egui::{Event, PointerButton, Pos2, RawInput, Rect};
+        let dir = std::env::temp_dir().join("tonestrand-tags-menu");
+        let lib = Library::new(dir.clone());
+        let e = entry(&dir.join("A.hlx"), "A", &[]);
+        let ctx = egui::Context::default();
+        let mut actions: Vec<Action> = Vec::new();
+        let mut card = Rect::NOTHING;
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>, actions: &mut Vec<Action>, card: &mut Rect| {
+            time += 0.1;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let r = ui.button("card");
+                    *card = r.rect;
+                    r.context_menu(|ui| lib.menu(ui, &e, false, actions));
+                });
+            });
+            out.textures_delta.clear();
+        };
+        let click = |pos: Pos2, button: PointerButton| {
+            let m = egui::Modifiers::NONE;
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton { pos, button, pressed: true, modifiers: m },
+                Event::PointerButton { pos, button, pressed: false, modifiers: m },
+            ]
+        };
+        let rect_of = |name: &str| ctx.data(|d| d.get_temp::<Rect>(test_id(name)));
+        let settle = |frame: &mut dyn FnMut(Vec<Event>)| {
+            for _ in 0..4 {
+                frame(Vec::new());
+            }
+        };
+        frame(Vec::new(), &mut actions, &mut card);
+        let c = card.center();
+        for ev in [click(c, PointerButton::Secondary), vec![], vec![], vec![]] {
+            frame(ev, &mut actions, &mut card);
+        }
+        let button = rect_of("test-tags-button").expect("the menu is open");
+        for ev in [vec![Event::PointerMoved(button.center())], vec![], vec![], vec![]] {
+            frame(ev, &mut actions, &mut card);
+        }
+        let field = rect_of("test-tags-field").expect("the Tags submenu is open");
+        for ev in [click(field.center(), PointerButton::Primary), vec![], vec![]] {
+            frame(ev, &mut actions, &mut card);
+        }
+        ctx.data_mut(|d| d.remove::<Rect>(test_id("test-tags-field")));
+        frame(Vec::new(), &mut actions, &mut card);
+        assert!(rect_of("test-tags-field").is_some(), "the submenu closed when its box was clicked");
+        assert!(ctx.memory(|m| m.focused().is_some()), "the box has the keyboard");
+        let m = egui::Modifiers::NONE;
+        frame(vec![Event::Text("Solo".into())], &mut actions, &mut card);
+        let key = |pressed| Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: m };
+        frame(vec![key(true)], &mut actions, &mut card);
+        frame(vec![key(false)], &mut actions, &mut card);
+        let _ = settle;
+        assert!(
+            actions.iter().any(|a| matches!(a, Action::SetTags(_, t) if t == &vec!["Solo".to_owned()])),
+            "typing a tag and pressing Enter gives the preset that tag"
+        );
     }
 
     #[test]

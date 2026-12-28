@@ -2,11 +2,55 @@
 
 ## Unreleased
 
+- **Internal:** the WebSocket library behind every Box connection (tungstenite) is updated from 0.24 to 0.30. Nothing changes in how a Box is used. Needs a test on a Box before it is merged.
+- **The "new tag" box in a preset's Tags menu can be clicked.** The menu closed on any click inside it, including a click in the box, so a new tag could not be typed (only ticking an existing tag worked). It now closes on a click outside, or when a tag is chosen.
+- **Each preset has its own tags.** Tags used to belong to a file name, so two presets called `Lead.hlx` in different folders shared their tags. They are now kept per file (by its place in the library, in `.tonestrand-tags-v2.json`). Nobody loses tags: the first time, every file that shared a name keeps those tags, and from the first change on they are separate. Tags follow a preset that ToneStrand moves, and a folder it renames; deleting a preset in ToneStrand deletes its tags. A file moved by hand in the file manager keeps its tags when it is clear (one file gone and one new file with that name); otherwise nothing is guessed and nothing is thrown away, so tags of files that are only missing (an unplugged drive) come back with them. The old `.tonestrand-tags.json` is left as it was: an older ToneStrand keeps working with it, but tags changed in the new version do not show there and the other way round.
+
+## 1.4.1 - 2026-12-28
+
+Fixes from a review of the whole app, and a new README and listening guide. Nothing here adds a pedal feature; it makes what is there safer and clearer.
+
+### What you will notice
+
+- **An edit by the assistant on the loaded preset now counts as unsaved**, as an edit in the window does. Switching to another preset or trying a draft on the pedal refuses and tells you, instead of dropping the assistant's edit. Undoing everything the assistant changed, saving, or reloading clears the mark.
+- **ToneStrand asks before it drops unsaved changes on the pedal's loaded preset.** Loading another preset from the list (Load, double-click, the right-click menu), or writing, clearing or moving over the loaded slot, now asks when the preset is marked as changed: save it first (the normal save, with its backup), go on without saving, or cancel. It is a setting, **on by default** (Settings > Ask before: "Loading another preset, or writing over the loaded one, when the loaded preset has unsaved changes"), also for existing settings files. Changes made on the pedal itself are not recognised.
+- **A new preset from the assistant starts without the open preset's Command Center commands.** It used to be a copy of the open preset with its blocks cleared, so it kept that preset's MIDI, preset and snapshot commands and would send them when loaded. They are cleared now, and the assistant's plan says so. Editing a draft that is a copy of a preset, and copying a preset, keep the commands.
+- **"Forget all pairings" asks first.**
+- **The self-test never preselects a slot that holds a preset.** It offers the last empty slot that is not loaded; with no empty slot you must pick one yourself.
+- **A `.hlx` the assistant saves never replaces a file.** The free file name was chosen when the card appeared; a file made while the card was open could be replaced when you clicked. The name is now checked again at the click.
+- **The assistant log says what happened.** A slot write or slot change is logged as "approved" at your click and as written, or "not confirmed", when the pedal's list answers. A card nobody answered in time is logged as such.
+- **Command Center:** the two explaining lines under the page are now a tooltip on the snapshot badge, the marker above each trigger is drawn (it showed as an empty box), the arrow on the assistant's review card no longer shows as an empty box either, and the wait is limited to 0 to 20 everywhere (the pedal holds a larger wait to 20 anyway).
+- **An importing note:** a block's on/off assigned to an expression pedal in a `.hlx` was dropped without a word; the import now says so.
+- **New documentation:** the README is shorter and starts from what you can do, the full feature list and the pictures are in `docs/FEATURES.md`, and `docs/ASSISTANT.md` has a plain-words guide to what the assistant can do with listening, with example requests. The README pictures show the current look.
+
+### Checked on an HX Stomp
+
+Tried on an HX Stomp through a ToneStrand Box: connecting twice in a row, the self-test offering no slot when every slot holds a preset, an assistant write to a slot with its backup and log lines, a card nobody answered, a saved `.hlx` getting a number instead of replacing a file, the unsaved mark after an assistant edit (and the assistant refusing to load another preset until it is saved or undone), the Command Center tiles, tooltip and wait limit, the question before unsaved changes are dropped (Load, double-click and the right-click menu, its three answers, "save it first" with its backup, and the setting switched off), the unsaved mark after a knob, on/off, add, remove, replace and move edit, and a new assistant preset without Command Center commands. "Forget all pairings" was tried in the window without a Box.
+
+### Not confirmed on a pedal
+
+- The idle-connection limit on the assistant's channel, the checks on IR slot numbers, folder names and the Box's recording length, the Box hello limit, and the `.hlx` import note are covered by tests only.
+
+### Fixed (internal)
+
+- The assistant's local channel closes a connection that sends nothing for 60 s (16 idle connections used to keep every real call out until the program was restarted); the assistant's edits and their undo run on a copy that replaces the tab's preset only when all of it applied; undo records and draft entries of closed tabs are dropped (each held two copies of the preset).
+- Reading, renaming and deleting an IR slot refuse a slot number the pedal does not have; renaming a library folder to nothing or dots is refused; a Box recording length far past what was asked is refused; the Box link's hello wait has an overall limit (10 s); the TONE3000 sign-in file is created private (0600 on Unix).
+- The tests no longer append to the real assistant log of whoever runs them, and a made-up preset now runs the `.hlx` round trip in CI.
+
+## 1.4.0 - 2026-12-27
+
+The assistant can do more with controllers and preset slots, the editor and library get small conveniences, the window library moves to a new version, and opening a connection to the Box and writing over a damaged slot are more robust.
+
+### Not confirmed on a pedal
+
+- Writing over a slot that holds a cut-short preset, and the automatic second try when the pedal does not confirm a channel while a connection opens, are tested against a simulated pedal only.
+- The range slider for expression pedals and the closable preset list were not tried on a touch screen.
+
 ### Assistant
 
 - **A delay's or reverb's Trails (and a cab's Mic) are kept when a preset is converted, and the Trails switch works.** The pedal stores these as one value after the knobs HX Edit lists, and only once it has been set. Converting a pedal preset to `.hlx` left them out, converting a `.hlx` to the pedal never set them (Trails came back Off on every delay and reverb), and the live Trails switch changed nothing when the pedal's copy did not have the value yet. All three are fixed; the test that compares real presets through `.hlx` now also checks how many values each block has. A `.hlx` file that ToneStrand made from a pedal preset before this has no Trails or Mic in it and can't get them back; backups and pedal presets are not affected. Found and fixed by Brock Henry in a fork (https://github.com/entropical/ToneStrand), whose change this takes.
 - **The assistant sees what each controller moves.** `get_loaded_preset` (and `read_saved_preset`) now lists the preset's expression pedals, footswitch knobs and MIDI CCs: the source, the effect and knob, and the range they sweep as shown and as stored, instead of only how many assignments are used. After an `assign_exp`, reading the preset back now shows the range the pedal actually holds. Read only. The idea is taken from the same change by Brock Henry in https://github.com/entropical/ToneStrand (commit 4049e2a) that lists controllers in its preset summaries; the code is ours.
-- **The assistant can put a block's on/off on a MIDI CC** (`on_off_cc` in `edit_preset`; give no number to take it off), with its own level in Settings > Assistant, "Switch blocks on and off from MIDI": **Off** until you choose, or Ask each time. On the loaded preset the pedal has no request for this, so ToneStrand changes that one assignment in the pedal's document, writes it to the edit buffer (never to a slot), reads it back, and reports an error if anything else changed. It works in a draft too and is undone like any other change. The hidden Tests page's "live edit" step now also tries it (edit buffer only). The assistant can also put a knob on a MIDI CC with a range, change the number and range of one already on a CC, and take a knob off it (`assign_cc`, `unassign_cc`, same level); a knob on an expression pedal, footswitch or snapshots is refused, never replaced. In the window, Controllers > MIDI CC > "+ Add" now lists "On/off" first for each block, and a block that is on a CC shows its number with a remove button. **Not tried on a pedal yet.** The assignment's record is taken from a change by Brock Henry in https://github.com/entropical/ToneStrand (commit 5b8c11a).
+- **The assistant can use MIDI CCs.** It can put a block's on/off on a CC (`on_off_cc`), and put a knob on a CC with a range, change a CC's number and range, or take a knob off it (`assign_cc`, `unassign_cc`). The setting is Settings > Assistant, "Switch blocks on and off from MIDI": **Off** until you choose, or Ask each time. Changes on the loaded preset go to the pedal's edit buffer, never to a slot, and are read back. In the window, Controllers > MIDI CC > "+ Add" lists "On/off" first for each block, and a block on a CC shows its number with a remove button. Checked on an HX Stomp. The assignment's record is taken from a change by Brock Henry in https://github.com/entropical/ToneStrand (commit 5b8c11a).
 - The assistant can rename, copy, move and swap preset slots (`change_slots`). It has its own switch in Settings > Assistant (Off by default). Every call shows a card naming each slot involved, what it holds now and what it will hold, and waits for your click. Each slot that is replaced or emptied is backed up first, every written slot is read back, and the preset loaded on the pedal is never replaced or emptied.
 
 ### Changed
@@ -15,10 +59,17 @@
 - **Interface library upgrade:** the window library (eframe and egui) moves from 0.31 to 0.38. The look and the behaviour are meant to stay as they are; the file dialog library (`rfd`) moves to 0.18 with it.
 - **Linux: no screen reader link for now.** The Linux build no longer includes the accessibility link to screen readers, because the library behind it (`zbus` 5) has a security notice (RUSTSEC-2026-0724) and no published version of it uses the fixed `zbus` 6.9 or newer. Windows and macOS keep their screen reader support. It is switched back on for Linux when that library uses `zbus` 6.9 or newer (see `Cargo.toml`). This also removes the `zbus` entries from the 1.3.0 known issue below.
 - **Windows (GNU toolchain) builds need no `dlltool` or assembler:** a patched copy of `windows-link` is used there (`vendor/windows-link`); other targets are unchanged.
+- **Expression pedal and MIDI CC ranges have a slider.** In the Controllers panel one slider between the "from" and "to" boxes sets both ends; the boxes stay for exact values. A **Flip** switch keeps a reversed sweep possible (heel above toe). Knobs with whole steps snap to their step; the slider is larger on a touch screen.
+- **Opening a connection to the Box is more robust.** In long tests on a real Box, a connection rarely failed with "lost the box" or a WebSocket framing error, or with "the pedal did not confirm the channel". The Box link no longer uses socket timeouts (a reader thread waits instead), and each opening step waits for the answer on its own channel. If the pedal answers the hello but does not confirm a channel, ToneStrand tries once more on a new link. A run of 100 test rounds on a real Box with both changes was clean; the second try was never needed in it.
+- **A slot holding a cut-short preset can be written over.** A write that broke off half way (for example a dropped connection) could leave a truncated preset in a slot, which then failed every read, including the backup that comes before a write. ToneStrand now keeps those bytes as a `.damaged` file in the backup folder, says there is no ordinary backup, and goes on with the write; if that file cannot be saved, nothing is written. Copy and move may land on such a slot, a swap with one is refused. A silent pedal or bytes that are not a preset still stop the write.
+
 ### Added
 
-- **Test builds an assistant can click through (not in releases):** a build made with `--features inspect` lets a program such as `egui_mcp` read the window and click, type, scroll and drag in it, on this computer's loopback address only. By default it runs without any pedal or Box connection and without saving settings. See [docs/INSPECTION.md](docs/INSPECTION.md).
 - **Suggestions while typing in the Library and IRs searches.** Under the box a short list offers preset, folder, effect, snapshot and tag names (and IR and capture names) that match what is typed; the arrow keys move through it, Enter or Tab picks one, Escape closes it. The list is built when the box is clicked into, so large libraries stay quick.
+
+### For developers
+
+- **Test builds an assistant can click through (not in releases):** a build made with `--features inspect` lets a program such as `egui_mcp` read the window and click, type, scroll and drag in it, on this computer's loopback address only. By default it runs without any pedal or Box connection and without saving settings. See [docs/INSPECTION.md](docs/INSPECTION.md).
 
 ## 1.3.0 - 2026-12-27
 

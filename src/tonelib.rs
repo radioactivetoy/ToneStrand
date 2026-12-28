@@ -324,6 +324,7 @@ impl ToneLib {
                             }
                             rescan = true;
                         }
+                        FolderEvent::Renamed(..) => {}
                         FolderEvent::Changed => rescan = true,
                     }
                 }

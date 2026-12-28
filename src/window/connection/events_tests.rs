@@ -351,7 +351,11 @@ fn a_new_live_copy_replaces_the_live_tab_and_keeps_the_focus() {
 
     send_live(&mut app, "Tone", Purpose::Edit);
     assert_eq!(app.docs.len(), 2);
-    assert_eq!((app.docs[1].id, app.docs[1].dirty, app.docs[1].selected), (id, false, Some(1)));
+    assert_eq!(
+        (app.docs[1].id, app.docs[1].dirty, app.docs[1].selected),
+        (id, true, Some(1)),
+        "the copy is the pedal's, but the edit is still unsaved"
+    );
     assert_eq!(
         preset(&app, 1).tempo(),
         Some(99.0),
@@ -557,4 +561,203 @@ fn a_preset_loaded_by_hand_with_its_table_out_of_order_says_so_once() {
     let before = app.log.len();
     app.on_event(Event::Document { setlist: 0, index: 1, live: true, purpose: Purpose::Follow, blob: Some(bad) });
     assert_eq!(app.log.len(), before);
+}
+
+// ---- asking before the loaded preset's unsaved changes are dropped (`unsaved.rs`) ----
+
+fn live_app_with_edit() -> (App, std::sync::mpsc::Receiver<Cmd>) {
+    let mut app = app();
+    let (link, rx) = Link::for_tests();
+    app.link = Some(link);
+    send_live(&mut app, "Tone", Purpose::Edit);
+    app.docs.iter_mut().for_each(|d| d.dirty = false);
+    rx.try_iter().for_each(drop);
+    (app, rx)
+}
+
+type MakeCmd = fn() -> Cmd;
+
+fn replacing_commands() -> Vec<(&'static str, MakeCmd)> {
+    vec![
+        ("load (list, double-click, menu)", || Cmd::Select(0, 3)),
+        ("write over the loaded slot", || Cmd::WriteSlot {
+            setlist: 0,
+            index: 0,
+            name: "x".into(),
+            doc: Vec::new(),
+            backup: "backups".into(),
+        }),
+        ("clear the loaded slot", || Cmd::Clear { setlist: 0, index: 0, backup: "backups".into() }),
+        ("move onto the loaded slot", || Cmd::SlotOp {
+            setlist: 0,
+            from: 5,
+            to: 0,
+            op: crate::device::SlotOp::Move,
+            backup: "backups".into(),
+        }),
+        ("move away from the loaded slot", || Cmd::SlotOp {
+            setlist: 0,
+            from: 0,
+            to: 5,
+            op: crate::device::SlotOp::Swap,
+            backup: "backups".into(),
+        }),
+    ]
+}
+
+#[test]
+fn every_way_of_replacing_the_loaded_preset_asks_when_it_has_unsaved_changes() {
+    for (what, make) in replacing_commands() {
+        let (mut app, rx) = live_app_with_edit();
+        app.send_replacing(make());
+        assert!(rx.try_recv().is_ok() && app.unsaved_ask.is_none(), "{what}: nothing unsaved goes straight through");
+        app.docs.iter_mut().for_each(|d| d.dirty = true);
+        app.send_replacing(make());
+        assert!(app.unsaved_ask.is_some() && rx.try_recv().is_err(), "{what}: asked, nothing sent");
+    }
+}
+
+#[test]
+fn a_command_that_leaves_the_loaded_preset_alone_never_asks() {
+    let (mut app, rx) = live_app_with_edit();
+    app.docs.iter_mut().for_each(|d| d.dirty = true);
+    let backup = std::path::PathBuf::from("backups");
+    app.send_replacing(Cmd::WriteSlot { setlist: 0, index: 7, name: "x".into(), doc: Vec::new(), backup: backup.clone() });
+    app.send_replacing(Cmd::SlotOp { setlist: 0, from: 5, to: 6, op: crate::device::SlotOp::Copy, backup });
+    app.send_replacing(Cmd::Refresh);
+    assert!(app.unsaved_ask.is_none());
+    assert_eq!(rx.try_iter().count(), 3);
+}
+
+#[test]
+fn the_answer_saves_first_goes_on_or_cancels() {
+    // Save it first: the normal save (with its backup) goes before the load, and nothing is left marked.
+    let (mut app, rx) = live_app_with_edit();
+    app.docs.iter_mut().for_each(|d| d.dirty = true);
+    app.send_replacing(Cmd::Select(0, 3));
+    app.unsaved_decide(Some(true));
+    assert!(matches!(rx.try_recv().unwrap(), Cmd::SaveCurrent { setlist: 0, index: 0, .. }));
+    assert!(matches!(rx.try_recv().unwrap(), Cmd::Select(0, 3)));
+    assert!(app.unsaved_ask.is_none() && !app.docs[0].dirty);
+    // Go on without saving: only the load goes.
+    app.docs.iter_mut().for_each(|d| d.dirty = true);
+    app.send_replacing(Cmd::Select(0, 4));
+    app.unsaved_decide(Some(false));
+    assert!(matches!(rx.try_recv().unwrap(), Cmd::Select(0, 4)));
+    assert!(rx.try_recv().is_err());
+    // Cancel: nothing goes, the changes stay marked.
+    app.docs.iter_mut().for_each(|d| d.dirty = true);
+    app.send_replacing(Cmd::Select(0, 5));
+    app.unsaved_decide(None);
+    assert!(rx.try_recv().is_err() && app.docs[0].dirty && app.unsaved_ask.is_none());
+}
+
+#[test]
+fn no_question_when_the_option_is_off_nothing_is_unsaved_or_no_pedal_is_connected() {
+    let (mut app, rx) = live_app_with_edit();
+    app.docs.iter_mut().for_each(|d| d.dirty = true);
+    app.settings.confirm_unsaved_switch = false;
+    app.send_replacing(Cmd::Select(0, 3));
+    assert!(app.unsaved_ask.is_none() && matches!(rx.try_recv().unwrap(), Cmd::Select(0, 3)));
+    app.settings.confirm_unsaved_switch = true;
+    app.docs.iter_mut().for_each(|d| d.dirty = false);
+    app.send_replacing(Cmd::Select(0, 3));
+    assert!(app.unsaved_ask.is_none() && rx.try_recv().is_ok());
+    // A tab that is not the pedal's loaded preset does not count.
+    app.docs.push(doc("Other", Origin::File));
+    app.docs.last_mut().unwrap().dirty = true;
+    app.send_replacing(Cmd::Select(0, 3));
+    assert!(app.unsaved_ask.is_none() && rx.try_recv().is_ok());
+    // Disconnected: the live tab is an offline copy and the pedal is gone, nothing to ask.
+    app.docs[0].dirty = true;
+    app.on_event(Event::Disconnected("unplugged".into()));
+    app.link = None;
+    app.send_replacing(Cmd::Select(0, 3));
+    assert!(app.unsaved_ask.is_none());
+}
+
+#[test]
+fn a_reload_the_person_already_confirmed_is_not_asked_again_and_the_mark_survives_structural_edits() {
+    let (mut app, rx) = live_app_with_edit();
+    app.docs.iter_mut().for_each(|d| d.dirty = true);
+    app.send_confirmed(Cmd::Select(0, 0));
+    assert!(app.unsaved_ask.is_none() && matches!(rx.try_recv().unwrap(), Cmd::Select(0, 0)));
+    // The copy the pedal sends back after an add, move or replace keeps the mark; a reload by hand clears it.
+    app.show_loaded = None;
+    send_live(&mut app, "Tone", Purpose::Edit);
+    assert!(app.docs[0].dirty);
+    app.show_loaded = Some((0, 0));
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(blob()) });
+    assert!(!app.docs[0].dirty);
+}
+
+/// Whatever editor sends it, an edit of the loaded preset marks the live tab as unsaved (the real pedal never marked a block
+/// added, moved, replaced or removed in the window, because only knob edits set the mark themselves).
+#[test]
+fn every_edit_of_the_loaded_preset_marks_it_unsaved_and_a_snapshot_switch_does_not() {
+    let edits: Vec<(&str, MakeCmd)> = vec![
+        ("add a block", || Cmd::AddBlock { block: 3, body: Value::map(vec![]) }),
+        ("replace a block", || Cmd::ReplaceBlock { block: 3, slot: Value::map(vec![]) }),
+        ("remove a block", || Cmd::ClearBlock { block: 3 }),
+        ("change a block's model", || Cmd::SetModel { block: 3, model: 1, paired: None }),
+        ("move a block", || Cmd::MoveBlock { from: 3, to: 4 }),
+        ("move the split", || Cmd::MoveSplit { block: 3 }),
+        ("move the join", || Cmd::MoveJoin { block: 3 }),
+        ("change a path's route", || Cmd::SetRoute { block: 3, input: true, value: 1 }),
+        ("switch a block on or off", || Cmd::SetEnabled { block: 3, enabled: false }),
+    ];
+    for (what, make) in edits {
+        let (mut app, _rx) = live_app_with_edit();
+        app.send(make());
+        assert!(app.docs[0].dirty, "{what}: marked unsaved");
+        // The pedal's copy of the edited preset comes back: still unsaved.
+        app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(blob()) });
+        assert!(app.docs[0].dirty, "{what}: still unsaved after the read-back");
+        // So loading another preset asks.
+        app.send_replacing(Cmd::Select(0, 3));
+        assert!(app.unsaved_ask.is_some(), "{what}: loading another preset asks");
+    }
+    let (mut app, _rx) = live_app_with_edit();
+    app.send(Cmd::Snapshot(1));
+    assert!(!app.docs[0].dirty, "switching snapshot is not an edit");
+    app.link = None;
+    app.send(Cmd::ClearBlock { block: 3 });
+    assert!(!app.docs[0].dirty, "nothing was sent without a pedal");
+}
+
+/// The real sequence after a block is added, moved, replaced or removed in the window (seen on a pedal): the edit is sent, the
+/// pedal's copy comes back, and a few seconds later the pedal's own "chain changed" message makes the pedal thread read the
+/// loaded preset again, which reaches the window as one more copy. That copy must not clear the unsaved mark (it is the same
+/// preset with the edit still in it); a preset reloaded on the pedal itself (a `Follow` copy) still does.
+#[test]
+fn the_pedals_reread_after_a_structural_edit_keeps_the_unsaved_mark() {
+    let (mut app, _rx) = live_app_with_edit();
+    app.send(Cmd::ClearBlock { block: 3 });
+    assert!(app.docs[0].dirty);
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(blob()) });
+    assert!(app.docs[0].dirty, "after the copy the edit brings back");
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Reread, blob: Some(blob()) });
+    assert!(app.docs[0].dirty, "after the pedal's re-read of the chain");
+    app.send_replacing(Cmd::Select(0, 3));
+    assert!(app.unsaved_ask.is_some(), "so loading another preset asks");
+    // The loaded preset picked again on the pedal drops its edits there: the tab follows, clean.
+    app.unsaved_ask = None;
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Follow, blob: Some(blob()) });
+    assert!(!app.docs[0].dirty);
+    // A re-read when nothing was edited marks nothing.
+    app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Reread, blob: Some(blob()) });
+    assert!(!app.docs[0].dirty);
+}
+
+#[test]
+fn a_pairing_that_runs_out_of_time_says_so_in_the_boxes_own_details() {
+    let mut app = app();
+    let (tx, rx) = channel();
+    app.pairing = Some(Pairing { host: "10.0.0.5".into(), key: "k".into(), rx, started: Instant::now() });
+    tx.send(Err("the button on the box was not pressed in time".to_string())).unwrap();
+    app.poll(&egui::Context::default());
+    assert!(app.pairing.is_none());
+    let (host, level, text) = app.pair_note.clone().expect("the result is kept for the box's details");
+    assert_eq!(host, "10.0.0.5");
+    assert!(level == LogLevel::Bad && text.contains("not pressed in time"), "{text}");
 }

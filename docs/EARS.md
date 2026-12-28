@@ -4,7 +4,7 @@ The assistant cannot hear audio. ToneStrand listens for it and gives it **number
 loudness (LUFS), peak, brightness and a third-octave frequency curve from 100 Hz to 12.5 kHz. Nothing is saved.
 Switched on under Settings > Assistant ("Let the assistant listen to my pedal"); every listening waits for a click.
 
-Tried on one HX Stomp on Windows (December 2026). macOS, Linux and other units are not tried. The automatic tests cover the measuring, with made-up signals.
+Tried on one HX Stomp on Windows (December 2026), and through a ToneStrand Box. macOS, Linux and other units are not tried. The automatic tests cover the measuring, with made-up signals. What you can ask the assistant to do with it, in plain words: [ASSISTANT.md](ASSISTANT.md#listening-what-the-assistant-can-do-with-it).
 
 ## Two ways to measure (tool `listen_to_pedal`)
 
@@ -237,4 +237,4 @@ JSON lines (`{"progress":{...}}`) before its answer; `core/src/ears/progress.rs`
 
 **Tried** (HX Stomp, Windows, ToneStrand Box 1.4.0): a played riff, a quiet test sweep (-40 dBFS) and a before-and-after comparison through the Box, with live fetching; Wi-Fi stayed up. The unit tests use a fake Box that follows the protocol.
 
-**Known issue (Box firmware):** after a Box restart that leaves the pedal powered, the pedal's editing channel can stop answering (ToneStrand: "did not answer the opening handshake"). Switch the Box's power off and on, or replug the pedal's USB cable. Listening itself is not affected.
+**Known issue (Box firmware):** after a Box restart that leaves the pedal powered, the pedal's editing channel can stop answering (ToneStrand: "did not answer the opening handshake"). Switch the Box's power off and on, or unplug the pedal's USB cable, wait at least 5 seconds and plug it back in. Listening itself is not affected.

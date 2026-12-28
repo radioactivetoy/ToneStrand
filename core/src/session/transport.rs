@@ -184,7 +184,7 @@ impl Session {
         hello.flags = FLAG_HANDSHAKE;
         self.write(&hello)?;
         if !self.wait_on_channel(id, HANDSHAKE_WAIT)? {
-            return Err(SessionError::Protocol("the pedal did not answer the opening handshake - try unplugging it for a moment".into()));
+            return Err(SessionError::Protocol("the pedal did not answer the opening handshake. Unplug its USB cable, wait 5 seconds, and plug it back in (a shorter pause does not reset it)".into()));
         }
         if let Some(ch) = self.channels.get_mut(&id.device) {
             ch.reader.take_messages();

@@ -124,20 +124,7 @@ mod tests {
     use super::*;
 
     fn doc() -> Doc {
-        Doc {
-            id: next_doc_id(),
-            title: String::new(),
-            name: String::new(),
-            path: None,
-            kind: DocKind::Hlx { json: crate::hlx::blank_for("x", 0) },
-            dirty: false,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        }
+        Doc::new(String::new(), String::new(), None, DocKind::Hlx { json: crate::hlx::blank_for("x", 0) }, false)
     }
 
     #[test]

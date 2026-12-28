@@ -356,20 +356,7 @@ mod tests {
 
     #[test]
     fn a_tab_is_found_by_its_id_after_others_close() {
-        let doc = || Doc {
-            id: next_doc_id(),
-            title: String::new(),
-            name: String::new(),
-            path: None,
-            kind: DocKind::Hlx { json: crate::hlx::blank_for("x", 0) },
-            dirty: false,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        };
+        let doc = || Doc::new(String::new(), String::new(), None, DocKind::Hlx { json: crate::hlx::blank_for("x", 0) }, false);
         let mut docs = vec![doc(), doc(), doc()];
         let (first, last) = (docs[0].id, docs[2].id);
         assert_ne!(first, last);

@@ -51,6 +51,12 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
   `dlltool` and no `as` on the path: it has the same imported DLLs as the 0.31 build. **When it can go:** when the
   GNU toolchain no longer needs `dlltool` for `raw-dylib`, or on a machine that has MinGW binutils everywhere; remove the
   `windows-link` line under `[patch.crates-io]` and delete the folder. The MSVC toolchain (and the release builds on GitHub) never use it.
+- `.cargo/config.toml` (getrandom): getrandom 0.4 (reached through tungstenite 0.30 and rand 0.10, the Box's WebSocket library) calls
+  `ProcessPrng` with `raw-dylib`, which on the GNU toolchain again needs `dlltool` and `as`. The file selects getrandom's other Windows
+  backend (`RtlGenRandom` from advapi32, a plain import library) for `x86_64-pc-windows-gnu` only; MSVC builds (the GitHub release)
+  keep the default. Checked: without the file the core crate fails with "error calling dlltool", with it the crate compiles. An
+  environment `RUSTFLAGS` replaces the file's flags, so add `--cfg getrandom_backend="windows_legacy"` to it on a GNU PC that sets one.
+  **When it can go:** with the `windows-link` entry above, when the GNU toolchain no longer needs `dlltool` for `raw-dylib`.
 - `vendor/accesskit_unix`: an empty stand-in for the Linux screen reader link (accesskit_unix 0.24.2). `accesskit` is off for Linux in
   `Cargo.toml` because the real crate needs zbus 5 (RUSTSEC-2026-0724, fixed from zbus 6.9); `accesskit_winit` still lists it as
   an optional Linux dependency, which would keep zbus in `Cargo.lock`, so this empty crate takes its place. **When it can go:**
@@ -80,7 +86,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check   # run `cargo fmt` to fix
 ```
 
-Over 600 tests (two crates, `cargo test --workspace`): the session against a fake pedal (`fakepedal.rs`: handshake order, refusals,
+The tests (two crates, `cargo test --workspace`): the session against a fake pedal (`fakepedal.rs`: handshake order, refusals,
 timeouts, chunked writes, half-finished transfers, pings), the MessagePack codec, the pedal document round trip, `.hlx` editing,
 snapshots and controllers, unit conversion, IR/NAM conversion, icons, catalog value formatting.
 Some tests read HX Edit's files when present and skip themselves otherwise; the built-in effects list tests always run.
@@ -163,19 +169,30 @@ the terminal the tool was started from.
 
 ## Releases
 
-`.github/workflows/release.yml` runs on a `v*` tag (or by hand, which builds the Windows files without publishing). The `windows` job
-builds the zip and the installer and creates the release as a pre-release (a version with a dash) with these assets:
+`.github/workflows/release.yml` runs on a `v*` tag, or by hand ("Run workflow"). The build jobs (`windows`, `linux`, `android`) only
+have a read-only token, because they run code from outside sources (every crate's build script, third-party actions). They hand
+their files on as run artifacts (`release-files-windows`, `release-files-linux`, `release-files-android`, `release-notes`).
+The last job, `publish`, is the only one that can write to the repository; it checks out nothing and runs none of the
+project's or its dependencies' code. It downloads the artifacts, checks the installer against its `.sha256`, creates the
+release as a draft with all the files, and then makes it visible: as the latest release (which is what the update check
+reads), or as a pre-release when the version has a dash and is later than 1.0.0 (v1.1.0-beta.1). If the Linux or Android
+files are missing, the release is still made and the notes say so. Third-party actions are pinned by commit in this file
+(the comment says which tag); Dependabot updates both.
+
+A run by hand builds the Windows and Linux files, and `publish` goes through everything except creating the release: it
+lists the files and the notes a tag would publish and whether that release already exists. Use it to try a change to
+the workflow (`gh workflow run release.yml --ref <branch>`). The `android` job needs a tag.
+
+The release has these assets:
 
 - `ToneStrand-<version>-windows.zip` and `ToneStrand-Setup-<version>.exe`;
 - `ToneStrand-Setup-<version>.exe.sha256`: the installer's SHA-256 as `<64 hex digits>  <file name>` (the `sha256sum`
   format; check it with `sha256sum -c` or `Get-FileHash`). "Update now" in the app downloads this file, compares it with
-  the installer it downloaded and refuses to run the installer on a mismatch, or when a release has no such file.
+  the installer it downloaded and refuses to run the installer on a mismatch, or when a release has no such file;
+- the Linux tarball and `.deb`, and the signed Android APK.
 
-The `android` job attaches the signed APK on a tag push, and the last job, `promote`, makes the release the latest one
-(which is what the update check reads) once the Windows files are there, noting in the release text if the Android app
-was not attached. The Android job uses the `android-signing`
-Environment (`v*` tags only); until the signing secrets are moved there, the repository secrets sign (see
-`docs/ANDROID.md`).
+The `android` job uses the `android-signing` Environment (`v*` tags only), so a changed copy of the workflow on a branch cannot
+read the signing secrets (see `docs/ANDROID.md`).
 
 ## Where things are stored
 
