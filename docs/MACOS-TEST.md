@@ -1,6 +1,6 @@
 # Mac test list
 
-For someone with a Mac who tries the macOS download. Say which macOS version and which Mac (Apple silicon or Intel) you used.
+For someone with a Mac who tries the macOS download. Say which macOS version and which Mac (the chip: M1, M2, ...) you used. The app runs on Apple silicon only; on an Intel Mac it will not start.
 
 1. **Open it.** Unzip, drag `ToneStrand.app` to Applications, open it and follow [MACOS.md](MACOS.md) ("Open Anyway"). Did the steps work as written?
 2. **Window.** Does it open and look right (text, icons, dark and light)? Does Settings > About show the right version?

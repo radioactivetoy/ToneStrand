@@ -1,9 +1,11 @@
 # ToneStrand on a Mac
 
-Releases carry `ToneStrand-<version>-macos.zip`: one `ToneStrand.app` that runs on Apple silicon and Intel Macs (macOS 11 or
-newer). It is built by the `macos` job of `.github/workflows/release.yml` with `packaging/macos/build-macos.sh`. The Mac file
-is added to the release after the other files (job `publish-mac`), so a busy Mac build machine never delays a release; if the
-build fails, that release simply has no Mac file.
+Releases carry `ToneStrand-<version>-macos-arm64.zip`: a `ToneStrand.app` for **Apple silicon Macs** (M1 or newer, macOS 11 or
+newer). There is no Intel Mac version. It is built by the `macos` jobs of `.github/workflows/release.yml` with
+`packaging/macos/build-macos.sh`. GitHub's Apple-silicon runners are often short, so the same app is also built on an Intel
+runner (`macos-cross`, a cross-compile that cannot start it) and the first build that succeeds is used. The Mac file is added to
+the release after the other files (job `publish-mac`), so a missing Mac machine never delays a release; if the build fails,
+re-run the failed jobs of the run later.
 
 ## Opening it the first time
 
