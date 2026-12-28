@@ -449,13 +449,7 @@ fn command_center_ui(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: &mu
                 };
                 p.rect_stroke(rect, egui::CornerRadius::same(8), stroke, egui::StrokeKind::Inside);
                 let tri_col = if active_cmd.is_some() { good() } else { muted().linear_multiply(0.5) };
-                p.text(
-                    rect.center_top() + Vec2::new(0.0, 12.0),
-                    egui::Align2::CENTER_CENTER,
-                    "▲",
-                    egui::FontId::proportional(10.0),
-                    tri_col,
-                );
+                trigger_marker(p, rect.center_top() + Vec2::new(0.0, 12.0), tri_col);
                 p.text(
                     rect.center_bottom() + Vec2::new(0.0, -14.0),
                     egui::Align2::CENTER_CENTER,
@@ -698,13 +692,7 @@ pub fn device_command_center(
                         egui::Stroke::new(1.0_f32, line())
                     };
                     p.rect_stroke(rect, egui::CornerRadius::same(8), stroke, egui::StrokeKind::Inside);
-                    p.text(
-                        rect.center_top() + Vec2::new(0.0, 12.0),
-                        egui::Align2::CENTER_CENTER,
-                        "▲",
-                        egui::FontId::proportional(10.0),
-                        if in_use { good() } else { muted().linear_multiply(0.5) },
-                    );
+                    trigger_marker(p, rect.center_top() + Vec2::new(0.0, 12.0), if in_use { good() } else { muted().linear_multiply(0.5) });
                     p.text(
                         rect.center_bottom() + Vec2::new(0.0, -14.0),
                         egui::Align2::CENTER_CENTER,
@@ -846,6 +834,12 @@ pub fn device_command_center(
                 }
             });
     }
+}
+
+/// The small triangle above a trigger's name, drawn: the bundled proportional font has no "▲" (it showed as an empty box).
+fn trigger_marker(p: &egui::Painter, c: egui::Pos2, col: egui::Color32) {
+    let pts = vec![c + Vec2::new(0.0, -3.5), c + Vec2::new(4.0, 3.0), c + Vec2::new(-4.0, 3.0)];
+    p.add(egui::Shape::convex_polygon(pts, col, egui::Stroke::NONE));
 }
 
 #[cfg(test)]

@@ -718,7 +718,7 @@ impl Builder<'_, '_> {
             if old != Some(to) {
                 self.push(
                     Change::InputSource { path: s.path, position: s.position, to },
-                    format!("Input (path {}): source {was} → {name}", e.path),
+                    format!("Input (path {}): source {was} -> {name}", e.path),
                 )?;
             }
             if !crate::routes::carries_guitar(fam, name) {
@@ -781,7 +781,7 @@ impl Builder<'_, '_> {
             self.plan.approvals.push(format!("{}: {why}", self.label(model)));
         }
         let line = format!(
-            "{}{}: {} {} → {}",
+            "{}{}: {} {} -> {}",
             self.label(model),
             snapshot.map(|n| format!(" (snapshot {})", n + 1)).unwrap_or_default(),
             meta.name,
@@ -2125,7 +2125,7 @@ mod tests {
             Op::Input(InputEdit { path: 1, source: source.map(str::to_owned), noise_gate: gate, threshold_db: t, decay_ms: None })
         };
         let pl = plan("", &[edit(Some("usb 5/6"), Some(true), Some(-60.0))], &[], &p, &ctx_live).unwrap();
-        assert!(pl.lines.iter().any(|l| l.contains("Main L/R → USB 5/6")), "{:?}", pl.lines);
+        assert!(pl.lines.iter().any(|l| l.contains("Main L/R -> USB 5/6")), "{:?}", pl.lines);
         assert!(pl.notes.iter().any(|n| n.contains("silent")), "{:?}", pl.notes);
         assert_eq!(pl.changes.len(), 3, "source, gate on, threshold");
         let mut q = p.clone();
