@@ -15,7 +15,7 @@ ToneStrand 1.4.0 and the ToneStrand Box 1.5.0.
 Download from the [Releases](https://github.com/radioactivetoy/ToneStrand/releases) page.
 
 - **Windows:** `ToneStrand-Setup-<version>.exe` (installs for your user, no administrator rights) or the portable `.zip`. The program is not code-signed, so SmartScreen may warn the first time: choose **More info**, then **Run anyway**.
-- **Linux (experimental):** the `.deb` or the tarball. Over the USB cable Linux needs a one-line udev rule; the `.deb` installs it, the tarball has `install-udev.sh`. See [Linux in the README](../README.md#linux).
+- **Linux (experimental):** the `.deb` or the tarball. Over the USB cable Linux needs a one-line udev rule; the `.deb` installs it, the tarball has `install-udev.sh`. See [Linux](#linux-experimental) below.
 - **Android:** the `.apk` (sideload; tried on one tablet, mainly for editing through a Box).
 - **macOS:** build from source ([BUILDING.md](BUILDING.md)); nobody has run it yet.
 
@@ -41,6 +41,8 @@ The Box is set up once, then it just shows up in the menu. The steps for the Box
 2. In ToneStrand, pick the Box in the connection menu. It is found by itself, which can take a few seconds.
 3. The first time it says **Needs pairing**. Press **Pair**, then within 30 seconds press the **BOOT** button on the board once (a short press, don't hold it). You pair each computer or tablet once.
 4. With no Wi-Fi (a stage, a rehearsal room), hold BOOT for 2 to 4 seconds: the Box makes its own network, `ToneStrand Box` plus six characters. Join it from the computer; the Box is at `192.168.4.1`. The connection menu says "Direct: the box's own network, no router".
+
+A box that appears at a **new address** is not followed by itself once it is paired: the app asks ("Box ... is now at ... Use this address?") before it sends that address the saved pairing token. Anywhere you do not trust the network, use direct mode (hold BOOT for 2 to 4 seconds, address 192.168.4.1).
 
 Use the Box on a network you trust: it talks plain HTTP, and pairing proves who may connect but does not encrypt. Don't share your `settings.json` (it holds the pairing token; see [Your settings file](../README.md#your-settings-file)).
 
@@ -72,6 +74,31 @@ Beside it are **Level meter**, live bars for the pedal's output and your guitar 
 Bluetooth MIDI on the Box is **off by default** (since Box 1.5.0, also on a Box updated from an older release). To use a setlist app, switch it on in Settings > Pedal, ToneStrand Boxes, in the line for your Box (the Box restarts). While it is on, anyone within Bluetooth range can pair with it.
 
 Then check the basics: a backup of the whole pedal (**Backups** > Back up the whole pedal), the Box's power, and which connection you will use (Wi-Fi at the venue, or direct mode).
+
+## Linux (experimental)
+
+The Linux build is **experimental**: it builds and passes its tests on Linux, but it has not been tried with a pedal yet.
+Please report what happens. It is 64-bit (x86_64) and needs a desktop with X11 or Wayland and OpenGL, and glibc 2.35 or newer
+(Ubuntu 22.04, Debian 12, Fedora 36 or later). It has no other requirements.
+
+- **.deb (Debian, Ubuntu, Mint, Pop!_OS):** `sudo apt install ./tonestrand_<version>_amd64.deb`. This installs the program, a menu
+  entry and the udev rule below, so there is nothing more to do. Plug the pedal in (or unplug it and plug it in again) after installing.
+- **Tarball (any distribution):** unpack it, run `./tonestrand`, and install the udev rule once with `sudo ./install-udev.sh`
+  (`sudo ./install-udev.sh remove` takes it out again).
+
+**Why a udev rule?** Linux does not let an ordinary user open a USB device. Without the rule ToneStrand says it "could not open
+the pedal". The rule is one line, and it gives access to whoever is logged in at the computer, for Line 6 devices only
+(vendor id `0e41`):
+
+```
+SUBSYSTEM=="usb", ATTR{idVendor}=="0e41", TAG+="uaccess"
+```
+
+To add it by hand, save that line as `/etc/udev/rules.d/70-tonestrand.rules`, then run
+`sudo udevadm control --reload-rules && sudo udevadm trigger` and replug the pedal.
+
+The rule is **only for the USB cable**. A ToneStrand Box over Wi-Fi (a network connection) needs no rule and no special rights.
+"Update now" in the program works on Windows only. On Linux the program still tells you when a newer version is out, with a button that opens the .deb (or the tarball, if you did not install from the .deb) in your browser; install it yourself.
 
 ## When something is wrong
 

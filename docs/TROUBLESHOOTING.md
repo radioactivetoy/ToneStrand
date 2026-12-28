@@ -20,7 +20,7 @@ version, the unit and what has been checked on it. Nothing is sent anywhere; att
 | The menu names the wrong unit (Helix LT shown as "Helix Floor") | ToneStrand names the unit from the USB product name. Pick the right one in the Unit menu. |
 
 **Linux:** without the udev rule ToneStrand cannot open the pedal. The `.deb` installs it (unplug and replug the pedal after
-installing); with the tarball run `sudo ./install-udev.sh`. By hand: [Linux in the README](../README.md#linux). Linux has not been
+installing); with the tarball run `sudo ./install-udev.sh`. By hand: [Linux in the getting-started guide](GETTING-STARTED.md#linux-experimental). Linux has not been
 tried with a pedal yet; please report what happens.
 
 **Windows SmartScreen** warns about the first start because the program is not code-signed: **More info**, then **Run anyway**.
