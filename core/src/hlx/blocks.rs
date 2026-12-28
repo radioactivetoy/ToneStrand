@@ -137,6 +137,20 @@ fn drop_block_settings(doc: &mut Value, dsp: &str, key: &str) {
     }
 }
 
+/// Close the gaps in a split's lower lane: its blocks follow one another from the split's position, and the lane's length is
+/// the number of blocks (at least one).
+fn repack_lower_lane(doc: &mut Value, dsp: &str) {
+    let Some((_, sp, _)) = split_of(doc, dsp) else { return };
+    let mut lane_b: Vec<HlxBlock> = blocks(doc).into_iter().filter(|x| x.dsp == dsp && x.path == 1 && x.key.starts_with("block")).collect();
+    lane_b.sort_by_key(|x| x.position);
+    for (i, lb) in lane_b.iter().enumerate() {
+        if let Some(obj) = block_mut(doc, lb) {
+            obj.insert("@position".into(), json!(sp + i as i64));
+        }
+    }
+    set_lower_slots(doc, dsp, (lane_b.len() as i64).max(1));
+}
+
 /// Take a block (and the cab riding with it) out of the preset, with its controllers, footswitch and snapshot entries.
 pub fn remove_block(doc: &mut Value, b: &HlxBlock) {
     let cab =
@@ -152,17 +166,7 @@ pub fn remove_block(doc: &mut Value, b: &HlxBlock) {
     }
     drop_block_settings(doc, &b.dsp, &b.key);
     if b.path == 1 {
-        if let Some((_, sp, _)) = split_of(doc, &b.dsp) {
-            let mut lane_b: Vec<HlxBlock> =
-                blocks(doc).into_iter().filter(|x| x.dsp == b.dsp && x.path == 1 && x.key.starts_with("block")).collect();
-            lane_b.sort_by_key(|x| x.position);
-            for (i, lb) in lane_b.iter().enumerate() {
-                if let Some(obj) = block_mut(doc, lb) {
-                    obj.insert("@position".into(), json!(sp + i as i64));
-                }
-            }
-            set_lower_slots(doc, &b.dsp, (lane_b.len() as i64).max(1));
-        }
+        repack_lower_lane(doc, &b.dsp);
     }
 }
 
@@ -185,17 +189,7 @@ pub fn move_to(doc: &mut Value, b: &HlxBlock, path: i64, to: i64) {
         obj.insert("@path".into(), json!(path));
     }
     if moved_from_lower_to_empty_main {
-        if let Some((_, sp, _)) = split_of(doc, &b.dsp) {
-            let mut lane_b: Vec<HlxBlock> =
-                blocks(doc).into_iter().filter(|x| x.dsp == b.dsp && x.path == 1 && x.key.starts_with("block")).collect();
-            lane_b.sort_by_key(|x| x.position);
-            for (i, lb) in lane_b.iter().enumerate() {
-                if let Some(obj) = block_mut(doc, lb) {
-                    obj.insert("@position".into(), json!(sp + i as i64));
-                }
-            }
-            set_lower_slots(doc, &b.dsp, (lane_b.len() as i64).max(1));
-        }
+        repack_lower_lane(doc, &b.dsp);
     }
 }
 
