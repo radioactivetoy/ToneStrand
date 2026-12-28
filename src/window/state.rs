@@ -287,6 +287,13 @@ impl App {
         {
             self.long_op = true;
         }
+        // Every edit of the loaded preset leaves it unsaved on the pedal (its edit buffer differs from its slot), whichever
+        // editor made it: the mark is set here so that none can forget it. Switching snapshot only moves the pedal.
+        if self.link.is_some() && cmd.is_live_edit() && !matches!(cmd, Cmd::Snapshot(_) | Cmd::Audition { .. }) {
+            if let Some(d) = self.docs.iter_mut().find(|d| d.is_live()) {
+                d.dirty = true;
+            }
+        }
         if let Some(l) = &self.link {
             if matches!(
                 cmd,

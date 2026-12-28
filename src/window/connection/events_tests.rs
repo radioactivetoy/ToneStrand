@@ -690,3 +690,37 @@ fn a_reload_the_person_already_confirmed_is_not_asked_again_and_the_mark_survive
     app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(blob()) });
     assert!(!app.docs[0].dirty);
 }
+
+/// Whatever editor sends it, an edit of the loaded preset marks the live tab as unsaved (the real pedal never marked a block
+/// added, moved, replaced or removed in the window, because only knob edits set the mark themselves).
+#[test]
+fn every_edit_of_the_loaded_preset_marks_it_unsaved_and_a_snapshot_switch_does_not() {
+    let edits: Vec<(&str, MakeCmd)> = vec![
+        ("add a block", || Cmd::AddBlock { block: 3, body: Value::map(vec![]) }),
+        ("replace a block", || Cmd::ReplaceBlock { block: 3, slot: Value::map(vec![]) }),
+        ("remove a block", || Cmd::ClearBlock { block: 3 }),
+        ("change a block's model", || Cmd::SetModel { block: 3, model: 1, paired: None }),
+        ("move a block", || Cmd::MoveBlock { from: 3, to: 4 }),
+        ("move the split", || Cmd::MoveSplit { block: 3 }),
+        ("move the join", || Cmd::MoveJoin { block: 3 }),
+        ("change a path's route", || Cmd::SetRoute { block: 3, input: true, value: 1 }),
+        ("switch a block on or off", || Cmd::SetEnabled { block: 3, enabled: false }),
+    ];
+    for (what, make) in edits {
+        let (mut app, _rx) = live_app_with_edit();
+        app.send(make());
+        assert!(app.docs[0].dirty, "{what}: marked unsaved");
+        // The pedal's copy of the edited preset comes back: still unsaved.
+        app.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(blob()) });
+        assert!(app.docs[0].dirty, "{what}: still unsaved after the read-back");
+        // So loading another preset asks.
+        app.send_replacing(Cmd::Select(0, 3));
+        assert!(app.unsaved_ask.is_some(), "{what}: loading another preset asks");
+    }
+    let (mut app, _rx) = live_app_with_edit();
+    app.send(Cmd::Snapshot(1));
+    assert!(!app.docs[0].dirty, "switching snapshot is not an edit");
+    app.link = None;
+    app.send(Cmd::ClearBlock { block: 3 });
+    assert!(!app.docs[0].dirty, "nothing was sent without a pedal");
+}
