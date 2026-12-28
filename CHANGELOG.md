@@ -1,10 +1,30 @@
 # Changelog
 
-## Unreleased
+## 1.4.2 - 2026-12-28
 
-- **Internal:** the WebSocket library behind every Box connection (tungstenite) is updated from 0.24 to 0.30. Nothing changes in how a Box is used. Needs a test on a Box before it is merged.
-- **The "new tag" box in a preset's Tags menu can be clicked.** The menu closed on any click inside it, including a click in the box, so a new tag could not be typed (only ticking an existing tag worked). It now closes on a click outside, or when a tag is chosen.
+Small fixes around pairing a Box, the Gig check and the library tags, a safer release process, and an updated Box network library.
+
+### What you will notice
+
+- **Pairing a Box keeps the pedal menu open.** Pair and Pair again used to close the menu, so the countdown for the BOOT button, the result and any error showed only in the Activity log. The menu now stays open and shows them. The countdown has a Cancel button, and the Box's details say how the last pairing ended (paired, not pressed in time, closed, failed or cancelled). The menu closes on a click outside it, or when you pick Connect, Disconnect, Refresh, Gig check, Level meter or Update.
+- **The stuck-pedal advice says to wait 5 seconds.** A USB cable plugged back in within about 2.5 seconds leaves the pedal's editing channel silent; 3.6 seconds or more resets it. The handshake error, the Gig check line and the troubleshooting and listening guides now say to leave the cable out for at least 5 seconds.
+- **Gig check counts cable drops right.** One unplug and replug used to count as two drops. With a Box that reports the exact number (the next Box release) the line says "once", "2 times" and so on. With an older Box it says "at least N times" and says nothing for one or two arrivals, which are normal at start-up. The line ends with "Ignore this if you unplugged it on purpose."
+- **The new-tag box in a preset's Tags menu can be clicked again.** The menu closed on any click inside it, so a new tag could not be typed (only ticking an existing tag worked). It now closes on a click outside, or when a tag is chosen.
 - **Each preset has its own tags.** Tags used to belong to a file name, so two presets called `Lead.hlx` in different folders shared their tags. They are now kept per file (by its place in the library, in `.tonestrand-tags-v2.json`). Nobody loses tags: the first time, every file that shared a name keeps those tags, and from the first change on they are separate. Tags follow a preset that ToneStrand moves, and a folder it renames; deleting a preset in ToneStrand deletes its tags. A file moved by hand in the file manager keeps its tags when it is clear (one file gone and one new file with that name); otherwise nothing is guessed and nothing is thrown away, so tags of files that are only missing (an unplugged drive) come back with them. The old `.tonestrand-tags.json` is left as it was: an older ToneStrand keeps working with it, but tags changed in the new version do not show there and the other way round.
+
+### Checked on an HX Stomp
+
+Tried on an HX Stomp through a ToneStrand Box running 1.6.0, with one build holding these changes: connecting and reconnecting, reading and writing a preset and reading it back, a backup of all 126 presets, three cable pulls, the Gig check, and listening through the Box (a full 10-second recording with sensible levels and no clipping).
+
+### Not confirmed on a pedal
+
+- The pairing menu's waiting state (the BOOT countdown) needs a real Box; the failure path was looked at offline, and a test covers a pairing that runs out of time.
+- The tag moves made by hand outside ToneStrand, and the damaged-tags-file path, are covered by tests only.
+
+### For developers
+
+- **The Box network library (tungstenite) is updated from 0.24 to 0.30.** Nothing changes in how a Box is used. On the Windows GNU toolchain `.cargo/config.toml` selects a random-number backend that builds without `dlltool` (MSVC builds are not affected).
+- **The release workflow is split.** The Windows, Linux and Android jobs build with a read-only token and hand their files on as run artifacts; only a final `publish` job, which runs no project or dependency code, can write to the repository. It checks the installer against its `.sha256` and creates the release as a draft before making it visible. Third-party actions are pinned by commit. A run by hand builds Windows and Linux and lists what a tag would publish. See `docs/BUILDING.md`.
 
 ## 1.4.1 - 2026-12-28
 
