@@ -169,19 +169,30 @@ the terminal the tool was started from.
 
 ## Releases
 
-`.github/workflows/release.yml` runs on a `v*` tag (or by hand, which builds the Windows files without publishing). The `windows` job
-builds the zip and the installer and creates the release as a pre-release (a version with a dash) with these assets:
+`.github/workflows/release.yml` runs on a `v*` tag, or by hand ("Run workflow"). The build jobs (`windows`, `linux`, `android`) only
+have a read-only token, because they run code from outside sources (every crate's build script, third-party actions). They hand
+their files on as run artifacts (`release-files-windows`, `release-files-linux`, `release-files-android`, `release-notes`).
+The last job, `publish`, is the only one that can write to the repository; it checks out nothing and runs none of the
+project's or its dependencies' code. It downloads the artifacts, checks the installer against its `.sha256`, creates the
+release as a draft with all the files, and then makes it visible: as the latest release (which is what the update check
+reads), or as a pre-release when the version has a dash and is later than 1.0.0 (v1.1.0-beta.1). If the Linux or Android
+files are missing, the release is still made and the notes say so. Third-party actions are pinned by commit in this file
+(the comment says which tag); Dependabot updates both.
+
+A run by hand builds the Windows and Linux files, and `publish` goes through everything except creating the release: it
+lists the files and the notes a tag would publish and whether that release already exists. Use it to try a change to
+the workflow (`gh workflow run release.yml --ref <branch>`). The `android` job needs a tag.
+
+The release has these assets:
 
 - `ToneStrand-<version>-windows.zip` and `ToneStrand-Setup-<version>.exe`;
 - `ToneStrand-Setup-<version>.exe.sha256`: the installer's SHA-256 as `<64 hex digits>  <file name>` (the `sha256sum`
   format; check it with `sha256sum -c` or `Get-FileHash`). "Update now" in the app downloads this file, compares it with
-  the installer it downloaded and refuses to run the installer on a mismatch, or when a release has no such file.
+  the installer it downloaded and refuses to run the installer on a mismatch, or when a release has no such file;
+- the Linux tarball and `.deb`, and the signed Android APK.
 
-The `android` job attaches the signed APK on a tag push, and the last job, `promote`, makes the release the latest one
-(which is what the update check reads) once the Windows files are there, noting in the release text if the Android app
-was not attached. The Android job uses the `android-signing`
-Environment (`v*` tags only); until the signing secrets are moved there, the repository secrets sign (see
-`docs/ANDROID.md`).
+The `android` job uses the `android-signing` Environment (`v*` tags only), so a changed copy of the workflow on a branch cannot
+read the signing secrets (see `docs/ANDROID.md`).
 
 ## Where things are stored
 

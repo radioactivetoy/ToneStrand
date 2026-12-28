@@ -123,12 +123,11 @@ What the emulator reports (one debug-level line at start-up in `android/src/lib.
 
 ## Releasing the Android app
 
-The release workflow (`.github/workflows/release.yml`) has a job `android` (ubuntu-latest, `needs: windows`, so the
-GitHub release it attaches to already exists). It reads the version from `Cargo.toml` (and fails if a `v*` tag does not
+The release workflow (`.github/workflows/release.yml`) has a job `android` (ubuntu-latest, read-only token). It reads the version from `Cargo.toml` (and fails if a `v*` tag does not
 match it), builds the native library for arm64-v8a, runs `gradle assembleRelease -PappVersion=<version>
 -PappVersionCode=<100 + the workflow run number>`, checks the signature with `apksigner verify --print-certs`, and
-uploads `ToneStrand-<version>-android-arm64.apk` as a run artifact. On a tag, and only when the APK is signed, it also
-attaches the APK to the release (`gh release upload --clobber`) and appends an "Android (work in progress)" paragraph to
+uploads `ToneStrand-<version>-android-arm64.apk` as the run artifact `release-files-android` (an unsigned APK only as `android-unsigned`, never published). The
+`publish` job, which has the only write token, attaches a signed APK to the release and appends an "Android (work in progress)" paragraph to
 the release notes. The job only runs on a tag: a run started by hand
 (workflow_dispatch) skips it.
 
