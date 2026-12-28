@@ -213,6 +213,13 @@ fn blocks_of(path: &Path, pedal_file: bool, cat: Option<&Catalog>) -> Scanned {
     }
 }
 
+/// An id the tests use to read a rectangle back out of the window.
+#[cfg(test)]
+#[allow(deprecated)]
+fn test_id(name: &str) -> egui::Id {
+    egui::Id::new(name)
+}
+
 /// A tag as typed, tidied: no leading `#`, no surrounding spaces, at most 24 characters.
 fn clean_tag(t: &str) -> String {
     t.trim().trim_start_matches('#').trim().chars().take(24).collect()
@@ -634,6 +641,44 @@ impl Library {
         actions
     }
 
+    /// The "Tags" submenu of a preset's menu: tags in use to tick, and a box for a new one.
+    /// A click inside must not close it (the default for a menu is to close on any click, which shut it as soon
+    /// as the box was clicked, so no new tag could be typed); it closes on a click outside, or when a tag is chosen.
+    fn tags_menu(&self, ui: &mut egui::Ui, e: &Entry, actions: &mut Vec<Action>) {
+        let config = egui::containers::menu::MenuConfig::default().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let (button, _) = egui::containers::menu::SubMenuButton::new("Tags").config(config).ui(ui, |ui| {
+            // Tags in use (tick one to give it to this preset or take it away), and a box for a new one.
+            for t in self.all_tags() {
+                let mut on = e.tags.iter().any(|x| x.eq_ignore_ascii_case(&t));
+                if crate::theme::checkbox(ui, &mut on, &t).changed() {
+                    let mut next: Vec<String> = e.tags.iter().filter(|x| !x.eq_ignore_ascii_case(&t)).cloned().collect();
+                    if on {
+                        next.push(t.clone());
+                    }
+                    actions.push(Action::SetTags(e.path.clone(), next));
+                    ui.close();
+                }
+            }
+            let id = ui.scope_id().with(("new-tag", &e.path));
+            let mut text: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
+            let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text("New tag, then Enter").desired_width(150.0));
+            #[cfg(test)]
+            ui.data_mut(|d| d.insert_temp(test_id("test-tags-field"), resp.rect));
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !clean_tag(&text).is_empty() {
+                let mut next = e.tags.clone();
+                next.push(text.clone());
+                actions.push(Action::SetTags(e.path.clone(), next));
+                text.clear();
+                ui.close();
+            }
+            ui.data_mut(|d| d.insert_temp(id, text));
+        });
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(test_id("test-tags-button"), button.rect));
+        #[cfg(not(test))]
+        let _ = button;
+    }
+
     fn menu(&self, ui: &mut egui::Ui, e: &Entry, can_send: bool, actions: &mut Vec<Action>) {
         if ui.button("Open in editor").clicked() {
             actions.push(Action::Open(e.path.clone()));
@@ -663,31 +708,7 @@ impl Library {
                 }
             }
         });
-        ui.menu_button("Tags", |ui| {
-            // Tags in use (tick one to give it to this preset or take it away), and a box for a new one.
-            for t in self.all_tags() {
-                let mut on = e.tags.iter().any(|x| x.eq_ignore_ascii_case(&t));
-                if crate::theme::checkbox(ui, &mut on, &t).changed() {
-                    let mut next: Vec<String> = e.tags.iter().filter(|x| !x.eq_ignore_ascii_case(&t)).cloned().collect();
-                    if on {
-                        next.push(t.clone());
-                    }
-                    actions.push(Action::SetTags(e.path.clone(), next));
-                    ui.close();
-                }
-            }
-            let id = ui.scope_id().with(("new-tag", &e.path));
-            let mut text: String = ui.data_mut(|d| d.get_temp(id).unwrap_or_default());
-            let resp = ui.add(egui::TextEdit::singleline(&mut text).hint_text("New tag, then Enter").desired_width(150.0));
-            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !clean_tag(&text).is_empty() {
-                let mut next = e.tags.clone();
-                next.push(text.clone());
-                actions.push(Action::SetTags(e.path.clone(), next));
-                text.clear();
-                ui.close();
-            }
-            ui.data_mut(|d| d.insert_temp(id, text));
-        });
+        self.tags_menu(ui, e, actions);
         ui.separator();
         if ui.button(RichText::new("Delete...").color(bad())).clicked() {
             actions.push(Action::Delete(e.path.clone()));
@@ -978,6 +999,77 @@ mod tests {
         let (store, _) = lib.load_tags().unwrap();
         assert!(store.files.values().any(|t| t == &vec!["B".to_owned()]));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Clicking the box for a new tag must not close the menu it is in (the menu's default closes on any click inside).
+    #[test]
+    fn the_new_tag_box_can_be_clicked_and_typed_in() {
+        use egui::{Event, PointerButton, Pos2, RawInput, Rect};
+        let dir = std::env::temp_dir().join("tonestrand-tags-menu");
+        let lib = Library::new(dir.clone());
+        let e = entry(&dir.join("A.hlx"), "A", &[]);
+        let ctx = egui::Context::default();
+        let mut actions: Vec<Action> = Vec::new();
+        let mut card = Rect::NOTHING;
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>, actions: &mut Vec<Action>, card: &mut Rect| {
+            time += 0.1;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let r = ui.button("card");
+                    *card = r.rect;
+                    r.context_menu(|ui| lib.menu(ui, &e, false, actions));
+                });
+            });
+            out.textures_delta.clear();
+        };
+        let click = |pos: Pos2, button: PointerButton| {
+            let m = egui::Modifiers::NONE;
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton { pos, button, pressed: true, modifiers: m },
+                Event::PointerButton { pos, button, pressed: false, modifiers: m },
+            ]
+        };
+        let rect_of = |name: &str| ctx.data(|d| d.get_temp::<Rect>(test_id(name)));
+        let settle = |frame: &mut dyn FnMut(Vec<Event>)| {
+            for _ in 0..4 {
+                frame(Vec::new());
+            }
+        };
+        frame(Vec::new(), &mut actions, &mut card);
+        let c = card.center();
+        for ev in [click(c, PointerButton::Secondary), vec![], vec![], vec![]] {
+            frame(ev, &mut actions, &mut card);
+        }
+        let button = rect_of("test-tags-button").expect("the menu is open");
+        for ev in [vec![Event::PointerMoved(button.center())], vec![], vec![], vec![]] {
+            frame(ev, &mut actions, &mut card);
+        }
+        let field = rect_of("test-tags-field").expect("the Tags submenu is open");
+        for ev in [click(field.center(), PointerButton::Primary), vec![], vec![]] {
+            frame(ev, &mut actions, &mut card);
+        }
+        ctx.data_mut(|d| d.remove::<Rect>(test_id("test-tags-field")));
+        frame(Vec::new(), &mut actions, &mut card);
+        assert!(rect_of("test-tags-field").is_some(), "the submenu closed when its box was clicked");
+        assert!(ctx.memory(|m| m.focused().is_some()), "the box has the keyboard");
+        let m = egui::Modifiers::NONE;
+        frame(vec![Event::Text("Solo".into())], &mut actions, &mut card);
+        let key = |pressed| Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: m };
+        frame(vec![key(true)], &mut actions, &mut card);
+        frame(vec![key(false)], &mut actions, &mut card);
+        let _ = settle;
+        assert!(
+            actions.iter().any(|a| matches!(a, Action::SetTags(_, t) if t == &vec!["Solo".to_owned()])),
+            "typing a tag and pressing Enter gives the preset that tag"
+        );
     }
 
     #[test]
