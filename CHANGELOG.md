@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Internal:** the WebSocket library behind every Box connection (tungstenite) is updated from 0.24 to 0.30. Nothing changes in how a Box is used. Needs a test on a Box before it is merged.
+
 ## 1.4.1 - 2026-12-28
 
 Fixes from a review of the whole app, and a new README and listening guide. Nothing here adds a pedal feature; it makes what is there safer and clearer.

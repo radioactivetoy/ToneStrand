@@ -426,7 +426,7 @@ impl Wire for BoxWire {
 
     fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.last_sent = Instant::now();
-        self.ws.send(tungstenite::Message::Binary(bytes.to_vec())).map_err(|e| format!("lost the box: {e}"))
+        self.ws.send(tungstenite::Message::Binary(bytes.to_vec().into())).map_err(|e| format!("lost the box: {e}"))
     }
 
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>, String> {
