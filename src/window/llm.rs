@@ -1144,17 +1144,7 @@ impl App {
         let short: String = name.chars().take(16).collect();
         self.docs.push(Doc {
             id,
-            title: format!("{short} (assistant)"),
-            name: short,
-            path: None,
-            kind: DocKind::Device { preset, origin: Origin::File },
-            dirty: true,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
+            ..Doc::new(format!("{short} (assistant)"), short, None, DocKind::Device { preset, origin: Origin::File }, true)
         });
         self.llm.work_doc = Some(id);
         self.active = self.docs.len() - 1;
@@ -1807,20 +1797,7 @@ mod tests {
         }
         a.unit = MINI_UNIT;
         a.catalog = Some(Arc::new(cat));
-        a.docs.push(Doc {
-            id: next_doc_id(),
-            title: "Mine".into(),
-            name: "Mine".into(),
-            path: None,
-            kind: DocKind::Device { preset: p, origin: Origin::File },
-            dirty: false,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        });
+        a.docs.push(Doc::new("Mine", "Mine", None, DocKind::Device { preset: p, origin: Origin::File }, false));
         a.active = 0;
         a
     }
@@ -2736,20 +2713,13 @@ mod tests {
         let file = dir.join("Pneuma.hxpreset");
         std::fs::write(&file, &bytes).unwrap();
         // The library file is also open in a tab of its own (and edited).
-        let tab = Doc {
-            id: next_doc_id(),
-            title: "Pneuma".into(),
-            name: "Pneuma".into(),
-            path: Some(file),
-            kind: DocKind::Device { preset: DevicePreset::parse(&bytes).unwrap(), origin: Origin::File },
-            dirty: false,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        };
+        let tab = Doc::new(
+            "Pneuma",
+            "Pneuma",
+            Some(file),
+            DocKind::Device { preset: DevicePreset::parse(&bytes).unwrap(), origin: Origin::File },
+            false,
+        );
         a.docs.push(tab);
         let (now, _rx) = save_from(&mut a, "Pneuma");
         let r = now.unwrap();
@@ -2863,20 +2833,13 @@ mod tests {
         a.settings.llm.slot_write = Access::Ask;
         let (one, two) = two_presets_that_differ();
         for bytes in [&one, &two] {
-            let tab = Doc {
-                id: next_doc_id(),
-                title: "Pneuma".into(),
-                name: "Pneuma".into(),
-                path: None,
-                kind: DocKind::Device { preset: DevicePreset::parse(bytes).unwrap(), origin: Origin::File },
-                dirty: false,
-                selected: None,
-                example: false,
-                undo: Vec::new(),
-                redo: Vec::new(),
-                last_edit: None,
-                snap: None,
-            };
+            let tab = Doc::new(
+                "Pneuma",
+                "Pneuma",
+                None,
+                DocKind::Device { preset: DevicePreset::parse(bytes).unwrap(), origin: Origin::File },
+                false,
+            );
             a.docs.push(tab);
         }
         let (now, _rx) = save_from(&mut a, "Pneuma");

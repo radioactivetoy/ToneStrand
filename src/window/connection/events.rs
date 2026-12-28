@@ -395,20 +395,7 @@ impl App {
                             self.close_tab(i);
                         }
                     }
-                    self.docs.push(Doc {
-                        id: next_doc_id(),
-                        title,
-                        name,
-                        path: None,
-                        kind: DocKind::Device { preset, origin },
-                        dirty: false,
-                        selected: None,
-                        example: false,
-                        undo: Vec::new(),
-                        redo: Vec::new(),
-                        last_edit: None,
-                        snap: None,
-                    });
+                    self.docs.push(Doc::new(title, name, None, DocKind::Device { preset, origin }, false));
                     // A live tab that comes back (it was closed, or the link was made again) does not pull the
                     // person off a tab with changes they have not saved.
                     let elsewhere = self.docs.get(self.active).is_some_and(|d| !d.is_live() && d.dirty) && self.view == View::Editor;

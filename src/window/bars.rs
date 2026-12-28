@@ -72,20 +72,7 @@ impl App {
             }
             title = format!("{name} ({})", crate::units::unit_name(unit));
         }
-        self.docs.push(Doc {
-            id: next_doc_id(),
-            title,
-            name: String::new(),
-            path: None,
-            kind: DocKind::Hlx { json },
-            dirty: true,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        });
+        self.docs.push(Doc::new(title, String::new(), None, DocKind::Hlx { json }, true));
         self.active = self.docs.len() - 1;
         let shown: Vec<String> = lines.into_iter().filter(|l| !l.trim().is_empty()).map(|l| format!("   • {l}")).collect();
         if !shown.is_empty() {
@@ -96,20 +83,7 @@ impl App {
     /// A new, empty preset for the current unit, in a new tab.
     pub(super) fn new_preset(&mut self) {
         let json = hlx::blank_for("New Preset", self.unit);
-        self.docs.push(Doc {
-            id: next_doc_id(),
-            title: "New Preset".into(),
-            name: String::new(),
-            path: None,
-            kind: DocKind::Hlx { json },
-            dirty: true,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        });
+        self.docs.push(Doc::new("New Preset", String::new(), None, DocKind::Hlx { json }, true));
         self.active = self.docs.len() - 1;
     }
 

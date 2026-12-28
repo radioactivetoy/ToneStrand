@@ -97,18 +97,9 @@ impl App {
         }
         if open_sample {
             app.docs.push(Doc {
-                id: next_doc_id(),
-                title: "Sample Tone".into(),
-                name: String::new(),
-                path: None,
-                kind: DocKind::Hlx { json: hlx::sample() },
-                dirty: false,
                 selected: Some(2),
                 example: true,
-                undo: Vec::new(),
-                redo: Vec::new(),
-                last_edit: None,
-                snap: None,
+                ..Doc::new("Sample Tone", String::new(), None, DocKind::Hlx { json: hlx::sample() }, false)
             });
             // The sample follows the unit picked last time.
             let _ = app.convert_doc(0);

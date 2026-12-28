@@ -570,7 +570,7 @@ mod box_tests {
             let (stream, _) = listener.accept().unwrap();
             let mut ws = tungstenite::accept(stream).unwrap();
             while done_rx.try_recv().is_err() {
-                if ws.send(tungstenite::Message::Ping(vec![1].into())).is_err() {
+                if ws.send(tungstenite::Message::Ping(Default::default())).is_err() {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(50));
