@@ -92,7 +92,7 @@ A write that broke off half way (for example the connection dropped) can leave a
 | Something the assistant did and you want to see again | Settings > Assistant > Assistant log keeps what it asked and what you answered, between sessions; "Show log file" opens its folder. |
 | The assistant says it cannot do something (rename or move a slot, put a knob on a MIDI CC, write a slot) | Each ability beyond reading has its own level in Settings > Assistant and starts **Off**: switch it to Ask each time (or Allowed). |
 | A change card never goes away | Cards are declined after 2.5 minutes without an answer; ask again. |
-| Listening says the pedal's audio is missing or has too few channels (USB, Windows) | Install Line 6's **HX Stomp driver**. Without it Windows offers one channel and the test signal is refused. See [ASSISTANT.md](ASSISTANT.md#ears-listening-to-the-pedal). |
+| Listening says the pedal's audio is missing or has too few channels (USB, Windows) | Install Line 6's **HX Stomp driver**. Without it Windows offers one channel and the test signal is refused. See [ASSISTANT.md](ASSISTANT.md#ears-what-to-set-up-for-listening). |
 | "the driver did not start" or "another program may be using it" | Close your DAW or other audio program that holds the pedal's driver, and make sure the pedal is connected and on. |
 | "the pedal's audio did not answer in time, so listening was stopped" | Only listening stopped; ToneStrand and the pedal are fine. Try again. |
 | Through a Box: "ask the player to update the Box" | Listening through a Box needs Box 1.4.0 or newer. |
