@@ -22,7 +22,7 @@ slow shimmer reverb"), the AI looks up the effects, builds or edits a preset, an
 Optional, each its own switch (all off by default): **Your rig** (your guitars, pickups, what you play through, so it
 builds for the guitar in your hands), **read my saved presets** (read only, so it can learn from your own sounds),
 **remember my taste** (short notes you can edit), **look for NAM captures on TONE3000** (search only; you download),
-**let the assistant listen to my pedal** (see Ears below).
+**let the assistant listen to my pedal** (see "Listening" below).
 
 ## What it can do
 
