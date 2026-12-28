@@ -1039,10 +1039,13 @@ impl App {
         if !shown.is_empty() && plan.lines != shown {
             return Reply::err("the preset changed while the player was deciding, so nothing was applied. Read the preset again and send the change again.");
         }
-        let (cmds, inverse) = match engine::apply(&plan, preset, &ctx) {
+        // On a copy: a change that fails half way must not leave the tab half changed, with nothing sent and no way back.
+        let mut changed = preset.clone();
+        let (cmds, inverse) = match engine::apply(&plan, &mut changed, &ctx) {
             Ok(r) => r,
             Err(e) => return Reply::err(e),
         };
+        *preset = changed;
         if live && plan.raised_db > 0.0 {
             self.llm_note_raised(plan.raised_db);
         }
@@ -1343,8 +1346,13 @@ impl App {
             }
             let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return };
             let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, true), live: true, measured: None };
-            match engine::run(&changes, preset, &ctx) {
-                Ok(cmds) => cmds.into_iter().for_each(|c| self.send(c)),
+            // On a copy, as in `llm_apply`: a failure half way leaves the tab as it was.
+            let mut changed = preset.clone();
+            match engine::run(&changes, &mut changed, &ctx) {
+                Ok(cmds) => {
+                    *preset = changed;
+                    cmds.into_iter().for_each(|c| self.send(c));
+                }
                 Err(e) => {
                     self.note(LogLevel::Bad, format!("Assistant: {e}"));
                     return;
@@ -2909,6 +2917,22 @@ mod tests {
         a.llm_hlx_decide(true);
         assert!(!rx.try_recv().unwrap().is_error);
         assert!(a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER).join("Waits.hlx").exists());
+    }
+
+    #[test]
+    fn a_hlx_whose_name_was_taken_while_the_card_was_open_gets_another_name() {
+        let mut a = app_with_library();
+        a.settings.llm.hlx_files = Access::Ask;
+        let json = crate::hlx::blank_for("T", 2162694);
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(a.llm_hlx_queue(&json, vec![], "Taken", &tx).is_none());
+        let dir = a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Taken.hlx"), "the player's own file").unwrap();
+        a.llm_hlx_decide(true);
+        assert!(!rx.try_recv().unwrap().is_error);
+        assert_eq!(std::fs::read_to_string(dir.join("Taken.hlx")).unwrap(), "the player's own file", "not replaced");
+        assert!(dir.join("Taken 2.hlx").exists());
     }
 
     fn assign_edit() -> Call {
