@@ -394,12 +394,8 @@ fn command_center_ui(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: &mu
     };
 
     ui.horizontal_wrapped(|ui| {
-        theme::pill(ui, &snap_badge, accent());
-        ui.label(
-            RichText::new("A command's values are kept per snapshot, as on the pedal: these are the selected snapshot's.")
-                .small()
-                .color(muted()),
-        );
+        theme::pill_response(ui, &snap_badge, accent())
+            .on_hover_text("A command's values are kept per snapshot, as on the pedal: these are the selected snapshot's.");
     });
     ui.add_space(8.0);
 
@@ -453,13 +449,7 @@ fn command_center_ui(ui: &mut egui::Ui, json: &mut serde_json::Value, dirty: &mu
                 };
                 p.rect_stroke(rect, egui::CornerRadius::same(8), stroke, egui::StrokeKind::Inside);
                 let tri_col = if active_cmd.is_some() { good() } else { muted().linear_multiply(0.5) };
-                p.text(
-                    rect.center_top() + Vec2::new(0.0, 12.0),
-                    egui::Align2::CENTER_CENTER,
-                    "▲",
-                    egui::FontId::proportional(10.0),
-                    tri_col,
-                );
+                trigger_marker(p, rect.center_top() + Vec2::new(0.0, 12.0), tri_col);
                 p.text(
                     rect.center_bottom() + Vec2::new(0.0, -14.0),
                     egui::Align2::CENTER_CENTER,
@@ -640,19 +630,15 @@ pub fn device_command_center(
         let snap = preset.current_snapshot().min(names.len().saturating_sub(1));
         let snap_name = names.get(snap).map(|n| n.trim()).unwrap_or("");
         ui.horizontal_wrapped(|ui| {
-            theme::pill(
+            theme::pill_response(
                 ui,
                 &if snap_name.is_empty() { format!("Snapshot {}", snap + 1) } else { format!("Snapshot {} · {snap_name}", snap + 1) },
                 accent(),
-            );
-            ui.label(
-                RichText::new("Values are per snapshot: change the snapshot with the snapshot bar. HX Preset is the same in all.")
-                    .small()
-                    .color(muted()),
-            );
+            )
+            .on_hover_text("Values are per snapshot: change the snapshot with the snapshot bar. HX Preset is the same in all.");
             theme::help(
                 ui,
-                "What the footswitches, expression pedals and instant commands do when this preset loads or they are pressed. The names are the Command Center's own: FS 1 to FS 5, whatever is printed on the pedal.\nOn the loaded preset a change goes to the pedal at once, and Save on pedal keeps it.\nThe wait is 0 to 20 (the pedal's own limit). Each snapshot keeps its own copy of a command's values.",
+                "What the footswitches, expression pedals and instant commands do when this preset loads or they are pressed. The names are the Command Center's own: FS 1 to FS 5, whatever is printed on the pedal.\nOn the loaded preset a change goes to the pedal at once, and Save on pedal keeps it.\nEach snapshot keeps its own copy of a command's values.",
             );
         });
         ui.add_space(6.0);
@@ -706,13 +692,7 @@ pub fn device_command_center(
                         egui::Stroke::new(1.0_f32, line())
                     };
                     p.rect_stroke(rect, egui::CornerRadius::same(8), stroke, egui::StrokeKind::Inside);
-                    p.text(
-                        rect.center_top() + Vec2::new(0.0, 12.0),
-                        egui::Align2::CENTER_CENTER,
-                        "▲",
-                        egui::FontId::proportional(10.0),
-                        if in_use { good() } else { muted().linear_multiply(0.5) },
-                    );
+                    trigger_marker(p, rect.center_top() + Vec2::new(0.0, 12.0), if in_use { good() } else { muted().linear_multiply(0.5) });
                     p.text(
                         rect.center_bottom() + Vec2::new(0.0, -14.0),
                         egui::Align2::CENTER_CENTER,
@@ -826,10 +806,10 @@ pub fn device_command_center(
                                     }
                                 });
                             }
-                            FieldSpec::Range { key, label, min, max } => {
-                                let (label, max) = if *key == "@waittime" { ("Wait (0-20)", 20) } else { (*label, *max) };
+                            FieldSpec::Range { label, min, max, .. } => {
+                                let max = *max;
                                 let mut v = args[f].clamp(*min, max);
-                                ui.label(RichText::new(label).color(muted()));
+                                ui.label(RichText::new(*label).color(muted()));
                                 let r = ui.add(egui::DragValue::new(&mut v).range(*min..=max));
                                 if r.changed() {
                                     args[f] = v;
@@ -854,6 +834,12 @@ pub fn device_command_center(
                 }
             });
     }
+}
+
+/// The small triangle above a trigger's name, drawn: the bundled proportional font has no "▲" (it showed as an empty box).
+fn trigger_marker(p: &egui::Painter, c: egui::Pos2, col: egui::Color32) {
+    let pts = vec![c + Vec2::new(0.0, -3.5), c + Vec2::new(4.0, 3.0), c + Vec2::new(-4.0, 3.0)];
+    p.add(egui::Shape::convex_polygon(pts, col, egui::Stroke::NONE));
 }
 
 #[cfg(test)]

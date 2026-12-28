@@ -1612,3 +1612,93 @@ mod block_cc_tests {
         assert_eq!(p.encode(), before);
     }
 }
+
+/// What the real-preset tests (`HX_PRESETS_DIR`) check, on a made-up preset, so that it runs everywhere: knobs on
+/// snapshots with their own values, a block on a footswitch, a block on a MIDI CC and snapshot on/offs go to a `.hlx`
+/// and back.
+mod hlx_round_trip_without_real_presets {
+    use super::*;
+    use crate::catalog::test_support::mini_hx_edit_dir;
+    use crate::catalog::Catalog;
+
+    fn made_up() -> (Catalog, DevicePreset) {
+        let cat = Catalog::load(&mini_hx_edit_dir()).unwrap();
+        let amp = cat.number_of_symbol("TS_TestAmp").unwrap();
+        let delay = cat.number_of_symbol("TS_TestDelayStereo").unwrap();
+        let empty = || Value::map(vec![(key::KIND, Value::int(8)), (key::BODY, Value::Nil)]);
+        let mut slots: Vec<Value> = (0..12).map(|_| empty()).collect();
+        slots[1] = block_slot(&cat, delay, None, true, true);
+        slots[2] = block_slot(&cat, amp, None, true, true);
+        let mut p = DevicePreset::path_for_tests(slots).with_snapshots_for_tests(3);
+        if let Some(t) = p.tone.get_mut(4) {
+            *t = Value::Array((0..24).map(|_| Value::Nil).collect(), crate::msgpack::AUTO);
+        }
+        if let Value::Map(pairs, _) = &mut p.tone {
+            for (k, v) in pairs.iter_mut() {
+                if k.as_i64() == Some(3) {
+                    *v = Value::map(vec![(8, Value::Array((0..5).map(|_| Value::Nil).collect(), crate::msgpack::AUTO))]);
+                }
+            }
+        }
+        // Each snapshot's own on/off per slot (entry 3, indexed by the slot's wire number).
+        if let Some(Value::Array(snaps, _)) = p.tone.at_mut(&[key::SNAPSHOT_SECTION, key::SNAPSHOTS]) {
+            for snap in snaps {
+                if let Value::Map(pairs, _) = snap {
+                    let table = (0..40).map(|_| Value::Array(vec![Value::int(0), Value::Bool(true)], crate::msgpack::AUTO)).collect();
+                    pairs.push((Value::int(3), Value::Array(table, crate::msgpack::AUTO)));
+                }
+            }
+        }
+        (cat, p)
+    }
+
+    #[test]
+    fn knobs_on_snapshots_footswitches_and_snapshot_states_survive() {
+        let (cat, mut p) = made_up();
+        let amp = p.slots().into_iter().find(|s| s.position == 2).unwrap();
+        let wire = amp.wire_block();
+        assert!(p.put_on_snapshots(wire, 0, Value::F32(0.0), Value::F32(1.0)));
+        assert!(p.put_on_snapshots(wire, 1, Value::F32(0.0), Value::F32(1.0)));
+        // A different value in each snapshot, and a block that is off in the second one.
+        for (n, v) in [0.2f32, 0.5, 0.8].into_iter().enumerate() {
+            assert!(p.show_snapshot(n));
+            p.set_value(0, 2, 0, Value::F32(v));
+        }
+        p.set_snapshot_enabled(1, wire as usize, false);
+        p.set_block_footswitch(wire, Some(2), "Amp", true);
+        assert!(p.show_snapshot(0));
+        let before: Vec<_> = p.snapshot_controlled();
+        assert_eq!(before.len(), 2);
+
+        let device = p.guess_device();
+        let (json, notes) = p.to_hlx(&cat, device, "t").unwrap();
+        let (back, back_notes) = DevicePreset::from_hlx(&p, &json, &cat).unwrap();
+        let close = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
+            (Some(x), Some(y)) => (x - y).abs() < 1e-4,
+            _ => a == b,
+        };
+        let after = back.snapshot_controlled();
+        assert_eq!(before.len(), after.len(), "{notes:?} {back_notes:?}");
+        for (a, b) in before.iter().zip(&after) {
+            assert_eq!(a.0, b.0);
+            assert!(a.1.iter().zip(&b.1).all(|(x, y)| match (x, y) {
+                (Some(x), Some(y)) => close(x, y),
+                _ => x == y,
+            }));
+        }
+        assert_eq!(back.snapshot_enabled(1, wire as usize), Some(false));
+        assert_eq!(back.snapshot_enabled(0, wire as usize), Some(true));
+        assert_eq!(back.block_footswitch(wire), Some(2));
+        assert!(back.controller_table_problems().is_empty(), "{:?}", back.controller_table_problems());
+        assert_eq!(DevicePreset::parse(&back.encode_checked().unwrap()).unwrap().snapshot_controlled().len(), 2);
+    }
+
+    #[test]
+    fn a_block_on_a_midi_cc_is_reported_when_it_cannot_go_to_a_hlx() {
+        let (cat, mut p) = made_up();
+        let amp = p.slots().into_iter().find(|s| s.position == 2).unwrap();
+        assert!(p.set_block_cc(amp.wire_block(), Some(40)));
+        let (_, notes) = p.to_hlx(&cat, p.guess_device(), "t").unwrap();
+        assert!(notes.iter().any(|n| n.contains("on/off")), "{notes:?}");
+    }
+}

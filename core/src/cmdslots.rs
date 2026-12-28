@@ -31,6 +31,10 @@ pub struct CmdSpec {
     pub fields: Vec<FieldSpec>,
 }
 
+/// The largest wait a Command Center command takes: the pedal holds any larger one to 20 (seen on a pedal). The one limit for
+/// the editors and the `.hlx` import.
+pub const WAIT_MAX: i64 = 20;
+
 /// Longest footswitch label the pedal shows.
 pub const FS_LABEL_MAX: usize = 16;
 
@@ -123,7 +127,7 @@ pub fn specs_for(kind: SlotKind, device: i64, snap_count: usize) -> Vec<CmdSpec>
     // The HX Stomp and Stomp XL have no Ext Amp jack (the HX Effects and the Helix units do).
     let is_stomp = snapshots::family_of_device(device).name.starts_with("HX Stomp");
     let ch = || FieldSpec::Choice { key: "@channel", label: "Channel", options: channel_options() };
-    let wait = || FieldSpec::Range { key: "@waittime", label: "Wait (ms)", min: 0, max: 5000 };
+    let wait = || FieldSpec::Range { key: "@waittime", label: "Wait (0-20)", min: 0, max: WAIT_MAX };
     match kind {
         SlotKind::Instant => {
             let mut v = vec![
@@ -600,6 +604,26 @@ pub fn unit_slot_of_hlx_key(device: i64, key: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::hlx;
+
+    /// One limit for the wait of every command, in every editor: the pedal holds a larger one to 20.
+    #[test]
+    fn every_commands_wait_is_zero_to_twenty() {
+        let mut seen = 0;
+        for device in [2162694, 2162699, 2162693, 2162689] {
+            for kind in [SlotKind::Instant, SlotKind::Switch, SlotKind::Pedal] {
+                for spec in specs_for(kind, device, 3) {
+                    for f in &spec.fields {
+                        if let FieldSpec::Range { key: "@waittime", label, min, max } = f {
+                            assert_eq!((*min, *max), (0, WAIT_MAX), "{} on {device}", spec.name);
+                            assert!(label.contains("0-20"), "{label}");
+                            seen += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 0, "some command has a wait");
+    }
 
     #[test]
     fn command_center_stores_per_snapshot_values() {

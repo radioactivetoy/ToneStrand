@@ -37,21 +37,8 @@ impl App {
                 (stem.clone(), name)
             }
         };
-        self.docs.push(Doc {
-            id: next_doc_id(),
-            title,
-            name,
-            // A temporary copy (Android's picker) has no file of its own to save back to.
-            path: Some(path.to_owned()).filter(|p| picks::rememberable(p)),
-            kind,
-            dirty: false,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        });
+        // A temporary copy (Android's picker) has no file of its own to save back to.
+        self.docs.push(Doc::new(title, name, Some(path.to_owned()).filter(|p| picks::rememberable(p)), kind, false));
         self.active = self.docs.len() - 1;
         self.remember_recent(path);
         // A preset made for another unit is converted to this one, or explained.

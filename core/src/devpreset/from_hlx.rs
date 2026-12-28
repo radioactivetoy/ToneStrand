@@ -5,19 +5,7 @@ use super::*;
 
 /// A footswitch LED colour as the pedal stores it: lit or dim variant of the colour.
 fn led_colour(c: i64, lit: bool) -> i64 {
-    const PAIRS: [(i64, i64); 10] = [
-        (0xd0af00, 525824),
-        (0xff0003, 786434),
-        (3277055, 196619),
-        (458496, 67840),
-        (13055, 1037),
-        (0xff2d00, 1049600),
-        (8716032, 527360),
-        (65408, 3334),
-        (7077838, 462860),
-        (0xff0028, 720903),
-    ];
-    for (on, off) in PAIRS {
+    for (on, off) in LED_PAIRS {
         if c == on || c == off {
             return if lit { on } else { off };
         }
@@ -450,7 +438,9 @@ impl DevicePreset {
                 for (key, n) in blocks {
                     let Some(n) = n.as_object() else { continue };
                     if n.get("@fs_label").and_then(serde_json::Value::as_str).is_none() {
-                        continue; // bypass on an expression pedal: not carried yet
+                        // A block's on/off on an expression pedal: not carried yet, and said so.
+                        notes.push(format!("{key}'s on/off on an expression pedal isn't carried over yet; left out."));
+                        continue;
                     }
                     let Some((_, _, slot, _, _)) = placed.iter().find(|p| p.0 == d && &p.1 == key && !p.4) else { continue };
                     let Some(index) = n.get("@fs_index").and_then(serde_json::Value::as_i64) else { continue };

@@ -70,9 +70,10 @@ impl App {
         }
         if !self.settings.confirm_pedal {
             if let Some((_, cmd)) = self.confirm.take() {
-                self.send(cmd);
+                self.send_confirmed(cmd);
             }
         }
+        self.unsaved_window(ctx);
         self.ir_plan_window(ctx);
         self.restore_window(ctx);
         self.restore_all_window(ctx);
@@ -100,7 +101,7 @@ impl App {
                 },
             );
             match result {
-                Some(true) => self.send(cmd),
+                Some(true) => self.send_confirmed(cmd),
                 Some(false) => {}
                 None => self.confirm = Some((text, cmd)),
             }

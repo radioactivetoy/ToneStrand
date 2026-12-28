@@ -116,7 +116,7 @@ pub(crate) fn run(s: &mut Session, rx: &Receiver<Cmd>, send: &dyn Fn(Event)) {
                 }
             }
             // Whatever failed, re-open the loaded preset so the next live edit has a fresh link.
-            if let Ok(i) = read_followed(s, send) {
+            if let Ok(i) = read_reread(s, send) {
                 st.last = i;
             }
             last_beat = std::time::Instant::now();

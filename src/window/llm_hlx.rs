@@ -181,7 +181,19 @@ impl App {
         None
     }
 
-    fn llm_hlx_write(&mut self, a: HlxAsk) {
+    fn llm_hlx_write(&mut self, mut a: HlxAsk) {
+        // The name was free when the file was queued; the player may have taken a while. Nothing existing is replaced.
+        if a.path.exists() {
+            let (dir, stem) = (
+                a.path.parent().map(Path::to_path_buf).unwrap_or_default(),
+                a.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            );
+            let mut n = 2;
+            while a.path.exists() {
+                a.path = dir.join(format!("{stem} {n}.hlx"));
+                n += 1;
+            }
+        }
         let file = a.path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
         let done = std::fs::create_dir_all(a.path.parent().unwrap_or(&self.library_dir))
             .and_then(|_| crate::files::write_atomic(&a.path, &a.bytes));

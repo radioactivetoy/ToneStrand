@@ -41,6 +41,9 @@ struct Batch {
     applied: bool,
     /// What the preset looked like right after the edit (`fingerprint`), to tell later hand edits from the assistant's.
     after_print: String,
+    /// Whether the tab was already marked as changed before this edit: undoing the last live edit brings the mark back to
+    /// this, so a preset the player had changed by hand stays marked.
+    dirty_before: bool,
 }
 
 /// What matters about a preset, as text: effects, their settings (rounded, so the pedal's echo does not count as a
@@ -233,7 +236,18 @@ pub(super) fn listen_now(_: bool, _: u32, _: Option<f64>) -> Result<serde_json::
     Err("this build of ToneStrand cannot listen to the pedal's audio".into())
 }
 
+/// The unit the assistant plans an edit for on a tab: the unit a draft was made for when that is not the connected one,
+/// else the one the document fits. Planning and applying must use the same, or the card and the edit can disagree.
+fn unit_of(foreign: &std::collections::HashMap<u64, i64>, doc_id: u64, preset: &DevicePreset, connected: i64, live: bool) -> i64 {
+    foreign.get(&doc_id).copied().unwrap_or_else(|| preset.unit_for(connected, live))
+}
+
 fn audit_path() -> Option<std::path::PathBuf> {
+    // The tests keep the log in memory: they would otherwise append hundreds of lines to the real log of whoever runs
+    // them, and read each other's lines back.
+    if cfg!(test) {
+        return None;
+    }
     Some(channel::config_dir()?.join("assistant-log.txt"))
 }
 
@@ -289,6 +303,8 @@ impl App {
         while i < self.llm.pending.len() {
             if now.duration_since(self.llm.pending[i].since) > channel::ANSWER_WAIT {
                 let p = self.llm.pending.remove(i);
+                let what: String = if p.summary.is_empty() { p.plan.lines.first().cloned().unwrap_or_default() } else { p.summary.clone() };
+                self.llm_event(&format!("no answer in time: {what} (nothing was changed)"));
                 let _ = p.reply.send(Reply::err("timed out: the player did not answer. Nothing was changed."));
             } else {
                 i += 1;
@@ -296,6 +312,7 @@ impl App {
         }
         if self.llm.snap_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.snap_ask.take() {
+                self.llm_event("no answer in time: switching the pedal's snapshot (nothing was changed)");
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. The pedal was not switched."));
             }
         }
@@ -312,6 +329,7 @@ impl App {
         self.llm_match_poll();
         if self.llm.listen_ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.listen_ask.take() {
+                self.llm_event("no answer in time: listening to the pedal (nothing was played or recorded)");
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was played or recorded."));
             }
         }
@@ -840,12 +858,7 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx {
-            cat,
-            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
-            live,
-            measured: None,
-        };
+        let ctx = Ctx { cat, unit: unit_of(&self.llm.foreign, self.docs[i].id, preset, self.unit, live), live, measured: None };
         let json = engine::preset_json(preset, &ctx, &self.docs[i].name, live).to_string();
         if live {
             self.llm.read_preset = self.llm_preset_id();
@@ -934,12 +947,7 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx {
-            cat,
-            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
-            live,
-            measured: None,
-        };
+        let ctx = Ctx { cat, unit: unit_of(&self.llm.foreign, self.docs[i].id, preset, self.unit, live), live, measured: None };
         Reply::ok(checkup::check(preset, &ctx, c).to_string())
     }
 
@@ -951,12 +959,7 @@ impl App {
             Err(e) => return Reply::err(e),
         };
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx {
-            cat,
-            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
-            live,
-            measured: None,
-        };
+        let ctx = Ctx { cat, unit: unit_of(&self.llm.foreign, self.docs[i].id, preset, self.unit, live), live, measured: None };
         match levels::plan(preset, &ctx, l) {
             Ok(j) => Reply::ok(j.to_string()),
             Err(e) => Reply::err(e),
@@ -979,12 +982,7 @@ impl App {
         }
         let measured = self.llm_measured(live);
         let DocKind::Device { preset, .. } = &self.docs[i].kind else { return Some(Reply::err("the tab is not a pedal preset")) };
-        let ctx = Ctx {
-            cat: &cat,
-            unit: self.llm.foreign.get(&self.docs[i].id).copied().unwrap_or_else(|| preset.unit_for(self.unit, live)),
-            live,
-            measured,
-        };
+        let ctx = Ctx { cat: &cat, unit: unit_of(&self.llm.foreign, self.docs[i].id, preset, self.unit, live), live, measured };
         let mut plan = match engine::plan(summary, ops, sources, preset, &ctx) {
             Ok(p) => p,
             Err(e) => return Some(Reply::err(e)),
@@ -1036,7 +1034,7 @@ impl App {
         let before = self.docs[i].before_edit();
         let measured = self.llm_measured(live);
         let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return Reply::err("the tab is not a pedal preset") };
-        let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, live), live, measured };
+        let ctx = Ctx { cat: &cat, unit: unit_of(&self.llm.foreign, doc_id, preset, self.unit, live), live, measured };
         let plan = match engine::plan(summary, ops, sources, preset, &ctx) {
             Ok(p) => p,
             Err(e) => return Reply::err(e),
@@ -1044,14 +1042,20 @@ impl App {
         if !shown.is_empty() && plan.lines != shown {
             return Reply::err("the preset changed while the player was deciding, so nothing was applied. Read the preset again and send the change again.");
         }
-        let (cmds, inverse) = match engine::apply(&plan, preset, &ctx) {
+        // On a copy: a change that fails half way must not leave the tab half changed, with nothing sent and no way back.
+        let mut changed = preset.clone();
+        let (cmds, inverse) = match engine::apply(&plan, &mut changed, &ctx) {
             Ok(r) => r,
             Err(e) => return Reply::err(e),
         };
+        *preset = changed;
         if live && plan.raised_db > 0.0 {
             self.llm_note_raised(plan.raised_db);
         }
-        self.docs[i].dirty = !live;
+        // A live tab is marked as changed like after an edit in the window: the pedal's edit buffer differs from its slot, and
+        // loading another preset would drop the edit (`select_preset` and `audition_preset` refuse on that mark).
+        let dirty_before = self.docs[i].dirty;
+        self.docs[i].dirty = true;
         self.track_history(i, before.clone(), None);
         let after = Arc::new(self.docs[i].kind.clone());
         let after_print = fingerprint(&after);
@@ -1076,6 +1080,7 @@ impl App {
         if live {
             self.llm.read_preset = live_preset;
         }
+        self.llm_prune_batches();
         self.llm.batches.push(Batch {
             doc_id,
             summary: summary.to_owned(),
@@ -1089,8 +1094,17 @@ impl App {
             preset: if live { live_preset } else { None },
             applied: true,
             after_print,
+            dirty_before: live && dirty_before,
         });
         Reply::ok(result.to_string())
+    }
+
+    /// Forget the undo records of tabs that are closed: nothing can be undone there any more, and each record holds two
+    /// copies of the whole preset.
+    fn llm_prune_batches(&mut self) {
+        let open: std::collections::HashSet<u64> = self.docs.iter().map(|d| d.id).collect();
+        self.llm.batches.retain(|b| open.contains(&b.doc_id));
+        self.llm.foreign.retain(|id, _| open.contains(id));
     }
 
     /// The answer to an applied edit: sent at once, except for a knob's MIDI CC, which waits for the pedal's read-back.
@@ -1140,17 +1154,7 @@ impl App {
         let short: String = name.chars().take(16).collect();
         self.docs.push(Doc {
             id,
-            title: format!("{short} (assistant)"),
-            name: short,
-            path: None,
-            kind: DocKind::Device { preset, origin: Origin::File },
-            dirty: true,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
+            ..Doc::new(format!("{short} (assistant)"), short, None, DocKind::Device { preset, origin: Origin::File }, true)
         });
         self.llm.work_doc = Some(id);
         self.active = self.docs.len() - 1;
@@ -1254,6 +1258,7 @@ impl App {
                 }
                 let kind = Arc::new(self.docs[i].kind.clone());
                 self.note(LogLevel::Good, format!("Assistant made the draft '{name}'"));
+                self.llm_prune_batches();
                 self.llm.batches.push(Batch {
                     doc_id,
                     summary: summary.to_owned(),
@@ -1267,6 +1272,7 @@ impl App {
                     live: false,
                     preset: None,
                     applied: true,
+                    dirty_before: false,
                 });
                 let next = if self.settings.llm.mode == Mode::Live {
                     "The draft is in a new tab; nothing was sent to the pedal. Tell the player what you built, which settings are sourced and which guessed. The assistant is in live mode, so get_loaded_preset and edit_preset still act on the pedal's loaded preset, not on this draft: do not read the draft back or edit it with them. To work on the draft, the player switches the assistant to drafts mode in Settings > Assistant; to hear it, use audition_preset (if allowed)."
@@ -1348,8 +1354,19 @@ impl App {
             }
             let DocKind::Device { preset, .. } = &mut self.docs[i].kind else { return };
             let ctx = Ctx { cat: &cat, unit: preset.unit_for(self.unit, true), live: true, measured: None };
-            match engine::run(&changes, preset, &ctx) {
-                Ok(cmds) => cmds.into_iter().for_each(|c| self.send(c)),
+            // On a copy, as in `llm_apply`: a failure half way leaves the tab as it was.
+            let mut changed = preset.clone();
+            match engine::run(&changes, &mut changed, &ctx) {
+                Ok(cmds) => {
+                    *preset = changed;
+                    cmds.into_iter().for_each(|c| self.send(c));
+                    // Back to before the assistant when its last live edit on this tab is undone; marked again when redone.
+                    let id = self.docs[i].id;
+                    let mut mine = self.llm.batches.iter().enumerate().filter(|(_, x)| x.doc_id == id && x.live && x.applied);
+                    let first = mine.next().map(|(_, x)| x.dirty_before);
+                    let others = self.llm.batches.iter().enumerate().any(|(n, x)| n != b && x.doc_id == id && x.live && x.applied);
+                    self.docs[i].dirty = apply || others || first.unwrap_or(false);
+                }
                 Err(e) => {
                     self.note(LogLevel::Bad, format!("Assistant: {e}"));
                     return;
@@ -1802,20 +1819,7 @@ mod tests {
         }
         a.unit = MINI_UNIT;
         a.catalog = Some(Arc::new(cat));
-        a.docs.push(Doc {
-            id: next_doc_id(),
-            title: "Mine".into(),
-            name: "Mine".into(),
-            path: None,
-            kind: DocKind::Device { preset: p, origin: Origin::File },
-            dirty: false,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        });
+        a.docs.push(Doc::new("Mine", "Mine", None, DocKind::Device { preset: p, origin: Origin::File }, false));
         a.active = 0;
         a
     }
@@ -2007,6 +2011,46 @@ mod tests {
         let r = ask(&mut a, add("Poly Thing", &[]));
         assert!(!r.is_error, "{r:?}");
         assert!(cmds.try_recv().is_ok());
+    }
+
+    /// The live tab after an assistant edit is marked as changed, as after an edit in the window, so that loading another
+    /// preset is refused (`select_preset`) instead of dropping the edit; the mark goes with a full undo.
+    #[test]
+    fn an_assistant_edit_on_the_loaded_preset_marks_it_changed_until_undone_saved_or_reloaded() {
+        use tonestrand_core::llmbridge::protocol::PresetTarget;
+        let (mut a, cmds) = live_app();
+        a.docs[0].dirty = false;
+        let stored = encoded(&a, 0);
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        assert!(!ask(&mut a, add("Poly Thing", &[])).is_error);
+        assert!(a.docs[0].dirty, "marked changed");
+        cmds.try_iter().for_each(drop);
+        // Switching is refused and nothing is sent.
+        let r = ask(&mut a, Call::SelectPreset { target: PresetTarget::Slot(2) });
+        assert!(r.is_error && r.text.contains("not saved"), "{r:?}");
+        assert!(cmds.try_recv().is_err());
+        // The copy the pedal hands back after the edit keeps the mark.
+        let blob = encoded(&a, 0);
+        a.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(blob.clone()) });
+        assert!(a.docs[0].dirty, "still changed after the read-back");
+        // Reloaded by hand, the preset starts clean.
+        a.show_loaded = Some((0, 0));
+        a.on_event(Event::Document { setlist: 0, index: 0, live: true, purpose: Purpose::Edit, blob: Some(stored) });
+        assert!(!a.docs[0].dirty, "a reload drops the edits and the mark");
+        // Undo all brings back the state before the assistant.
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(!r.is_error, "{r:?}");
+        assert!(a.docs[0].dirty);
+        a.llm_undo_all();
+        assert!(!a.docs[0].dirty, "nothing of the assistant's is left");
+        // A preset the player had changed by hand stays marked after the undo.
+        a.docs[0].dirty = true;
+        assert!(!ask(&mut a, Call::GetLoadedPreset).is_error);
+        let r = ask(&mut a, add("Poly Thing", &[]));
+        assert!(!r.is_error, "{r:?}");
+        a.llm_undo_all();
+        assert!(a.docs[0].dirty, "the player's own change is still unsaved");
     }
 
     #[test]
@@ -2229,6 +2273,37 @@ mod tests {
             let id = a.docs.last().unwrap().id;
             assert_eq!(a.llm.foreign.get(&id), Some(&2162689));
         }
+    }
+
+    #[test]
+    fn an_edit_of_a_draft_for_another_unit_is_planned_and_applied_for_that_unit() {
+        let mut a = app_with_preset();
+        a.settings.llm.approve_each = false;
+        let r = ask(&mut a, draft_call(Some("helix floor")));
+        assert!(!r.is_error, "{r:?}");
+        let id = a.docs.last().unwrap().id;
+        assert_eq!(a.llm.foreign.get(&id), Some(&2162689));
+        let r = ask(&mut a, add("Test Amp", &[]));
+        assert!(!r.is_error && r.text.contains("\"applied\":true"), "{r:?}");
+        let i = a.docs.iter().position(|d| d.id == id).unwrap();
+        let DocKind::Device { preset, .. } = &a.docs[i].kind else { panic!("a device tab") };
+        let unit = unit_of(&a.llm.foreign, id, preset, a.unit, false);
+        assert_eq!(unit, 2162689, "the same unit is used to plan and to apply");
+    }
+
+    #[test]
+    fn the_undo_records_of_a_closed_tab_are_dropped_with_the_next_edit() {
+        let mut a = app_with_preset();
+        a.settings.llm.approve_each = false;
+        assert!(!ask(&mut a, add("Test Amp", &[])).is_error);
+        assert_eq!(a.llm.batches.len(), 1);
+        let draft = a.docs.last().unwrap().id;
+        a.docs.retain(|d| d.id != draft);
+        a.llm.work_doc = None;
+        a.active = 0;
+        assert!(!ask(&mut a, add("Test Amp", &[])).is_error);
+        assert_eq!(a.llm.batches.len(), 1, "only the open draft keeps a record");
+        assert!(a.llm.batches.iter().all(|b| a.docs.iter().any(|d| d.id == b.doc_id)));
     }
 
     #[test]
@@ -2556,6 +2631,27 @@ mod tests {
         a.llm_slot_poll(Instant::now());
         let r = rx.try_recv().unwrap();
         assert!(!r.is_error && r.text.contains("Old lead"), "{r:?}");
+        // The log says "approved" at the click and "written" only once the pedal's list shows it.
+        let lines = a.llm_audit_lines();
+        assert!(lines.iter().any(|l| l.contains("approved writing \"New lead\" to slot 01B")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("shows \"New lead\" in slot 01B: written")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.contains("you: wrote")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_slot_write_the_pedal_never_shows_is_logged_as_not_confirmed_and_an_unanswered_card_as_timed_out() {
+        let (mut a, _cmds) = live_app_for_slot_tests();
+        a.settings.llm.slot_write = Access::Ask;
+        let (_now, rx) = save(&mut a, "01B");
+        a.llm_slot_decide(true);
+        a.llm_slot_poll(Instant::now() + Duration::from_secs(61));
+        assert!(rx.try_recv().unwrap().is_error);
+        let (_now, rx) = save(&mut a, "01B");
+        a.llm_slot_poll(Instant::now() + channel::ANSWER_WAIT + Duration::from_secs(1));
+        assert!(rx.try_recv().unwrap().is_error);
+        let lines = a.llm_audit_lines();
+        assert!(lines.iter().any(|l| l.contains("not confirmed")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("no answer in time: writing \"New lead\"")), "{lines:?}");
     }
 
     #[test]
@@ -2679,20 +2775,13 @@ mod tests {
         let file = dir.join("Pneuma.hxpreset");
         std::fs::write(&file, &bytes).unwrap();
         // The library file is also open in a tab of its own (and edited).
-        let tab = Doc {
-            id: next_doc_id(),
-            title: "Pneuma".into(),
-            name: "Pneuma".into(),
-            path: Some(file),
-            kind: DocKind::Device { preset: DevicePreset::parse(&bytes).unwrap(), origin: Origin::File },
-            dirty: false,
-            selected: None,
-            example: false,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            last_edit: None,
-            snap: None,
-        };
+        let tab = Doc::new(
+            "Pneuma",
+            "Pneuma",
+            Some(file),
+            DocKind::Device { preset: DevicePreset::parse(&bytes).unwrap(), origin: Origin::File },
+            false,
+        );
         a.docs.push(tab);
         let (now, _rx) = save_from(&mut a, "Pneuma");
         let r = now.unwrap();
@@ -2806,20 +2895,13 @@ mod tests {
         a.settings.llm.slot_write = Access::Ask;
         let (one, two) = two_presets_that_differ();
         for bytes in [&one, &two] {
-            let tab = Doc {
-                id: next_doc_id(),
-                title: "Pneuma".into(),
-                name: "Pneuma".into(),
-                path: None,
-                kind: DocKind::Device { preset: DevicePreset::parse(bytes).unwrap(), origin: Origin::File },
-                dirty: false,
-                selected: None,
-                example: false,
-                undo: Vec::new(),
-                redo: Vec::new(),
-                last_edit: None,
-                snap: None,
-            };
+            let tab = Doc::new(
+                "Pneuma",
+                "Pneuma",
+                None,
+                DocKind::Device { preset: DevicePreset::parse(bytes).unwrap(), origin: Origin::File },
+                false,
+            );
             a.docs.push(tab);
         }
         let (now, _rx) = save_from(&mut a, "Pneuma");
@@ -2889,6 +2971,22 @@ mod tests {
         a.llm_hlx_decide(true);
         assert!(!rx.try_recv().unwrap().is_error);
         assert!(a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER).join("Waits.hlx").exists());
+    }
+
+    #[test]
+    fn a_hlx_whose_name_was_taken_while_the_card_was_open_gets_another_name() {
+        let mut a = app_with_library();
+        a.settings.llm.hlx_files = Access::Ask;
+        let json = crate::hlx::blank_for("T", 2162694);
+        let (tx, rx) = std::sync::mpsc::channel();
+        assert!(a.llm_hlx_queue(&json, vec![], "Taken", &tx).is_none());
+        let dir = a.library_dir.join(super::super::llm_hlx::ASSISTANT_FOLDER);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Taken.hlx"), "the player's own file").unwrap();
+        a.llm_hlx_decide(true);
+        assert!(!rx.try_recv().unwrap().is_error);
+        assert_eq!(std::fs::read_to_string(dir.join("Taken.hlx")).unwrap(), "the player's own file", "not replaced");
+        assert!(dir.join("Taken 2.hlx").exists());
     }
 
     fn assign_edit() -> Call {

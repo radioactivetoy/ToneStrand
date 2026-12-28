@@ -208,7 +208,7 @@ impl App {
             let _ = a.reply.send(Reply::err("the pedal was disconnected. Nothing was changed."));
             return;
         }
-        self.llm_event(&format!("{} (slots backed up first)", a.what));
+        self.llm_event(&format!("approved: {} (slots backed up first)", a.what));
         self.send(a.cmd);
         self.llm.slotops.wait =
             Some(SlotOpsWait { failed: None, expect: a.expect, before: a.before, what: a.what, reply: a.reply, since: Instant::now() });
@@ -217,6 +217,7 @@ impl App {
     pub(super) fn llm_slotops_poll(&mut self, now: Instant) {
         if self.llm.slotops.ask.as_ref().is_some_and(|a| now.duration_since(a.since) > channel::ANSWER_WAIT) {
             if let Some(a) = self.llm.slotops.ask.take() {
+                self.llm_event(&format!("no answer in time: {} (nothing was changed)", a.what));
                 let _ = a.reply.send(Reply::err("timed out: the player did not answer. Nothing was changed."));
             }
         }
@@ -226,6 +227,7 @@ impl App {
                 "the pedal reported: {why} Read it to the player as it is. It says which slot holds what; the old presets are in Pedal backups. Check the pedal's list with select_preset list=true before doing anything else."
             );
             if let Some(w) = self.llm.slotops.wait.take() {
+                self.llm_event(&format!("the pedal reported a failure: {} (see the Activity log)", w.what));
                 let _ = w.reply.send(Reply::err(msg));
             }
             return;
@@ -247,6 +249,11 @@ impl App {
             .zip(&now_names)
             .map(|((i, _), n)| json!({"slot": slot_label_for(unit, *i), "now_shows": if n.trim().is_empty() { "empty".to_owned() } else { n.clone() }}))
             .collect();
+        self.llm_event(&if done {
+            format!("the pedal's list shows it: {}", w.what)
+        } else {
+            format!("the pedal's list did not show it within {} s: {} (not confirmed, it may have failed)", CONFIRM_WAIT.as_secs(), w.what)
+        });
         let _ = w.reply.send(if done {
             Reply::ok(
                 json!({"done": w.what, "the_pedals_list_now_shows": slots,

@@ -154,6 +154,11 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], current: usize) -> Option<u
 
 /// A rounded coloured tag.
 pub fn pill(ui: &mut egui::Ui, text: &str, colour: Color32) {
+    pill_response(ui, text, colour);
+}
+
+/// `pill`, giving back its response (for a tooltip).
+pub fn pill_response(ui: &mut egui::Ui, text: &str, colour: Color32) -> egui::Response {
     egui::Frame::new()
         .fill(colour.linear_multiply(0.18))
         .stroke(Stroke::new(1.0_f32, colour.linear_multiply(0.7)))
@@ -166,7 +171,8 @@ pub fn pill(ui: &mut egui::Ui, text: &str, colour: Color32) {
                 Color32::from_rgb(colour.r() / 2 + 128, colour.g() / 2 + 128, colour.b() / 2 + 128)
             };
             ui.label(egui::RichText::new(text).small().strong().color(shown));
-        });
+        })
+        .response
 }
 
 pub fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {

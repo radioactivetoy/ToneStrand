@@ -148,11 +148,11 @@ impl App {
                             self.chosen = Some(i);
                         }
                         if resp.double_clicked() {
-                            self.send(Cmd::Select(sl, i as i64));
+                            self.send_replacing(Cmd::Select(sl, i as i64));
                         }
                         crate::theme::row_menu(&resp, |ui| {
                             if ui.button("Load on the pedal").clicked() {
-                                self.send(Cmd::Select(sl, i as i64));
+                                self.send_replacing(Cmd::Select(sl, i as i64));
                                 ui.close();
                             }
                             if ui.button("Open in editor").clicked() {
@@ -187,7 +187,7 @@ impl App {
                 let row = ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(slot_label(i)).monospace().color(accent()));
                     if theme::primary_button(ui, "Load").clicked() {
-                        self.send(Cmd::Select(sl, i as i64));
+                        self.send_replacing(Cmd::Select(sl, i as i64));
                     }
                     if ui.button("Edit").clicked() {
                         self.send(Cmd::FetchSlot { setlist: sl, index: i as i64, purpose: Purpose::Edit });

@@ -28,6 +28,8 @@ pub const TIMEOUT: &str = "timeout";
 
 /// How long a write to the box may block before the link counts as lost (a stalled peer, a Wi-Fi link that went away).
 const BOX_WRITE_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 10_000 });
+/// How long a box may take to say hello once the link is open, whatever else it sends meanwhile.
+const HELLO_WAIT: Duration = Duration::from_millis(if cfg!(test) { 800 } else { 10_000 });
 
 // ---------------------------------------------------------------------- USB ---
 
@@ -198,11 +200,15 @@ impl BoxWire {
         let (mut ws, _) = tungstenite::client(req, stream).map_err(|e| format!("the box refused the link: {e}"))?;
 
         // The hello comes first, before any transfer.
+        // Anything else (pings, stray data) is skipped, but only for so long: a box that keeps sending it and never says hello
+        // would otherwise hold the connection for ever.
+        let hello_by = Instant::now() + HELLO_WAIT;
         let hello = loop {
             match ws.read() {
                 Ok(tungstenite::Message::Text(t)) => break t.to_string(),
                 Ok(tungstenite::Message::Close(_)) => return Err("the box closed the link".into()),
-                Ok(_) => continue,
+                Ok(_) if Instant::now() < hello_by => continue,
+                Ok(_) => return Err("the box did not say hello in time".into()),
                 Err(e) => return Err(format!("the box did not say hello: {e}")),
             }
         };
@@ -553,6 +559,30 @@ mod tests {
 #[cfg(test)]
 mod box_tests {
     use super::*;
+
+    /// A box that keeps pinging and never says hello does not hold the connection for ever.
+    #[test]
+    fn a_box_that_only_pings_is_given_up_on() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut ws = tungstenite::accept(stream).unwrap();
+            while done_rx.try_recv().is_err() {
+                if ws.send(tungstenite::Message::Ping(Default::default())).is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let started = Instant::now();
+        let r = BoxWire::open(&format!("127.0.0.1:{port}"), "token", "test box");
+        assert!(r.is_err_and(|e| e.contains("hello")), "gave up with an error about the hello");
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        let _ = done_tx.send(());
+        server.join().unwrap();
+    }
 
     /// A box that says hello and then never reads again.
     #[test]

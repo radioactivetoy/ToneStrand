@@ -455,6 +455,12 @@ impl BoxRecorder<'_> {
         if total < 48_000 {
             return Err("the Box's recording was too short to measure".into());
         }
+        // The count sizes the buffers below: a Box that reports far more than was asked for (a fault, or not a Box) is refused
+        // before anything is reserved. The 12 seconds are the same slack the wait above allows.
+        if total > (secs as usize + 12) * 48_000 {
+            self.abandon(id);
+            return Err("the Box reported far more audio than was asked for; nothing was measured".into());
+        }
         if let Some(asked) = signal_level {
             // The Box's own limit is the last line of defence; the app checks what really played.
             let played = status["signal"]["level_db"].as_f64();

@@ -26,6 +26,9 @@ const FILE: &str = "llm-bridge.json";
 const MAX_CONNECTIONS: usize = 16;
 /// How long a half-sent line may sit before the connection is dropped.
 const PARTIAL_LINE_WAIT: Duration = Duration::from_secs(30);
+/// How long a connection may send nothing at all before it is closed. A call is one short connection, so an idle one is
+/// a stray program; without this, 16 of them would keep every real call out (`MAX_CONNECTIONS`).
+const IDLE_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply {
@@ -73,6 +76,11 @@ fn random_key() -> Result<String, String> {
 impl Server {
     /// Listen on 127.0.0.1 (a free port) and write the key file in `dir`.
     pub fn start(dir: &Path) -> Result<Server, String> {
+        Server::start_with_idle(dir, IDLE_WAIT)
+    }
+
+    /// `start`, with how long a connection may send nothing before it is closed.
+    fn start_with_idle(dir: &Path, idle: Duration) -> Result<Server, String> {
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).map_err(|e| format!("could not listen: {e}"))?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -94,7 +102,7 @@ impl Server {
                         open.fetch_add(1, Ordering::Relaxed);
                         let (tx, key, flag, open) = (tx.clone(), key.clone(), flag.clone(), open.clone());
                         std::thread::spawn(move || {
-                            serve(stream, &key, tx, &flag);
+                            serve(stream, &key, tx, &flag, idle);
                             open.fetch_sub(1, Ordering::Relaxed);
                         });
                     }
@@ -128,7 +136,7 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
     }
 }
 
-fn serve(stream: TcpStream, key: &str, tx: Sender<Request>, stop: &AtomicBool) {
+fn serve(stream: TcpStream, key: &str, tx: Sender<Request>, stop: &AtomicBool, idle: Duration) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut out = match stream.try_clone() {
@@ -138,6 +146,7 @@ fn serve(stream: TcpStream, key: &str, tx: Sender<Request>, stop: &AtomicBool) {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     let mut started: Option<Instant> = None;
+    let mut idle_since = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         // At most 1 MiB per line, so a stray program cannot make the app hold an endless line in memory. A read that
         // times out half way keeps what it got: `line` is cleared only after a whole line was answered.
@@ -150,6 +159,9 @@ fn serve(stream: TcpStream, key: &str, tx: Sender<Request>, stop: &AtomicBool) {
             Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
                 if line.is_empty() {
                     started = None;
+                    if idle_since.elapsed() > idle {
+                        return;
+                    }
                 } else if started.get_or_insert_with(Instant::now).elapsed() > PARTIAL_LINE_WAIT {
                     return;
                 }
@@ -160,6 +172,7 @@ fn serve(stream: TcpStream, key: &str, tx: Sender<Request>, stop: &AtomicBool) {
         started = None;
         let reply = answer(&line, key, &tx);
         line.clear();
+        idle_since = Instant::now();
         let msg = json!({"text": reply.text, "is_error": reply.is_error}).to_string();
         if writeln!(out, "{msg}").is_err() {
             return;
@@ -372,6 +385,24 @@ mod tests {
         let mut buf = [0u8; 8];
         assert_eq!(extra.read(&mut buf).unwrap_or(0), 0, "the extra connection is closed without an answer");
         drop(held);
+    }
+
+    #[test]
+    fn a_connection_that_sends_nothing_is_closed_and_frees_its_place() {
+        let d = dir("idle");
+        let server = Server::start_with_idle(&d, Duration::from_millis(100)).unwrap();
+        let mut held: Vec<TcpStream> =
+            (0..MAX_CONNECTIONS).map(|_| TcpStream::connect((Ipv4Addr::LOCALHOST, server.port)).unwrap()).collect();
+        // Each read times out after 2 s, so an idle connection is noticed on the next round.
+        std::thread::sleep(Duration::from_millis(4500));
+        let mut buf = [0u8; 8];
+        held[0].set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        assert_eq!(held[0].read(&mut buf).unwrap_or(1), 0, "the idle connection was closed by the app");
+        let mut again = TcpStream::connect((Ipv4Addr::LOCALHOST, server.port)).unwrap();
+        writeln!(again, "{}", json!({"hello": "x"})).unwrap();
+        let mut line = String::new();
+        BufReader::new(again).read_line(&mut line).unwrap();
+        assert!(line.contains("is_error"), "a new connection is served again: {line}");
     }
 
     #[test]
