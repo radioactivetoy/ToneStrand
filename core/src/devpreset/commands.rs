@@ -332,7 +332,7 @@ impl DevicePreset {
 
     /// The Command Center of a `.hlx` (`commandInst1`, `commandFS2`, ... and each snapshot's own copy) into
     /// this document: every slot is cleared first, then the file's commands are set in the pedal's argument
-    /// order, with the wait held to the pedal's 20, the Momentary flags and the snapshots' own values.
+    /// order, with the wait held to the pedal's limit (`WAIT_MAX`), the Momentary flags and the snapshots' own values.
     pub(super) fn apply_hlx_commands(&mut self, doc: &serde_json::Value, notes: &mut Vec<String>) {
         use crate::cmdslots::{device_slots, hlx_arg_keys_for};
         let Some(tone) = doc.pointer("/data/tone").and_then(serde_json::Value::as_object) else { return };
@@ -358,7 +358,7 @@ impl DevicePreset {
             self.set_command(slot, 0, &[]);
         }
         let number = |v: Option<&serde_json::Value>| v.and_then(serde_json::Value::as_i64);
-        let clamp = |key: &str, v: i64| if key == "@waittime" { v.clamp(0, 20) } else { v };
+        let clamp = |key: &str, v: i64| if key == "@waittime" { v.clamp(0, crate::cmdslots::WAIT_MAX) } else { v };
         for (k, cmd) in tone.iter().filter(|(k, _)| k.starts_with("command")) {
             let Some(slot) = slot_of(k) else {
                 notes.push(format!("{k} has no place on this pedal; left out."));

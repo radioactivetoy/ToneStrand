@@ -644,7 +644,7 @@ pub fn device_command_center(
             .on_hover_text("Values are per snapshot: change the snapshot with the snapshot bar. HX Preset is the same in all.");
             theme::help(
                 ui,
-                "What the footswitches, expression pedals and instant commands do when this preset loads or they are pressed. The names are the Command Center's own: FS 1 to FS 5, whatever is printed on the pedal.\nOn the loaded preset a change goes to the pedal at once, and Save on pedal keeps it.\nThe wait is 0 to 20 (the pedal's own limit). Each snapshot keeps its own copy of a command's values.",
+                "What the footswitches, expression pedals and instant commands do when this preset loads or they are pressed. The names are the Command Center's own: FS 1 to FS 5, whatever is printed on the pedal.\nOn the loaded preset a change goes to the pedal at once, and Save on pedal keeps it.\nEach snapshot keeps its own copy of a command's values.",
             );
         });
         ui.add_space(6.0);
@@ -818,10 +818,10 @@ pub fn device_command_center(
                                     }
                                 });
                             }
-                            FieldSpec::Range { key, label, min, max } => {
-                                let (label, max) = if *key == "@waittime" { ("Wait (0-20)", 20) } else { (*label, *max) };
+                            FieldSpec::Range { label, min, max, .. } => {
+                                let max = *max;
                                 let mut v = args[f].clamp(*min, max);
-                                ui.label(RichText::new(label).color(muted()));
+                                ui.label(RichText::new(*label).color(muted()));
                                 let r = ui.add(egui::DragValue::new(&mut v).range(*min..=max));
                                 if r.changed() {
                                     args[f] = v;
