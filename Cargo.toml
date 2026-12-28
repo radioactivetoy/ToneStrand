@@ -17,7 +17,7 @@ path = "src/main.rs"
 members = [".", "core"]
 
 [dependencies]
-symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "flac", "mp3", "ogg", "vorbis", "isomp4", "aac"] }
+symphonia = { version = "0.6", default-features = false, features = ["wav", "pcm", "flac", "mp3", "ogg", "vorbis", "isomp4", "aac"] }
 tonestrand-core = { path = "core" }
 # The screen reader link (`accesskit`) is on for Windows and macOS only, in the target sections below. On Linux it comes with
 # accesskit_unix, atspi and zbus 5, and zbus before 6.9 has RUSTSEC-2026-0724; no published accesskit_unix uses zbus 6 yet.
