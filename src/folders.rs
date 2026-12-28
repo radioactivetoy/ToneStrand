@@ -163,7 +163,9 @@ pub fn pane(
             });
             match done {
                 Some(true) => {
-                    let new = crate::device::sanitize(&pane.renaming.as_ref().unwrap().1);
+                    let typed = pane.renaming.as_ref().unwrap().1.clone();
+                    // `sanitize` never gives back an empty name (an empty one becomes "preset"), so what was typed is looked at.
+                    let new = if name_is_blank(&typed) { String::new() } else { crate::device::sanitize(&typed) };
                     let from = root.join(f);
                     let to = from.parent().unwrap_or(root).join(&new);
                     // On Linux and macOS `rename` replaces an empty folder of that name, so look first. A change of
@@ -241,6 +243,12 @@ pub fn pane(
         ui.horizontal(|ui| {
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if theme::primary_button(ui, "Create").clicked() || enter {
+                if name_is_blank(&pane.new_name) {
+                    pane.error = Some("Could not make the folder: the name is empty".into());
+                    pane.new_name.clear();
+                    pane.adding = None;
+                    return;
+                }
                 let name = crate::device::sanitize(&pane.new_name);
                 let rel = if parent.is_empty() { name } else { format!("{parent}/{name}") };
                 match std::fs::create_dir_all(root.join(&rel)) {
@@ -282,6 +290,16 @@ fn ui_paint_drop(r: &egui::Response) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_folder_name_of_nothing_or_dots_is_blank() {
+        for t in ["", "  ", ".", "..", " . . "] {
+            assert!(super::name_is_blank(t), "{t:?}");
+        }
+        for t in ["a", ".a", "My folder", "a.b"] {
+            assert!(!super::name_is_blank(t), "{t:?}");
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -297,6 +315,11 @@ mod tests {
         assert!(!crate::files::name_sidecar_path(&f).exists());
         let _ = std::fs::remove_dir_all(&d);
     }
+}
+
+/// Whether a typed folder name says nothing: empty, only spaces, or only dots (`.` and `..` name folders that are already there).
+fn name_is_blank(typed: &str) -> bool {
+    typed.trim().trim_matches('.').trim().is_empty()
 }
 
 /// Whether renaming `from` to `to` would land on something else that is already there. A change of letter case
