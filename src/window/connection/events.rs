@@ -140,6 +140,7 @@ impl App {
         // Whatever was waiting for an answer, or built for this pedal, must not outlive the link: it could be
         // accepted after connecting another pedal.
         self.confirm = None;
+        self.unsaved_ask = None;
         self.picker = None;
         self.slot_drop = None;
         self.setlist_asked = None;
@@ -357,8 +358,11 @@ impl App {
                 if let Some(i) = existing {
                     // The pedal keeps its running tempo outside the preset it hands over, so a copy read after our own edit says
                     // the saved tempo. The same preset, still loaded, keeps the tempo the unit reported.
-                    if let (true, Purpose::Edit, DocKind::Device { preset: old, origin: Origin::Live { setlist: osl, index: oi } }) =
-                        (live, purpose, &self.docs[i].kind)
+                    if let (
+                        true,
+                        Purpose::Edit | Purpose::Reread,
+                        DocKind::Device { preset: old, origin: Origin::Live { setlist: osl, index: oi } },
+                    ) = (live, purpose, &self.docs[i].kind)
                     {
                         if (*osl, *oi) == (setlist, index) {
                             if let Some(t) = old.tempo() {
@@ -374,10 +378,9 @@ impl App {
                     let same = matches!(&self.docs[i].kind, DocKind::Device { origin: Origin::Live { setlist: s, index: x }, .. } if (*s, *x) == (setlist, index));
                     self.docs[i].kind = DocKind::Device { preset, origin };
                     self.docs[i].path = None;
-                    // The copy read back after the assistant's edit of the same loaded preset is still unsaved; the rest (a preset
-                    // loaded or reloaded by hand, another one, the copy after an edit made in the window) starts clean.
-                    let assistant_edit = self.llm_has_live_edit(self.docs[i].id);
-                    let keep_mark = live && purpose == Purpose::Edit && !asked && same && self.docs[i].dirty && assistant_edit;
+                    // The copy read back after an edit of the same loaded preset (a window edit or the assistant's) is still unsaved
+                    // until it is saved or reloaded; a preset loaded or reloaded by hand, or another one, starts clean.
+                    let keep_mark = live && matches!(purpose, Purpose::Edit | Purpose::Reread) && !asked && same && self.docs[i].dirty;
                     self.docs[i].dirty = keep_mark;
                     self.docs[i].title = title;
                     self.docs[i].name = name;

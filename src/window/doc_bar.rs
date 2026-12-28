@@ -446,7 +446,7 @@ impl App {
             self.save_to_library(i);
         }
         for c in cmds {
-            self.send(c);
+            self.send_replacing(c);
         }
         if let Some(c) = confirm {
             self.confirm = Some(c);

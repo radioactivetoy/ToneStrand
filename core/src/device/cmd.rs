@@ -300,6 +300,9 @@ pub enum Purpose {
     Edit,
     /// A copy nobody asked for with an edit: the unit changed, or the link was picked up again. Always shown.
     Follow,
+    /// The loaded preset read again because the pedal reported a change in its chain, or an edit failed (not a load, not a
+    /// reload): the same preset with the edits made on it so far, so the window keeps it marked as unsaved.
+    Reread,
     SaveToFile,
 }
 

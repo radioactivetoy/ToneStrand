@@ -192,6 +192,12 @@ impl App {
         theme::card(ui, |ui| {
             theme::section(ui, "Ask before");
             changed |= crate::theme::checkbox(ui, &mut self.settings.confirm_pedal, "Writing to or clearing a slot on the pedal").changed();
+            changed |= crate::theme::checkbox(
+                ui,
+                &mut self.settings.confirm_unsaved_switch,
+                "Loading another preset, or writing over the loaded one, when the loaded preset has unsaved changes",
+            )
+            .changed();
             changed |= crate::theme::checkbox(ui, &mut self.settings.confirm_delete, "Deleting a preset file").changed();
         });
         if changed {

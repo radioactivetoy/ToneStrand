@@ -39,6 +39,12 @@ pub(super) fn read_followed_loaded(s: &mut Session, send: &dyn Fn(Event)) -> Res
     read_live_with(s, send, Purpose::Follow, true)
 }
 
+/// The loaded preset read again after the pedal reported a change in its chain (or an edit failed): the same preset, its
+/// edits still in it.
+pub(super) fn read_reread(s: &mut Session, send: &dyn Fn(Event)) -> Result<Loaded, String> {
+    read_live_as(s, send, Purpose::Reread)
+}
+
 /// The same for a copy that no edit of this app asked for.
 pub(super) fn read_followed(s: &mut Session, send: &dyn Fn(Event)) -> Result<Loaded, String> {
     read_live_as(s, send, Purpose::Follow)
