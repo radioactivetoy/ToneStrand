@@ -38,6 +38,18 @@ codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 lipo -info "$APP/Contents/MacOS/tonestrand"
 
+# Checks that the bundle is complete and the program starts (on this machine's processor type only).
+plutil -lint "$APP/Contents/Info.plist"
+for f in Contents/Info.plist Contents/MacOS/tonestrand Contents/Resources/ToneStrand.icns; do [ -s "$APP/$f" ] || { echo "Missing in the app: $f" >&2; exit 1; }; done
+lipo "$APP/Contents/MacOS/tonestrand" -verify_arch arm64 x86_64
+"$APP/Contents/MacOS/tonestrand" --help | head -3
+# Draws the window to a picture and quits (no pedal needed). A runner without a screen may refuse: only reported.
+if TONESTRAND_NO_UPDATE_CHECK=1 perl -e 'alarm 90; exec @ARGV' "$APP/Contents/MacOS/tonestrand" --screenshot "${RUNNER_TEMP:-/tmp}/mac-smoke.png"; then
+  ls -l "${RUNNER_TEMP:-/tmp}/mac-smoke.png"
+else
+  echo "NOTE: the window could not be drawn on this machine (no screen?); not a failure"
+fi
+
 # The zip is made with ditto so the app keeps its permissions and signature.
 Z="ToneStrand-$VERSION-macos"
 mkdir "$OUT/$Z"

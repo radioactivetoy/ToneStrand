@@ -405,7 +405,7 @@ jobs:
           gh release view "$GITHUB_REF_NAME" --json body -q .body > "$RUNNER_TEMP/body.md"
           {
             echo
-            echo "### macOS (not tried on a pedal yet)"
+            echo "### macOS (untested on a Mac)"
             echo "- **$Z**: one app for Apple silicon and Intel, macOS 11 or newer. It is not signed with a paid Apple account, so the first start needs your OK: open it, then System Settings > Privacy & Security > Open Anyway. Steps and the Local Network and Microphone questions are in README-mac.txt inside the zip."
           } >> "$RUNNER_TEMP/body.md"
           gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/body.md"

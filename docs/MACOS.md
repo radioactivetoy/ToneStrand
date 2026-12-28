@@ -39,4 +39,4 @@ chose not to pay for signing on Windows either.
 
 ## Not checked
 
-Nobody has confirmed this build on a pedal: see the test list in the pull request. CI only proves it compiles, links and passes the unit tests.
+Untested on a Mac so far (the README says so too). Test list: [MACOS-TEST.md](MACOS-TEST.md). CI only proves it compiles, links and passes the unit tests.
