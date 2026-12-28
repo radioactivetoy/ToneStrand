@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The preset slot the self-test starts with: the last empty one that is not loaded, and none when every slot holds a preset.
+fn default_test_slot(presets: &[String], loaded: Option<i64>) -> Option<i64> {
+    (0..presets.len() as i64).rev().find(|i| Some(*i) != loaded && presets.get(*i as usize).is_some_and(|n| n.trim().is_empty()))
+}
+
 impl App {
     /// The hidden Tests page: a careful, self-restoring run of every pedal operation.
     pub(super) fn tests_page(&mut self, ui: &mut egui::Ui) {
@@ -10,9 +15,7 @@ impl App {
         // written to, and the person has to choose it on purpose), and the highest empty IR slot.
         let loaded = self.current.as_ref().filter(|c| c.0 == self.setlist).map(|c| c.1);
         if self.tests.preset_slot.is_none() && !self.presets.is_empty() {
-            self.tests.preset_slot = (0..self.presets.len() as i64)
-                .rev()
-                .find(|i| Some(*i) != loaded && self.presets.get(*i as usize).is_some_and(|n| n.trim().is_empty()));
+            self.tests.preset_slot = default_test_slot(&self.presets, loaded);
         }
         if self.tests.ir_slot.is_none() {
             if let Some(l) = &self.irs {
@@ -164,5 +167,26 @@ impl App {
             self.tests.understood = false;
             self.send(Cmd::SelfTest(plan));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::default_test_slot;
+
+    fn list(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_self_test_never_starts_on_a_slot_that_holds_a_preset() {
+        // Every slot holds a preset: none is chosen (the person has to pick one on purpose).
+        assert_eq!(default_test_slot(&list(&["a", "b", "c", "d"]), Some(1)), None);
+        // One empty slot: that one, even when it is not the last.
+        assert_eq!(default_test_slot(&list(&["a", "", "c", "d"]), Some(0)), Some(1));
+        // The last empty slot wins; blanks of spaces count as empty.
+        assert_eq!(default_test_slot(&list(&["a", "", "c", "  "]), None), Some(3));
+        // The loaded slot is never chosen, even when it is empty.
+        assert_eq!(default_test_slot(&list(&["a", "", "c", ""]), Some(3)), Some(1));
     }
 }
