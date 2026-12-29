@@ -182,21 +182,19 @@ fn wide(s: &str) -> Vec<u16> {
 fn list_drivers() -> Result<Vec<(String, String)>, String> {
     unsafe {
         let mut root = HKEY::default();
-        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(wide("SOFTWARE\\ASIO").as_ptr()), 0, KEY_READ, &mut root).is_err() {
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(wide("SOFTWARE\\ASIO").as_ptr()), Some(0), KEY_READ, &mut root).is_err() {
             return Err("no multichannel (ASIO) drivers are installed on this computer".into());
         }
         let mut all = Vec::new();
         for i in 0.. {
             let mut name = [0u16; 256];
             let mut len = name.len() as u32;
-            if RegEnumKeyExW(root, i, windows::core::PWSTR(name.as_mut_ptr()), &mut len, None, windows::core::PWSTR::null(), None, None)
-                .is_err()
-            {
+            if RegEnumKeyExW(root, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None).is_err() {
                 break;
             }
             let key = String::from_utf16_lossy(&name[..len as usize]);
             let mut sub = HKEY::default();
-            if RegOpenKeyExW(root, PCWSTR(wide(&key).as_ptr()), 0, KEY_READ, &mut sub).is_ok() {
+            if RegOpenKeyExW(root, PCWSTR(wide(&key).as_ptr()), Some(0), KEY_READ, &mut sub).is_ok() {
                 let mut buf = [0u16; 128];
                 let mut size = (buf.len() * 2) as u32;
                 if RegQueryValueExW(sub, PCWSTR(wide("CLSID").as_ptr()), None, None, Some(buf.as_mut_ptr() as *mut u8), Some(&mut size))
@@ -272,7 +270,7 @@ impl Asio {
             }
             me.obj = p;
             let v = vt(p);
-            if (v.init)(p, GetDesktopWindow().0 as *mut c_void) == 0 {
+            if (v.init)(p, GetDesktopWindow().0) == 0 {
                 let mut msg = [0u8; 128];
                 (v.get_error_message)(p, msg.as_mut_ptr());
                 let why = text(&msg);
