@@ -49,7 +49,7 @@ jobs:
       - name: Build with the inspection feature
         run: cargo clippy --features inspect -- -D warnings
 
-  # The app has been run mostly on Windows. This only checks that it builds (and its tests pass) on macOS, where HX Edit exists (the built-in effects list is tested there too), so a change that breaks macOS is seen early. It runs when main changes, and when started by hand (Actions > CI > Run workflow); not on pull requests, because GitHub's macOS runners are often short and the queued job is cancelled (17 of 30 runs on 2026-12-23).
+  # The app has been run mostly on Windows. This only checks that it builds (and its tests pass) on macOS, where HX Edit exists (the built-in effects list is tested there too), so a change that breaks macOS is seen early. It runs when main changes, and when started by hand (Actions > CI > Run workflow); not on pull requests, because the Apple-silicon runners (macos-latest, macos-14) are often short and the queued job is cancelled after 15 minutes without ever starting; the Intel runner (macos-15-intel) starts at once and the job passes in about 23 minutes.
   portable:
     if: github.event_name != 'pull_request'
     # Informational until it has been seen to pass: a failure here does not fail the run.
@@ -58,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        os: [macos-15-intel]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
