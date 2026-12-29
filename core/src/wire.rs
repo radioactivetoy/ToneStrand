@@ -1,6 +1,7 @@
 //! The two ways bytes reach the pedal: its USB bulk endpoints directly, or a
 //! ToneStrand Box on the network that carries those same transfers over a WebSocket.
 
+use nusb::MaybeFuture;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
@@ -46,14 +47,27 @@ pub struct UsbPedal {
     pub serial: String,
 }
 
+/// Every USB device the system lists. nusb 0.2 cannot list devices on Android (it hands out one device at a time
+/// through the system's USB service), so there the list is empty and no pedal shows up over USB.
+#[cfg(not(target_os = "android"))]
+fn usb_devices() -> Result<Vec<nusb::DeviceInfo>, String> {
+    nusb::list_devices().wait().map(|d| d.collect()).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "android")]
+fn usb_devices() -> Result<Vec<nusb::DeviceInfo>, String> {
+    Ok(Vec::new())
+}
+
 pub fn list_usb_pedals() -> Vec<UsbPedal> {
     if crate::offline::is_offline() {
         return Vec::new();
     }
-    let Ok(devices) = nusb::list_devices() else {
+    let Ok(devices) = usb_devices() else {
         return Vec::new();
     };
     devices
+        .into_iter()
         .filter(|d| d.vendor_id() == LINE6_VID)
         .map(|d| UsbPedal {
             product: d.product_string().map(|s| s.trim().to_owned()).unwrap_or_else(|| format!("Line 6 device {:04x}", d.product_id())),
@@ -67,8 +81,10 @@ pub struct UsbWire {
     name: String,
     pid: u16,
     _interface: nusb::Interface,
-    out_q: nusb::transfer::Queue<Vec<u8>>,
-    in_q: nusb::transfer::Queue<nusb::transfer::RequestBuffer>,
+    out_ep: nusb::Endpoint<nusb::transfer::Bulk, nusb::transfer::Out>,
+    in_ep: nusb::Endpoint<nusb::transfer::Bulk, nusb::transfer::In>,
+    /// Size of each read asked of the pedal: 512 bytes, rounded up to whole packets as nusb requires.
+    in_len: usize,
 }
 
 impl UsbWire {
@@ -76,22 +92,28 @@ impl UsbWire {
         if crate::offline::is_offline() {
             return Err(crate::offline::REFUSAL.into());
         }
-        let info = nusb::list_devices()
-            .map_err(|e| e.to_string())?
+        let info = usb_devices()?
+            .into_iter()
             .find(|d| d.vendor_id() == LINE6_VID && d.product_id() == pid)
             .ok_or("the pedal is no longer plugged in")?;
         let name = info.product_string().unwrap_or("Helix").trim().to_owned();
-        let device = info.open().map_err(|e| format!("could not open the pedal ({e}); is another editor running?"))?;
+        let device = info.open().wait().map_err(|e| format!("could not open the pedal ({e}); is another editor running?"))?;
         // Claim, release and claim again: the release clears the pedal's
         // per-channel state left from an earlier connection.
-        drop(device.claim_interface(0).map_err(|e| format!("could not claim the pedal: {e}"))?);
-        let interface = device.claim_interface(0).map_err(|e| format!("could not claim the pedal: {e}"))?;
-        let _ = interface.clear_halt(EP_OUT);
-        let _ = interface.clear_halt(EP_IN);
-        let out_q = interface.bulk_out_queue(EP_OUT);
-        let mut in_q = interface.bulk_in_queue(EP_IN);
-        in_q.submit(nusb::transfer::RequestBuffer::new(512));
-        Ok(UsbWire { name, pid, _interface: interface, out_q, in_q })
+        drop(device.claim_interface(0).wait().map_err(|e| format!("could not claim the pedal: {e}"))?);
+        let interface = device.claim_interface(0).wait().map_err(|e| format!("could not claim the pedal: {e}"))?;
+        let mut out_ep = interface
+            .endpoint::<nusb::transfer::Bulk, nusb::transfer::Out>(EP_OUT)
+            .map_err(|e| format!("could not claim the pedal: {e}"))?;
+        let mut in_ep =
+            interface.endpoint::<nusb::transfer::Bulk, nusb::transfer::In>(EP_IN).map_err(|e| format!("could not claim the pedal: {e}"))?;
+        // Before any transfer is queued (clearing a halt with transfers pending is not allowed).
+        let _ = out_ep.clear_halt().wait();
+        let _ = in_ep.clear_halt().wait();
+        let packet = in_ep.max_packet_size().max(1);
+        let in_len = 512usize.div_ceil(packet) * packet;
+        in_ep.submit(nusb::transfer::Buffer::new(in_len));
+        Ok(UsbWire { name, pid, _interface: interface, out_ep, in_ep, in_len })
     }
 }
 
@@ -134,24 +156,26 @@ impl Wire for UsbWire {
     }
 
     fn send(&mut self, bytes: &[u8]) -> Result<(), String> {
-        self.out_q.submit(bytes.to_vec());
-        if let Some(c) = wait_until(self.out_q.next_complete(), Instant::now() + Duration::from_secs(2)) {
+        let mut buf = nusb::transfer::Buffer::new(bytes.len());
+        buf.extend_from_slice(bytes);
+        self.out_ep.submit(buf);
+        if let Some(c) = wait_until(self.out_ep.next_complete(), Instant::now() + Duration::from_secs(2)) {
             return c.status.map_err(|e| format!("USB write failed: {e}"));
         }
-        self.out_q.cancel_all();
+        self.out_ep.cancel_all();
         // Collect the cancelled transfer now, or the next send would take its
         // "cancelled" result for its own.
         let until = Instant::now() + Duration::from_millis(500);
-        while self.out_q.pending() > 0 && wait_until(self.out_q.next_complete(), until).is_some() {}
+        while self.out_ep.pending() > 0 && wait_until(self.out_ep.next_complete(), until).is_some() {}
         Err("USB write timed out".into())
     }
 
     fn recv(&mut self, timeout: Duration) -> Result<Vec<u8>, String> {
-        let c = wait_until(self.in_q.next_complete(), Instant::now() + timeout).ok_or_else(|| TIMEOUT.to_string())?;
-        let data = c.data;
+        let c = wait_until(self.in_ep.next_complete(), Instant::now() + timeout).ok_or_else(|| TIMEOUT.to_string())?;
+        let data = c.buffer.into_vec();
         // Always keep one read waiting, even after a failed one: an empty queue
         // would leave every later read with nothing to wait on.
-        self.in_q.submit(nusb::transfer::RequestBuffer::new(512));
+        self.in_ep.submit(nusb::transfer::Buffer::new(self.in_len));
         c.status.map_err(|e| format!("USB read failed: {e}"))?;
         Ok(data)
     }
