@@ -34,7 +34,7 @@ pub struct PedalAudio {
 }
 
 fn is_pedal(d: &Device) -> Option<String> {
-    let n = d.name().ok()?;
+    let n = d.description().ok()?.name().to_owned();
     let low = n.to_lowercase();
     NAMES.iter().any(|k| low.contains(k)).then_some(n)
 }
@@ -43,7 +43,7 @@ fn is_pedal(d: &Device) -> Option<String> {
 pub fn find() -> Result<PedalAudio, String> {
     let host = cpal::default_host();
     let inputs: Vec<Device> = host.input_devices().map_err(|e| format!("could not list sound devices: {e}"))?.collect();
-    let seen: Vec<String> = inputs.iter().filter_map(|d| d.name().ok()).collect();
+    let seen: Vec<String> = inputs.iter().filter_map(|d| d.description().ok().map(|d| d.name().to_owned())).collect();
     let Some((input, name)) = inputs.into_iter().find_map(|d| is_pedal(&d).map(|n| (d, n))) else {
         return Err(format!(
             "no pedal found among the computer's sound inputs (seen: {}). Is the pedal plugged in over USB and its driver installed?",
@@ -51,7 +51,7 @@ pub fn find() -> Result<PedalAudio, String> {
         ));
     };
     let cfg = input.default_input_config().map_err(|e| format!("the pedal's audio input: {e}"))?;
-    let rate = cfg.sample_rate().0;
+    let rate = cfg.sample_rate();
     let channels = cfg.channels();
     let used = if channels >= 2 { "channels 1 and 2 averaged" } else { "its only channel" };
     let description = format!("{name} through Windows' or the system's normal audio, {channels} channel(s) offered, {used}; which of the pedal's signals that is, is not certain");
@@ -85,7 +85,7 @@ where
 {
     let ch = cfg.channels as usize;
     dev.build_input_stream(
-        cfg,
+        *cfg,
         move |data: &[T], _| {
             // Nobody else holds the lock while recording; if it is ever poisoned, keep recording anyway.
             let mut s = sink.samples.lock().unwrap_or_else(|e| e.into_inner());
@@ -116,7 +116,7 @@ fn output_stream<T: SizedSample + FromSample<f32> + 'static>(
     let mut at = 0usize;
     let targets: Vec<usize> = PLAY_CHANNELS.to_vec();
     dev.build_output_stream(
-        cfg,
+        *cfg,
         move |data: &mut [T], _| {
             for frame in data.chunks_mut(ch) {
                 let v = signal.get(at).copied().unwrap_or(0.0);
@@ -135,7 +135,7 @@ fn output_stream<T: SizedSample + FromSample<f32> + 'static>(
 impl PedalAudio {
     fn capture(&self, seconds: f64, play: Option<&[f32]>) -> Result<Recording, String> {
         let icfg = self.input.default_input_config().map_err(|e| e.to_string())?;
-        let cfg: StreamConfig = icfg.clone().into();
+        let cfg: StreamConfig = icfg.into();
         // Room for the whole take (and a second of slack) before the stream starts, so the callback never grows it.
         let room = ((seconds + 1.0) * self.rate as f64) as usize * cfg.channels.max(1) as usize;
         let sink = Arc::new(Sink { samples: Mutex::new(Vec::with_capacity(room)), count: AtomicUsize::new(0) });
@@ -147,16 +147,16 @@ impl PedalAudio {
                 let range = out
                     .supported_output_configs()
                     .map_err(|e| e.to_string())?
-                    .find(|r| r.min_sample_rate().0 <= self.rate && self.rate <= r.max_sample_rate().0)
+                    .find(|r| r.min_sample_rate() <= self.rate && self.rate <= r.max_sample_rate())
                     .ok_or("the pedal's audio output does not run at the same rate as its input")?
-                    .with_sample_rate(cpal::SampleRate(self.rate));
+                    .with_sample_rate(self.rate);
                 if (range.channels() as usize) <= PLAY_CHANNELS[1] {
                     return Err(format!(
                         "this audio path offers only {} output channels for the pedal, which play to its outputs and skip the preset. The test sweep needs USB 5/6 (the pedal's multichannel driver on Windows, or macOS).",
                         range.channels()
                     ));
                 }
-                let ocfg: StreamConfig = range.clone().into();
+                let ocfg: StreamConfig = range.into();
                 let s = by_format!(range.sample_format(), output_stream, out, &ocfg, Arc::new(signal.to_vec()))?;
                 s.play().map_err(|e| format!("could not start playing: {e}"))?;
                 Some(s)
