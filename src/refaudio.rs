@@ -3,13 +3,12 @@
 
 use std::path::Path;
 
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 /// Mono samples (channels averaged) and the sample rate. Stops after `max_seconds`.
 pub fn read_mono(path: &Path, max_seconds: f64) -> Result<(Vec<f32>, u32), String> {
@@ -19,39 +18,46 @@ pub fn read_mono(path: &Path, max_seconds: f64) -> Result<(Vec<f32>, u32), Strin
         hint.with_extension(ext);
     }
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
-    let probed = symphonia::default::get_probe()
-        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+    let mut format = symphonia::default::get_probe()
+        .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
         .map_err(|_| "this does not look like an audio file ToneStrand can read (WAV, FLAC, MP3, OGG and M4A work)".to_owned())?;
-    let mut format = probed.format;
-    let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or("the file has no audio in it")?.clone();
-    let rate = track.codec_params.sample_rate.ok_or("the file does not say its sample rate")?;
+    let track = format.default_track(TrackType::Audio).ok_or("the file has no audio in it")?;
+    let track_id = track.id;
+    let params = track.codec_params.as_ref().and_then(|p| p.audio()).ok_or("the file has no audio in it")?.clone();
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make_audio_decoder(&params, &AudioDecoderOptions::default())
         .map_err(|_| "ToneStrand cannot decode this kind of audio".to_owned())?;
-    let limit = (max_seconds * rate as f64) as usize;
+    let mut rate = params.sample_rate;
     let mut out: Vec<f32> = Vec::new();
-    while out.len() < limit {
+    let mut inter: Vec<f32> = Vec::new();
+    loop {
+        if let Some(r) = rate {
+            if out.len() >= (max_seconds * r as f64) as usize {
+                break;
+            }
+        }
         let packet = match format.next_packet() {
-            Ok(p) => p,
+            Ok(Some(p)) => p,
+            Ok(None) => break,
             Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(Error::ResetRequired) => break,
             Err(e) => return Err(format!("could not read the file: {e}")),
         };
-        if packet.track_id() != track.id {
+        if packet.track_id != track_id {
             continue;
         }
         match decoder.decode(&packet) {
             Ok(buf) => {
-                let spec = *buf.spec();
-                let ch = spec.channels.count().max(1);
-                let mut s = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
-                s.copy_interleaved_ref(buf);
-                out.extend(s.samples().chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32));
+                let ch = buf.spec().channels().count().max(1);
+                rate.get_or_insert(buf.spec().rate());
+                buf.copy_to_vec_interleaved(&mut inter);
+                out.extend(inter.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32));
             }
             Err(Error::DecodeError(_)) => continue, // a damaged packet is skipped
             Err(e) => return Err(format!("could not decode the file: {e}")),
         }
     }
+    let rate = rate.ok_or("the file does not say its sample rate")?;
     if out.is_empty() {
         return Err("no audio could be read from the file".into());
     }
@@ -112,5 +118,17 @@ mod tests {
         let (s, _) = read_mono(&p, 2.0).unwrap();
         let _ = std::fs::remove_file(&p);
         assert!(s.len() >= 16_000 && s.len() < 8000 * 5, "{}", s.len());
+    }
+
+    /// Reads every file in `REFAUDIO_DIR` (made with ffmpeg: WAV, FLAC, MP3, OGG, M4A, AAC); skips itself when unset.
+    #[test]
+    fn real_files_of_each_kind_decode() {
+        let Some(dir) = std::env::var_os("REFAUDIO_DIR") else { return };
+        for f in std::fs::read_dir(dir).unwrap() {
+            let p = f.unwrap().path();
+            let (s, rate) = read_mono(&p, 10.0).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            assert!(rate == 44_100 && s.len() > 100_000, "{}: {rate} Hz, {} samples", p.display(), s.len());
+            assert!(s.iter().any(|v| v.abs() > 0.05), "{} is silent (peak {:?})", p.display(), s.iter().fold(0f32, |a, v| a.max(v.abs())));
+        }
     }
 }
