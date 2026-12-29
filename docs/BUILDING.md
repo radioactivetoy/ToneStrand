@@ -17,7 +17,7 @@
 No other system libraries: USB uses the pure-Rust `nusb` crate (no libusb), the WebSocket to
 the ToneStrand Box link uses `tungstenite`, and box discovery uses `mdns-sd`.
 
-So far it has only been built and used on **Windows 11**; CI builds macOS but nobody has run it. The code has macOS/Linux branches
+So far it has been built and used mostly on **Windows 11**; CI builds macOS, and releases carry a Mac app built by `packaging/macos/build-macos.sh` (see [MACOS.md](MACOS.md)). The code has macOS/Linux branches
 (file manager, link opening, window level) but those builds haven't been tried; expect small
 fixes there.
 

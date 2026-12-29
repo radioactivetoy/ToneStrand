@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>ToneStrand</string>
+  <key>CFBundleDisplayName</key><string>ToneStrand</string>
+  <key>CFBundleIdentifier</key><string>io.github.radioactivetoy.tonestrand</string>
+  <key>CFBundleExecutable</key><string>tonestrand</string>
+  <key>CFBundleIconFile</key><string>ToneStrand</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
+  <key>LSRequiresNativeExecution</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <!-- Without these keys macOS ends the program the moment it listens (microphone) or looks for a Box (local network). -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>ToneStrand records the pedal's USB audio when you let the assistant listen to it. Nothing is recorded otherwise, and the sound never leaves your computer.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>ToneStrand finds and talks to your ToneStrand Box on your home network.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_tonestrandbox._tcp</string>
+    <string>_helrigbox._tcp</string>
+    <string>_tonerelay._tcp</string>
+  </array>
+</dict>
+</plist>

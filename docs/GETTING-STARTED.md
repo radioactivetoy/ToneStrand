@@ -17,7 +17,7 @@ Download from the [Releases](https://github.com/radioactivetoy/ToneStrand/releas
 - **Windows:** `ToneStrand-Setup-<version>.exe` (installs for your user, no administrator rights) or the portable `.zip`. The program is not code-signed, so SmartScreen may warn the first time: choose **More info**, then **Run anyway**.
 - **Linux (experimental):** the `.deb` or the tarball. Over the USB cable Linux needs a one-line udev rule; the `.deb` installs it, the tarball has `install-udev.sh`. See [Linux](#linux-experimental) below.
 - **Android:** the `.apk` (sideload; tried on one tablet, mainly for editing through a Box).
-- **macOS:** build from source ([BUILDING.md](BUILDING.md)); nobody has run it yet.
+- **macOS:** `ToneStrand-<version>-macos-arm64.zip` (Apple silicon Macs; no Intel version). The first start needs your OK in System Settings; see [MACOS.md](MACOS.md).
 
 ToneStrand looks for a newer version when it starts (Settings > About; you can turn it off). "Update now" works on Windows only.
 

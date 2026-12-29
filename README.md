@@ -45,7 +45,7 @@ Get the latest build from the [Releases](https://github.com/radioactivetoy/ToneS
 | Windows | `ToneStrand-<version>-windows.zip` | Portable: unzip anywhere and run `tonestrand.exe`. |
 | Android | `ToneStrand-<version>-android-arm64.apk` | For arm64 **tablets** (phones are not supported yet). Sideloaded, tried on one tablet. Mainly for editing through a Box. |
 | Linux | `.deb` or `.tar.gz` (64-bit) | Experimental, not tried with a pedal yet. [Linux notes](docs/GETTING-STARTED.md#linux-experimental). |
-| macOS | build from source | CI builds it; nobody has run it. |
+| macOS | `ToneStrand-<version>-macos-arm64.zip` | For Apple silicon Macs (M1 or newer, macOS 11+); no Intel version. Not signed with a paid Apple account, so the first start needs your OK. Untested on a Mac so far. [Mac notes](docs/MACOS.md). |
 
 The program is not code-signed, so Windows SmartScreen may warn the first time: choose **More info**, then **Run anyway**.
 HX Edit is **not** needed; if it is installed and newer than the built-in list (made from HX Edit 3.82), ToneStrand reads effect
