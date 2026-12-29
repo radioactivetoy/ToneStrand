@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.3 - 2026-12-29
+
+A download for Apple silicon Macs. Nothing else in the app changes.
+
+### What you will notice
+
+- **ToneStrand for Mac (Apple silicon).** Releases now carry `ToneStrand-1.4.3-macos-arm64.zip`: a `ToneStrand.app` for Macs with an M1 chip or newer (macOS 11 or newer). There is no Intel Mac version. It is **untested on a Mac**: the pedal over USB, a ToneStrand Box, listening, and the TONE3000 sign-in have not been tried there. The app is not signed with a paid Apple account, so the first start needs your OK: open it, choose Done on the warning, then System Settings > Privacy & Security > Open Anyway. macOS also asks for Local Network (to find a Box) and Microphone (for listening); allow them. The steps are in [docs/MACOS.md](https://github.com/radioactivetoy/ToneStrand/blob/main/docs/MACOS.md), and a test list is in [docs/MACOS-TEST.md](https://github.com/radioactivetoy/ToneStrand/blob/main/docs/MACOS-TEST.md). "Update now" still works on Windows only; on a Mac the update notice opens the download page.
+
+### Checked
+
+- On GitHub's build machines (not a pedal): the app builds for Apple silicon, starts, draws its window to a picture, and the zip unpacks to an app whose signature verifies (`codesign --verify --deep --strict`, ad-hoc).
+
+### For developers
+
+- **The release builds the Mac app in separate jobs.** `macos` (an Apple-silicon runner, which also starts the app) and `macos-cross` (an Intel runner that cross-compiles the same program) run at the same time, and the first to succeed is used. Neither holds the other files back: a job `publish-mac` adds the zip and a note to the release afterwards, and does nothing if both failed. GitHub's Mac runners are often short, so if the Mac file is missing, "Re-run failed jobs" on the release run adds it later. See `docs/MACOS.md` and `packaging/macos/`.
+- **The automatic Mac check in CI runs on `macos-15-intel`**, which gets a machine more often than the Apple-silicon runners.
+
 ## 1.4.2 - 2026-12-28
 
 Small fixes around pairing a Box, the Gig check and the library tags, a safer release process, and an updated Box network library.
