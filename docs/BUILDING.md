@@ -51,6 +51,9 @@ Offline builds work once the crates are in the local cache: `cargo build --offli
   `dlltool` and no `as` on the path: it has the same imported DLLs as the 0.31 build. **When it can go:** when the
   GNU toolchain no longer needs `dlltool` for `raw-dylib`, or on a machine that has MinGW binutils everywhere; remove the
   `windows-link` line under `[patch.crates-io]` and delete the folder. The MSVC toolchain (and the release builds on GitHub) never use it.
+  Also: `schannel` (reached through native-tls on Windows) is held at 0.1.28 in `Cargo.lock`. From 0.1.29 the crate has its own
+  copy of windows-link with `raw-dylib` (`src/link.rs`), which this patch cannot replace; `.github/dependabot.yml` ignores those versions.
+  Remove both with this patch.
 - `.cargo/config.toml` (getrandom): getrandom 0.4 (reached through tungstenite 0.30 and rand 0.10, the Box's WebSocket library) calls
   `ProcessPrng` with `raw-dylib`, which on the GNU toolchain again needs `dlltool` and `as`. The file selects getrandom's other Windows
   backend (`RtlGenRandom` from advapi32, a plain import library) for `x86_64-pc-windows-gnu` only; MSVC builds (the GitHub release)
