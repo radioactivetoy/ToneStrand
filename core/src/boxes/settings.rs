@@ -97,7 +97,7 @@ pub struct Settings {
     pub trusted_hosts: BTreeMap<String, Vec<String>>,
     /// What the last Gig check saw of each box (keyed like `tokens`), to tell whether it restarted since.
     pub gig_seen: BTreeMap<String, crate::gigcheck::Seen>,
-    /// The publishable TONE3000 client ID to use instead of the one ToneStrand ships with (empty: the shipped one).
+    /// The publishable TONE3000 client ID the person's own (ToneStrand ships none; empty: TONE3000 is off until they add one).
     pub tone3000_client_id: String,
     /// The AI assistant (MCP) feature: off until the person turns it on.
     pub llm: crate::llmbridge::settings::LlmSettings,

@@ -104,6 +104,7 @@ enum Act {
     SignDevice,
     Cancel,
     SignOut,
+    OpenSettings,
     Search(u32),
     Pick(usize),
     Download(usize),
@@ -231,14 +232,10 @@ fn gear_name(g: &str) -> &str {
 }
 
 impl App {
-    /// The client ID in use: the person's own from Settings, else the one ToneStrand ships with.
-    pub(super) fn t3k_client_id(&self) -> String {
+    /// The client ID in use: the person's own from Settings. ToneStrand ships none, so with no key there is no TONE3000.
+    pub(super) fn t3k_client_id(&self) -> Option<String> {
         let own = self.settings.tone3000_client_id.trim();
-        if own.is_empty() {
-            tone3000::DEFAULT_CLIENT_ID.to_owned()
-        } else {
-            own.to_owned()
-        }
+        (!own.is_empty() && !own.starts_with("t3k_cs_")).then(|| own.to_owned())
     }
 
     /// Read the saved sign-in, once.
@@ -246,6 +243,15 @@ impl App {
         if !self.t3k.loaded {
             self.t3k.loaded = true;
             self.t3k.tokens = tone3000::store::load();
+            if self.t3k.tokens.is_some() && self.t3k_client_id().is_none() {
+                // A sign-in made with the key older versions shipped cannot be renewed without it.
+                tone3000::store::clear();
+                self.t3k.tokens = None;
+                self.t3k.message = Some((
+                    false,
+                    "ToneStrand no longer comes with a TONE3000 key. Add your own in Settings > Libraries and sign in again.".into(),
+                ));
+            }
             self.t3k.client_id_committed = self.settings.tone3000_client_id.clone();
         }
     }
@@ -276,10 +282,14 @@ impl App {
         if self.t3k.signing.is_some() {
             return;
         }
+        let Some(id) = self.t3k_client_id() else {
+            self.t3k.message = Some((false, "Add your own TONE3000 client ID in Settings > Libraries first.".into()));
+            return;
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         self.t3k.signing = Some(Signing { cancel: cancel.clone(), code: None });
         self.t3k.message = None;
-        let (tx, ctx, id) = (self.t3k_sender(), ctx.clone(), self.t3k_client_id());
+        let (tx, ctx) = (self.t3k_sender(), ctx.clone());
         std::thread::spawn(move || {
             let http = UreqHttp::default();
             let stop = || cancel.load(Ordering::SeqCst);
@@ -317,7 +327,8 @@ impl App {
         wrap: fn(Result<T, String>) -> Msg,
     ) {
         let Some(tokens) = self.t3k.tokens.clone() else { return };
-        let (tx, ctx, id) = (self.t3k_sender(), ctx.clone(), self.t3k_client_id());
+        let Some(id) = self.t3k_client_id() else { return };
+        let (tx, ctx) = (self.t3k_sender(), ctx.clone());
         std::thread::spawn(move || {
             let http = UreqHttp::default();
             let mut client = Client::new(&http, &id, tokens);
@@ -577,15 +588,13 @@ impl App {
             theme::section_help(
                 ui,
                 "TONE3000",
-                "Find and download NAM captures from tone3000.com into the IR and NAM library. ToneStrand comes with a client ID; to use your own, \
-                 make a key at tone3000.com/settings and paste the publishable client ID here (it starts with t3k_pub_). Never the secret key.",
+                "Find and download NAM captures from tone3000.com into the IR and NAM library. ToneStrand does not come with a TONE3000 key: make \
+                 your own (free, with your TONE3000 account) at tone3000.com/settings and paste the publishable client ID here (it starts with t3k_pub_). Never the secret key.",
             );
             ui.add_space(4.0);
             ui.label(RichText::new("Client ID").small().color(muted()));
             let r = ui.add(
-                egui::TextEdit::singleline(&mut self.settings.tone3000_client_id)
-                    .hint_text("Leave empty to use ToneStrand's own")
-                    .desired_width(f32::INFINITY),
+                egui::TextEdit::singleline(&mut self.settings.tone3000_client_id).hint_text("t3k_pub_...").desired_width(f32::INFINITY),
             );
             if r.lost_focus() && self.settings.tone3000_client_id.trim() != self.t3k.client_id_committed {
                 changed = true;
@@ -609,7 +618,10 @@ impl App {
                 } else {
                     ui.label(RichText::new("Not signed in.").color(muted()));
                 }
-                if theme::primary_button(ui, "Browse captures...").clicked() {
+                if ui.link("Make a key on tone3000.com").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://www.tone3000.com/settings"));
+                }
+                if self.t3k_client_id().is_some() && theme::primary_button(ui, "Browse captures...").clicked() {
                     open = true;
                 }
             });
@@ -649,7 +661,10 @@ impl App {
         let Some(tokens) = self.t3k.tokens.clone() else {
             return Err("the player is not signed in to TONE3000 in ToneStrand (Settings > Libraries). Ask them to sign in, or describe the amp instead.".into());
         };
-        let (tx, id) = (self.t3k_sender(), self.t3k_client_id());
+        let Some(id) = self.t3k_client_id() else {
+            return Err("there is no TONE3000 client ID in ToneStrand (Settings > Libraries). Ask the player to add their own, or describe the amp instead.".into());
+        };
+        let tx = self.t3k_sender();
         let gears: Vec<String> = gear.filter(|g| GEARS.iter().any(|(k, _)| k == g)).into_iter().collect();
         std::thread::spawn(move || {
             let http = UreqHttp::default();
@@ -713,6 +728,7 @@ impl App {
         let mut sort_changed = false;
         let n_sources = self.tones.entries.iter().filter(|e| e.source.is_some()).count();
         let now = tone3000::now_secs();
+        let has_key = self.t3k_client_id().is_some();
         let t = &mut self.t3k;
         // The details of the picked capture, beside the grid.
         if t.signed_in() && t.selected.is_some() {
@@ -749,7 +765,7 @@ impl App {
                 ui.add_space(4.0);
             }
             if !t.signed_in() {
-                sign_in_card(ui, t, &mut act);
+                sign_in_card(ui, t, has_key, &mut act);
                 return;
             }
             ui.horizontal_wrapped(|ui| {
@@ -955,6 +971,11 @@ impl App {
             Some(Act::SignDevice) => self.t3k_sign_in(ctx, false),
             Some(Act::Cancel) => self.t3k_cancel(),
             Some(Act::SignOut) => self.t3k_sign_out(),
+            Some(Act::OpenSettings) => {
+                self.t3k.page_open = false;
+                self.view = View::Settings;
+                self.settings_tab = super::settings::SettingsTab::Libraries;
+            }
             Some(Act::Search(p)) => self.t3k_search(ctx, p),
             Some(Act::Pick(i)) => {
                 self.t3k.image_idx = 0;
@@ -1329,7 +1350,25 @@ fn detail(ui: &mut egui::Ui, t: &mut T3k, have_models: &HashSet<String>, act: &m
     });
 }
 
-fn sign_in_card(ui: &mut egui::Ui, t: &T3k, act: &mut Option<Act>) {
+fn sign_in_card(ui: &mut egui::Ui, t: &T3k, has_key: bool, act: &mut Option<Act>) {
+    if !has_key {
+        theme::card(ui, |ui| {
+            ui.label("To find captures, ToneStrand needs your own TONE3000 key. It is free:");
+            ui.label("1. Sign in at tone3000.com and open Settings, then API keys.");
+            ui.label("2. Copy the publishable key (it starts with t3k_pub_). Never the secret one.");
+            ui.label("3. Paste it in ToneStrand, Settings > Libraries > TONE3000, and come back here to sign in.");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("Open tone3000.com/settings").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://www.tone3000.com/settings"));
+                }
+                if ui.button("Open Settings").clicked() {
+                    *act = Some(Act::OpenSettings);
+                }
+            });
+        });
+        return;
+    }
     theme::card(ui, |ui| {
         ui.label("Sign in with your TONE3000 account to find captures and save them into your IR and NAM library.");
         ui.add_space(6.0);

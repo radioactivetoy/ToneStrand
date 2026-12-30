@@ -17,9 +17,6 @@ pub mod save;
 pub mod store;
 pub mod updates;
 
-/// The publishable client ID the app ships with (safe to publish: it names the app, it is not a secret). A person can
-/// put their own in Settings.
-pub const DEFAULT_CLIENT_ID: &str = "t3k_pub_-LTlPeOd9a3axvTCj8VIMzaaHaLaLorp";
 /// The API's address.
 pub const API_BASE: &str = "https://www.tone3000.com/api/v1";
 /// Where a person approves a device code.

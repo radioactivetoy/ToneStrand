@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **TONE3000 needs your own key.** ToneStrand no longer ships a TONE3000 client ID. Make a free key at tone3000.com/settings and paste the publishable client ID (`t3k_pub_...`) in Settings > Libraries > TONE3000. A sign-in made with the old built-in key is dropped on first start; sign in again after adding your key.
+
 ## 1.4.3 - 2026-12-29
 
 A download for Apple silicon Macs. Nothing else in the app changes.
